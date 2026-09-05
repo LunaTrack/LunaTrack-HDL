@@ -122,7 +122,10 @@ function encodeLengths(pixels, maxBits) {
     packedWords: Math.ceil(totalBits / 16),
     padBits: Math.ceil(totalBits / 16) * 16 - totalBits,
     bitsPerPixel: totalBits / PIXELS,
-    bytesPerFrame: Math.ceil(totalBits / 8),
+    unpaddedBytesPerFrame: Math.ceil(totalBits / 8),
+    // BITPACKER16 always emits complete halfwords, including its final
+    // zero-padding.  This is the byte count that reaches the AHB side.
+    packedBytesPerFrame: Math.ceil(totalBits / 16) * 2,
     compressionRatio: (PIXELS * 8) / totalBits,
     escapes,
     escapePercent: 100 * escapes / PIXELS,
@@ -189,7 +192,7 @@ function main() {
   const files = fs.readdirSync(inputDir).filter(f => f.toLowerCase().endsWith('.pgm')).sort();
   if (!files.length) throw new Error(`No PGM files found in ${inputDir}`);
   const report = [];
-  console.log('dataset,cap_bits,total_bits,packed_words,bits_per_pixel,bytes,compression_ratio,escapes,escape_percent,pad_bits,max_quotient');
+  console.log('dataset,cap_bits,total_bits,packed_words,bits_per_pixel,packed_bytes,unpadded_bytes,compression_ratio,escapes,escape_percent,pad_bits,max_quotient');
   for (const name of files) {
     const file = path.join(inputDir, name);
     const pixels = readPgm(file);
@@ -202,7 +205,8 @@ function main() {
         total_bits: result.totalBits,
         packed_words: result.packedWords,
         bits_per_pixel: result.bitsPerPixel,
-        bytes: result.bytesPerFrame,
+        packed_bytes: result.packedBytesPerFrame,
+        unpadded_bytes: result.unpaddedBytesPerFrame,
         compression_ratio: result.compressionRatio,
         escapes: result.escapes,
         escape_percent: result.escapePercent,
@@ -213,7 +217,8 @@ function main() {
       report.push(row);
       console.log([
         row.dataset, row.cap_bits, row.total_bits, row.packed_words,
-        row.bits_per_pixel.toFixed(6), row.bytes, row.compression_ratio.toFixed(3),
+        row.bits_per_pixel.toFixed(6), row.packed_bytes, row.unpadded_bytes,
+        row.compression_ratio.toFixed(3),
         row.escapes, row.escape_percent.toFixed(3), row.pad_bits, row.max_quotient,
       ].join(','));
     }
@@ -227,7 +232,8 @@ function main() {
       cap_bits: cap,
       datasets: rows.length,
       average_bits_per_pixel: totalBits / totalPixels,
-      average_bytes_per_frame: totalBits / rows.length / 8,
+      average_packed_bytes_per_frame: rows.reduce((sum, row) => sum + row.packed_bytes, 0) / rows.length,
+      average_unpadded_bytes_per_frame: rows.reduce((sum, row) => sum + row.unpadded_bytes, 0) / rows.length,
       average_packed_words_per_frame: rows.reduce((sum, row) => sum + row.packed_words, 0) / rows.length,
       escape_percent: 100 * totalEscapes / totalPixels,
       total_bits: totalBits,
