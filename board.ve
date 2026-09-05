@@ -1,0 +1,68 @@
+# The accelerated packer accepts a legal Rice word in at most 8 SYSCLK
+# cycles.  At PCLK=14 MHz the throughput-safe floor is therefore 112 MHz.
+SYSCLK 112
+
+HSECLK 12
+
+# PARLIO clock
+# PLLCLK3 40
+
+# Cam XCLK. default 24MHz but can be changed in mcu code.
+# PLLCLK4 24
+
+# PLL_CLKOUT4 parlio_clk
+
+GPIO4_1 cambuf_int0:INPUT
+GPIO4_2 cambuf_int1:INPUT
+GPIO4_3 cambuf_int2:INPUT
+GPIO4_4 cam_stabilized:OUTPUT
+GPIO4_5 cam_frame_end0:INPUT
+GPIO4_6 cam_frame_end1:INPUT
+GPIO4_7 cam_frame_end2:INPUT
+
+dvp2_pclk PIN_1
+dvp2_d0 PIN_2
+dvp2_d1 PIN_3
+dvp2_d2 PIN_4
+dvp2_d3 PIN_5
+parlio_clk PIN_26
+parlio_d0 PIN_30
+parlio_d1 PIN_32
+parlio_d2 PIN_34
+parlio_d3 PIN_36
+parlio_d4 PIN_38
+parlio_d5 PIN_40
+parlio_d6 PIN_42
+parlio_d7 PIN_44
+parlio_valid PIN_51
+dvp1_xclk PIN_56
+dvp1_hsync PIN_57
+dvp1_d0 PIN_58
+dvp1_d1 PIN_59
+dvp1_d2 PIN_60
+dvp1_d3 PIN_61
+dvp1_d4 PIN_62
+dvp1_d5 PIN_63
+dvp1_d6 PIN_64
+dvp1_d7 PIN_65
+dvp1_pclk PIN_66
+dvp1_vsync PIN_67
+dvp0_pclk PIN_77
+dvp0_d0 PIN_78
+dvp0_d1 PIN_79
+dvp0_d2 PIN_80
+dvp0_d3 PIN_81
+dvp0_d4 PIN_82
+dvp0_d5 PIN_83
+dvp0_d6 PIN_84
+dvp0_d7 PIN_85
+dvp0_hsync PIN_86
+dvp0_vsync PIN_87
+dvp0_xclk PIN_88
+dvp2_xclk PIN_91
+dvp2_vsync PIN_92
+dvp2_hsync PIN_93
+dvp2_d4 PIN_95
+dvp2_d5 PIN_96
+dvp2_d6 PIN_97
+dvp2_d7 PIN_98
