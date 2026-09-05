@@ -31,6 +31,274 @@
     31,
     32
   ],
+  "datasets": [
+    "ir_full",
+    "ir_left",
+    "ir_lower",
+    "ir_right",
+    "ir_upper",
+    "left_eye",
+    "lower_face",
+    "portrait_eyes",
+    "portrait_face",
+    "portrait_hair",
+    "portrait_left",
+    "portrait_mouth",
+    "portrait_right",
+    "right_eye"
+  ],
+  "summaries": [
+    {
+      "cap_bits": 8,
+      "datasets": 14,
+      "average_bits_per_pixel": 8,
+      "average_bytes_per_frame": 50176,
+      "average_packed_words_per_frame": 25088,
+      "escape_percent": 100,
+      "total_bits": 5619712,
+      "total_escapes": 702464
+    },
+    {
+      "cap_bits": 9,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.551387686771137,
+      "average_bytes_per_frame": 22274.303571428572,
+      "average_packed_words_per_frame": 11137.5,
+      "escape_percent": 9.18979477951895,
+      "total_bits": 2494722,
+      "total_escapes": 64555
+    },
+    {
+      "cap_bits": 10,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.2771942761479593,
+      "average_bytes_per_frame": 20554.5625,
+      "average_packed_words_per_frame": 10277.857142857143,
+      "escape_percent": 3.088272139212828,
+      "total_bits": 2302111,
+      "total_escapes": 21694
+    },
+    {
+      "cap_bits": 11,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1993539882470845,
+      "average_bytes_per_frame": 20066.348214285714,
+      "average_packed_words_per_frame": 10033.5,
+      "escape_percent": 1.276221984329446,
+      "total_bits": 2247431,
+      "total_escapes": 8965
+    },
+    {
+      "cap_bits": 12,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.170032912718659,
+      "average_bytes_per_frame": 19882.446428571428,
+      "average_packed_words_per_frame": 9941.642857142857,
+      "escape_percent": 0.5748337281341108,
+      "total_bits": 2226834,
+      "total_escapes": 4038
+    },
+    {
+      "cap_bits": 13,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1576735604956268,
+      "average_bytes_per_frame": 19804.928571428572,
+      "average_packed_words_per_frame": 9902.857142857143,
+      "escape_percent": 0.27303890306122447,
+      "total_bits": 2218152,
+      "total_escapes": 1918
+    },
+    {
+      "cap_bits": 14,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.152110286078717,
+      "average_bytes_per_frame": 19770.035714285714,
+      "average_packed_words_per_frame": 9885.5,
+      "escape_percent": 0.13481117893586006,
+      "total_bits": 2214244,
+      "total_escapes": 947
+    },
+    {
+      "cap_bits": 15,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1501528903972305,
+      "average_bytes_per_frame": 19757.758928571428,
+      "average_packed_words_per_frame": 9879.42857142857,
+      "escape_percent": 0.07971938775510204,
+      "total_bits": 2212869,
+      "total_escapes": 560
+    },
+    {
+      "cap_bits": 16,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.149361390761662,
+      "average_bytes_per_frame": 19752.79464285714,
+      "average_packed_words_per_frame": 9876.92857142857,
+      "escape_percent": 0.05324116253644315,
+      "total_bits": 2212313,
+      "total_escapes": 374
+    },
+    {
+      "cap_bits": 17,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.149219034712099,
+      "average_bytes_per_frame": 19751.901785714286,
+      "average_packed_words_per_frame": 9876.5,
+      "escape_percent": 0.04199503462099125,
+      "total_bits": 2212213,
+      "total_escapes": 295
+    },
+    {
+      "cap_bits": 18,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1492631650874636,
+      "average_bytes_per_frame": 19752.178571428572,
+      "average_packed_words_per_frame": 9876.42857142857,
+      "escape_percent": 0.03573136844023324,
+      "total_bits": 2212244,
+      "total_escapes": 251
+    },
+    {
+      "cap_bits": 19,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1494923583272594,
+      "average_bytes_per_frame": 19753.616071428572,
+      "average_packed_words_per_frame": 9877.285714285714,
+      "escape_percent": 0.033596027696793006,
+      "total_bits": 2212405,
+      "total_escapes": 236
+    },
+    {
+      "cap_bits": 20,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.14974290497449,
+      "average_bytes_per_frame": 19755.1875,
+      "average_packed_words_per_frame": 9878,
+      "escape_percent": 0.032172467201166184,
+      "total_bits": 2212581,
+      "total_escapes": 226
+    },
+    {
+      "cap_bits": 21,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1500219228316326,
+      "average_bytes_per_frame": 19756.9375,
+      "average_packed_words_per_frame": 9878.857142857143,
+      "escape_percent": 0.031460686953352766,
+      "total_bits": 2212777,
+      "total_escapes": 221
+    },
+    {
+      "cap_bits": 22,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.150268198797376,
+      "average_bytes_per_frame": 19758.48214285714,
+      "average_packed_words_per_frame": 9879.785714285714,
+      "escape_percent": 0.030321838556851312,
+      "total_bits": 2212950,
+      "total_escapes": 213
+    },
+    {
+      "cap_bits": 23,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.150520169005102,
+      "average_bytes_per_frame": 19760.0625,
+      "average_packed_words_per_frame": 9880.42857142857,
+      "escape_percent": 0.029467702259475217,
+      "total_bits": 2213127,
+      "total_escapes": 207
+    },
+    {
+      "cap_bits": 24,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1507892219387754,
+      "average_bytes_per_frame": 19761.75,
+      "average_packed_words_per_frame": 9881.285714285714,
+      "escape_percent": 0.02904063411078717,
+      "total_bits": 2213316,
+      "total_escapes": 204
+    },
+    {
+      "cap_bits": 25,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1510796282798834,
+      "average_bytes_per_frame": 19763.571428571428,
+      "average_packed_words_per_frame": 9882.214285714286,
+      "escape_percent": 0.02904063411078717,
+      "total_bits": 2213520,
+      "total_escapes": 204
+    },
+    {
+      "cap_bits": 26,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1513700346209914,
+      "average_bytes_per_frame": 19765.39285714286,
+      "average_packed_words_per_frame": 9883.142857142857,
+      "escape_percent": 0.02904063411078717,
+      "total_bits": 2213724,
+      "total_escapes": 204
+    },
+    {
+      "cap_bits": 27,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.151651899599125,
+      "average_bytes_per_frame": 19767.160714285714,
+      "average_packed_words_per_frame": 9884.07142857143,
+      "escape_percent": 0.02889827806122449,
+      "total_bits": 2213922,
+      "total_escapes": 203
+    },
+    {
+      "cap_bits": 28,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1519408823797375,
+      "average_bytes_per_frame": 19768.973214285714,
+      "average_packed_words_per_frame": 9884.92857142857,
+      "escape_percent": 0.02889827806122449,
+      "total_bits": 2214125,
+      "total_escapes": 203
+    },
+    {
+      "cap_bits": 29,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.152221323797376,
+      "average_bytes_per_frame": 19770.73214285714,
+      "average_packed_words_per_frame": 9885.785714285714,
+      "escape_percent": 0.028755922011661807,
+      "total_bits": 2214322,
+      "total_escapes": 202
+    },
+    {
+      "cap_bits": 30,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1524918002915454,
+      "average_bytes_per_frame": 19772.428571428572,
+      "average_packed_words_per_frame": 9886.642857142857,
+      "escape_percent": 0.028471209912536443,
+      "total_bits": 2214512,
+      "total_escapes": 200
+    },
+    {
+      "cap_bits": 31,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.152759429664723,
+      "average_bytes_per_frame": 19774.10714285714,
+      "average_packed_words_per_frame": 9887.5,
+      "escape_percent": 0.02818649781341108,
+      "total_bits": 2214700,
+      "total_escapes": 198
+    },
+    {
+      "cap_bits": 32,
+      "datasets": 14,
+      "average_bits_per_pixel": 3.1530242119169096,
+      "average_bytes_per_frame": 19775.76785714286,
+      "average_packed_words_per_frame": 9888.285714285714,
+      "escape_percent": 0.027901785714285716,
+      "total_bits": 2214886,
+      "total_escapes": 196
+    }
+  ],
   "results": [
     {
       "dataset": "ir_full",

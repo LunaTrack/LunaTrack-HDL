@@ -218,9 +218,27 @@ function main() {
       ].join(','));
     }
   }
+  const summaries = caps.map(cap => {
+    const rows = report.filter(row => row.cap_bits === cap);
+    const totalBits = rows.reduce((sum, row) => sum + row.total_bits, 0);
+    const totalPixels = rows.reduce((sum, row) => sum + PIXELS, 0);
+    const totalEscapes = rows.reduce((sum, row) => sum + row.escapes, 0);
+    return {
+      cap_bits: cap,
+      datasets: rows.length,
+      average_bits_per_pixel: totalBits / totalPixels,
+      average_bytes_per_frame: totalBits / rows.length / 8,
+      average_packed_words_per_frame: rows.reduce((sum, row) => sum + row.packed_words, 0) / rows.length,
+      escape_percent: 100 * totalEscapes / totalPixels,
+      total_bits: totalBits,
+      total_escapes: totalEscapes,
+    };
+  });
   const outFile = path.join(inputDir, 'rice_rate_sweep.json');
   fs.writeFileSync(outFile, JSON.stringify({ width: WIDTH, height: HEIGHT, k: K,
-    quant_strength: QUANT_STRENGTH, sq_size: SQ_SIZE, caps, results: report }, null, 2) + '\n');
+    quant_strength: QUANT_STRENGTH, sq_size: SQ_SIZE, caps,
+    datasets: files.map(name => path.basename(name, path.extname(name))),
+    summaries, results: report }, null, 2) + '\n');
   console.error(`wrote ${outFile}`);
 }
 
