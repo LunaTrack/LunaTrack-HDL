@@ -1,6 +1,8 @@
-interface var32_if;
-    u32 d;
-    size32 length;
+// Variable-length Rice codeword.  The codec caps each codeword at sixteen
+// bits, including the fixed-width escape, so no 32-bit transport is needed.
+interface var16_if;
+    u16 d;
+    size16 length;
     boolean valid;
     boolean frame_end;
 endinterface
@@ -8,18 +10,18 @@ endinterface
 /* 
     RICE encode module
     inputs NEAR-quantized residual
-    outputs only up to 32 bits. (clamps to 32bit when exceeding. with escape code)
+    outputs only up to 16 bits (clamps to 16 bits with an escape code)
 
     JPEG-LS style RICE. q bits of 0, 1 as separator, and r
     000...000|1|rrr...rrrr (q + 1 + K bits)
 */
-module RICE_VAR32(
+module RICE_VAR16(
     input logic nRST,
     input logic CLK,
 
     residual_if residual,
 
-    var32_if output_data
+    var16_if output_data
 );
     uqsize residual_u;
 
@@ -36,27 +38,30 @@ module RICE_VAR32(
     assign q = residual_u >> consts::K;
     assign r = residual_u[consts::K-1:0];
 
-    // We will use escape code to avoid codewords bigger than 32 bits.
+    // We will use escape code to avoid codewords bigger than 16 bits.
     // if q < Q_THRESH, just rice-code it. otherwise, just output Q_THRESH bits of 0, and SQ_SIZE bits of raw residual
-    localparam int Q_THRESH = 32 - consts::SQ_SIZE;
+    localparam int MAX_CODE_BITS = 16;
+    localparam int Q_THRESH = MAX_CODE_BITS - consts::SQ_SIZE;
 
-    u32 rice_codeword;
-    size32 rice_len;
+    u16 rice_codeword;
+    size16 rice_len;
 
     always_comb begin
         if (q < Q_THRESH) begin
             // we dont need to generate bunch of 0 with mask or something. just do it and other bits are 0
             rice_codeword = (1 << consts::K) | r;
-            rice_len = q + 1 + consts::K; // SQ_SIZE is large. at least 3 bits i guess? this will not exceed 32 bits
+            rice_len = q + 1 + consts::K;
         end else begin
-            // again here, other bits are zero. except first SQ_SIZE bits
+            // The raw zig-zag residual occupies the low SQ_SIZE bits; the
+            // remaining escape bits are zero.  Since normal lengths stop
+            // below MAX_CODE_BITS, the fixed length identifies an escape.
             rice_codeword = unsigned'(residual_u); // prevent sign extend
-            rice_len = 32;
+            rice_len = MAX_CODE_BITS;
         end
     end
 
-    u32 buf_reg;
-    size32 buf_len;
+    u16 buf_reg;
+    size16 buf_len;
     boolean buf_valid;
     boolean buf_frame_end;
     

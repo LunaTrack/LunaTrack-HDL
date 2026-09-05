@@ -42,9 +42,9 @@ module CAM_PIPELINE(
         .residual_out(res)
     );
 
-    var32_if rice_codeword();
+    var16_if rice_codeword();
 
-    RICE_VAR32 rice32(
+    RICE_VAR16 rice16(
         .nRST(nRST),
         // .CLK(BUSCLK),
         .CLK(SYSCLK),
@@ -52,9 +52,9 @@ module CAM_PIPELINE(
         .output_data(rice_codeword)
     );
 
-    BITPACKER16_VAR32 bitpacker16(
+    BITPACKER16_VAR16 bitpacker16(
         .nRST(nRST),
-        .var32(rice_codeword),
+        .var16(rice_codeword),
         .CLK(SYSCLK),
         .packed_data(bitpack_out),
         .packed_frame_end(bitpack_frame_end),

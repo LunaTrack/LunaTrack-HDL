@@ -202,6 +202,7 @@ module MAIN (
 	generate
 		for (_arr_FD80E = 0; _arr_FD80E <= 2; _arr_FD80E = _arr_FD80E + 1) begin : dmafifos
 			reg wr_en;
+			reg rd_en;
 			wire [17:0] dout;
 			reg [17:0] din;
 			reg [7:0] addr;
@@ -337,7 +338,7 @@ module MAIN (
 					.ReA(1'b1),
 					.AddressStallB(1'b0),
 					.WeB(MAIN.dmafifos[_mbase_port_b].wr_en),
-					.ReB(1'b1)
+					.ReB(MAIN.dmafifos[_mbase_port_b].rd_en)
 				);
 				assign MAIN.cam0.linebuf.dout = data_out_a[15:0];
 			end
@@ -368,7 +369,10 @@ module MAIN (
 				reg [7:0] recon_pixel;
 				reg [8:0] med_temp;
 				wire signed [7:0] residual_q_tmp;
-				reg signed [7:0] residual_recon;
+				wire signed [7:0] residual_recon;
+				reg signed [8:0] residual_now;
+				reg signed [7:0] residual_q_now;
+				reg signed [9:0] residual_recon_now;
 				wire [7:0] max_AB;
 				wire [7:0] min_AB;
 				reg AgtB;
@@ -507,16 +511,15 @@ module MAIN (
 								state <= 3'd5;
 							end
 							3'd5: begin
-								residual <= $signed({1'b0, X}) - $signed({1'b0, X_hat});
+								residual_now = $signed({1'b0, X}) - $signed({1'b0, X_hat});
+								residual <= residual_now;
+								residual_q_now = quantize(residual_now);
+								residual_q <= residual_q_now;
+								residual_recon_now = {residual_now[7:consts_QUANT_STRENGTH], 2'b10};
+								recon_pixel <= residual_recon_now + X_hat;
 								state <= 3'd6;
 							end
 							3'd6: begin
-								residual_q <= quantize(residual);
-								residual_recon = {residual[7:consts_QUANT_STRENGTH], 2'b10};
-								recon_pixel <= residual_recon + X_hat;
-								state <= 3'd7;
-							end
-							3'd7: begin
 								A <= recon_pixel;
 								C <= B;
 								MAIN.cam0.res.valid <= 1;
@@ -530,12 +533,12 @@ module MAIN (
 			assign dpcm.nRST = nRST;
 			assign dpcm.HSCLK = SYSCLK;
 			if (1) begin : rice_codeword
-				reg [31:0] d;
-				reg [5:0] length;
+				reg [15:0] d;
+				reg [4:0] length;
 				reg valid;
 				reg frame_end;
 			end
-			if (1) begin : rice32
+			if (1) begin : rice16
 				reg _sv2v_0;
 				wire nRST;
 				wire CLK;
@@ -548,9 +551,10 @@ module MAIN (
 				wire [1:0] r;
 				assign q = residual_u >> consts_K;
 				assign r = residual_u[1:0];
-				localparam signed [31:0] Q_THRESH = 24;
-				reg [31:0] rice_codeword;
-				reg [5:0] rice_len;
+				localparam signed [31:0] MAX_CODE_BITS = 16;
+				localparam signed [31:0] Q_THRESH = MAX_CODE_BITS - consts_SQ_SIZE;
+				reg [15:0] rice_codeword;
+				reg [4:0] rice_len;
 				always @(*) begin
 					if (_sv2v_0)
 						;
@@ -560,11 +564,11 @@ module MAIN (
 					end
 					else begin
 						rice_codeword = $unsigned(residual_u);
-						rice_len = 32;
+						rice_len = MAX_CODE_BITS;
 					end
 				end
-				reg [31:0] buf_reg;
-				reg [5:0] buf_len;
+				reg [15:0] buf_reg;
+				reg [4:0] buf_len;
 				reg buf_valid;
 				reg buf_frame_end;
 				always @(posedge CLK or negedge nRST)
@@ -590,8 +594,8 @@ module MAIN (
 					end
 				initial _sv2v_0 = 0;
 			end
-			assign rice32.nRST = nRST;
-			assign rice32.CLK = SYSCLK;
+			assign rice16.nRST = nRST;
+			assign rice16.CLK = SYSCLK;
 			if (1) begin : bitpacker16
 				wire nRST;
 				wire CLK;
@@ -600,8 +604,8 @@ module MAIN (
 				wire packed_valid;
 				reg [18:0] buffer;
 				reg [15:0] cnt_oh;
-				reg [31:0] input_shift;
-				reg [3:0] nibbles_left;
+				reg [15:0] input_shift;
+				reg [2:0] nibbles_left;
 				reg [1:0] tail_bits;
 				reg input_frame_end;
 				reg run_nibble;
@@ -740,7 +744,7 @@ module MAIN (
 									buffer <= first_nibble_buffer;
 								cnt_oh <= {cnt_oh[11:0], cnt_oh[15:12]};
 								input_shift <= MAIN.cam0.rice_codeword.d >> 4;
-								if (MAIN.cam0.rice_codeword.length[5:2] == 1) begin
+								if (MAIN.cam0.rice_codeword.length[4:2] == 1) begin
 									if (MAIN.cam0.rice_codeword.length[1:0] != 0)
 										run_tail <= 1;
 									else if (MAIN.cam0.rice_codeword.frame_end) begin
@@ -751,7 +755,7 @@ module MAIN (
 									end
 								end
 								else begin
-									nibbles_left <= MAIN.cam0.rice_codeword.length[5:2] - 1;
+									nibbles_left <= MAIN.cam0.rice_codeword.length[4:2] - 1;
 									run_nibble <= 1;
 								end
 							end
@@ -898,7 +902,7 @@ module MAIN (
 					.ReA(1'b1),
 					.AddressStallB(1'b0),
 					.WeB(MAIN.dmafifos[_mbase_port_b].wr_en),
-					.ReB(1'b1)
+					.ReB(MAIN.dmafifos[_mbase_port_b].rd_en)
 				);
 				assign MAIN.cam1.linebuf.dout = data_out_a[15:0];
 			end
@@ -929,7 +933,10 @@ module MAIN (
 				reg [7:0] recon_pixel;
 				reg [8:0] med_temp;
 				wire signed [7:0] residual_q_tmp;
-				reg signed [7:0] residual_recon;
+				wire signed [7:0] residual_recon;
+				reg signed [8:0] residual_now;
+				reg signed [7:0] residual_q_now;
+				reg signed [9:0] residual_recon_now;
 				wire [7:0] max_AB;
 				wire [7:0] min_AB;
 				reg AgtB;
@@ -1068,16 +1075,15 @@ module MAIN (
 								state <= 3'd5;
 							end
 							3'd5: begin
-								residual <= $signed({1'b0, X}) - $signed({1'b0, X_hat});
+								residual_now = $signed({1'b0, X}) - $signed({1'b0, X_hat});
+								residual <= residual_now;
+								residual_q_now = quantize(residual_now);
+								residual_q <= residual_q_now;
+								residual_recon_now = {residual_now[7:consts_QUANT_STRENGTH], 2'b10};
+								recon_pixel <= residual_recon_now + X_hat;
 								state <= 3'd6;
 							end
 							3'd6: begin
-								residual_q <= quantize(residual);
-								residual_recon = {residual[7:consts_QUANT_STRENGTH], 2'b10};
-								recon_pixel <= residual_recon + X_hat;
-								state <= 3'd7;
-							end
-							3'd7: begin
 								A <= recon_pixel;
 								C <= B;
 								MAIN.cam1.res.valid <= 1;
@@ -1091,12 +1097,12 @@ module MAIN (
 			assign dpcm.nRST = nRST;
 			assign dpcm.HSCLK = SYSCLK;
 			if (1) begin : rice_codeword
-				reg [31:0] d;
-				reg [5:0] length;
+				reg [15:0] d;
+				reg [4:0] length;
 				reg valid;
 				reg frame_end;
 			end
-			if (1) begin : rice32
+			if (1) begin : rice16
 				reg _sv2v_0;
 				wire nRST;
 				wire CLK;
@@ -1109,9 +1115,10 @@ module MAIN (
 				wire [1:0] r;
 				assign q = residual_u >> consts_K;
 				assign r = residual_u[1:0];
-				localparam signed [31:0] Q_THRESH = 24;
-				reg [31:0] rice_codeword;
-				reg [5:0] rice_len;
+				localparam signed [31:0] MAX_CODE_BITS = 16;
+				localparam signed [31:0] Q_THRESH = MAX_CODE_BITS - consts_SQ_SIZE;
+				reg [15:0] rice_codeword;
+				reg [4:0] rice_len;
 				always @(*) begin
 					if (_sv2v_0)
 						;
@@ -1121,11 +1128,11 @@ module MAIN (
 					end
 					else begin
 						rice_codeword = $unsigned(residual_u);
-						rice_len = 32;
+						rice_len = MAX_CODE_BITS;
 					end
 				end
-				reg [31:0] buf_reg;
-				reg [5:0] buf_len;
+				reg [15:0] buf_reg;
+				reg [4:0] buf_len;
 				reg buf_valid;
 				reg buf_frame_end;
 				always @(posedge CLK or negedge nRST)
@@ -1151,8 +1158,8 @@ module MAIN (
 					end
 				initial _sv2v_0 = 0;
 			end
-			assign rice32.nRST = nRST;
-			assign rice32.CLK = SYSCLK;
+			assign rice16.nRST = nRST;
+			assign rice16.CLK = SYSCLK;
 			if (1) begin : bitpacker16
 				wire nRST;
 				wire CLK;
@@ -1161,8 +1168,8 @@ module MAIN (
 				wire packed_valid;
 				reg [18:0] buffer;
 				reg [15:0] cnt_oh;
-				reg [31:0] input_shift;
-				reg [3:0] nibbles_left;
+				reg [15:0] input_shift;
+				reg [2:0] nibbles_left;
 				reg [1:0] tail_bits;
 				reg input_frame_end;
 				reg run_nibble;
@@ -1301,7 +1308,7 @@ module MAIN (
 									buffer <= first_nibble_buffer;
 								cnt_oh <= {cnt_oh[11:0], cnt_oh[15:12]};
 								input_shift <= MAIN.cam1.rice_codeword.d >> 4;
-								if (MAIN.cam1.rice_codeword.length[5:2] == 1) begin
+								if (MAIN.cam1.rice_codeword.length[4:2] == 1) begin
 									if (MAIN.cam1.rice_codeword.length[1:0] != 0)
 										run_tail <= 1;
 									else if (MAIN.cam1.rice_codeword.frame_end) begin
@@ -1312,7 +1319,7 @@ module MAIN (
 									end
 								end
 								else begin
-									nibbles_left <= MAIN.cam1.rice_codeword.length[5:2] - 1;
+									nibbles_left <= MAIN.cam1.rice_codeword.length[4:2] - 1;
 									run_nibble <= 1;
 								end
 							end
@@ -1459,7 +1466,7 @@ module MAIN (
 					.ReA(1'b1),
 					.AddressStallB(1'b0),
 					.WeB(MAIN.dmafifos[_mbase_port_b].wr_en),
-					.ReB(1'b1)
+					.ReB(MAIN.dmafifos[_mbase_port_b].rd_en)
 				);
 				assign MAIN.cam2.linebuf.dout = data_out_a[15:0];
 			end
@@ -1490,7 +1497,10 @@ module MAIN (
 				reg [7:0] recon_pixel;
 				reg [8:0] med_temp;
 				wire signed [7:0] residual_q_tmp;
-				reg signed [7:0] residual_recon;
+				wire signed [7:0] residual_recon;
+				reg signed [8:0] residual_now;
+				reg signed [7:0] residual_q_now;
+				reg signed [9:0] residual_recon_now;
 				wire [7:0] max_AB;
 				wire [7:0] min_AB;
 				reg AgtB;
@@ -1629,16 +1639,15 @@ module MAIN (
 								state <= 3'd5;
 							end
 							3'd5: begin
-								residual <= $signed({1'b0, X}) - $signed({1'b0, X_hat});
+								residual_now = $signed({1'b0, X}) - $signed({1'b0, X_hat});
+								residual <= residual_now;
+								residual_q_now = quantize(residual_now);
+								residual_q <= residual_q_now;
+								residual_recon_now = {residual_now[7:consts_QUANT_STRENGTH], 2'b10};
+								recon_pixel <= residual_recon_now + X_hat;
 								state <= 3'd6;
 							end
 							3'd6: begin
-								residual_q <= quantize(residual);
-								residual_recon = {residual[7:consts_QUANT_STRENGTH], 2'b10};
-								recon_pixel <= residual_recon + X_hat;
-								state <= 3'd7;
-							end
-							3'd7: begin
 								A <= recon_pixel;
 								C <= B;
 								MAIN.cam2.res.valid <= 1;
@@ -1652,12 +1661,12 @@ module MAIN (
 			assign dpcm.nRST = nRST;
 			assign dpcm.HSCLK = SYSCLK;
 			if (1) begin : rice_codeword
-				reg [31:0] d;
-				reg [5:0] length;
+				reg [15:0] d;
+				reg [4:0] length;
 				reg valid;
 				reg frame_end;
 			end
-			if (1) begin : rice32
+			if (1) begin : rice16
 				reg _sv2v_0;
 				wire nRST;
 				wire CLK;
@@ -1670,9 +1679,10 @@ module MAIN (
 				wire [1:0] r;
 				assign q = residual_u >> consts_K;
 				assign r = residual_u[1:0];
-				localparam signed [31:0] Q_THRESH = 24;
-				reg [31:0] rice_codeword;
-				reg [5:0] rice_len;
+				localparam signed [31:0] MAX_CODE_BITS = 16;
+				localparam signed [31:0] Q_THRESH = MAX_CODE_BITS - consts_SQ_SIZE;
+				reg [15:0] rice_codeword;
+				reg [4:0] rice_len;
 				always @(*) begin
 					if (_sv2v_0)
 						;
@@ -1682,11 +1692,11 @@ module MAIN (
 					end
 					else begin
 						rice_codeword = $unsigned(residual_u);
-						rice_len = 32;
+						rice_len = MAX_CODE_BITS;
 					end
 				end
-				reg [31:0] buf_reg;
-				reg [5:0] buf_len;
+				reg [15:0] buf_reg;
+				reg [4:0] buf_len;
 				reg buf_valid;
 				reg buf_frame_end;
 				always @(posedge CLK or negedge nRST)
@@ -1712,8 +1722,8 @@ module MAIN (
 					end
 				initial _sv2v_0 = 0;
 			end
-			assign rice32.nRST = nRST;
-			assign rice32.CLK = SYSCLK;
+			assign rice16.nRST = nRST;
+			assign rice16.CLK = SYSCLK;
 			if (1) begin : bitpacker16
 				wire nRST;
 				wire CLK;
@@ -1722,8 +1732,8 @@ module MAIN (
 				wire packed_valid;
 				reg [18:0] buffer;
 				reg [15:0] cnt_oh;
-				reg [31:0] input_shift;
-				reg [3:0] nibbles_left;
+				reg [15:0] input_shift;
+				reg [2:0] nibbles_left;
 				reg [1:0] tail_bits;
 				reg input_frame_end;
 				reg run_nibble;
@@ -1862,7 +1872,7 @@ module MAIN (
 									buffer <= first_nibble_buffer;
 								cnt_oh <= {cnt_oh[11:0], cnt_oh[15:12]};
 								input_shift <= MAIN.cam2.rice_codeword.d >> 4;
-								if (MAIN.cam2.rice_codeword.length[5:2] == 1) begin
+								if (MAIN.cam2.rice_codeword.length[4:2] == 1) begin
 									if (MAIN.cam2.rice_codeword.length[1:0] != 0)
 										run_tail <= 1;
 									else if (MAIN.cam2.rice_codeword.frame_end) begin
@@ -1873,7 +1883,7 @@ module MAIN (
 									end
 								end
 								else begin
-									nibbles_left <= MAIN.cam2.rice_codeword.length[5:2] - 1;
+									nibbles_left <= MAIN.cam2.rice_codeword.length[4:2] - 1;
 									run_nibble <= 1;
 								end
 							end
@@ -1929,14 +1939,18 @@ module MAIN (
 			wire fetch_valids [0:2];
 			wire [15:0] fetch_datas [0:2];
 			wire fetch_frame_ends [0:2];
+			wire [8:0] skid_counts [0:2];
+			wire skid_overflow [0:2];
 			genvar _gv_i_1;
 			for (_gv_i_1 = 0; _gv_i_1 < 3; _gv_i_1 = _gv_i_1 + 1) begin : genblk1
 				localparam i = _gv_i_1;
 				localparam _bbase_33E75_mem = _gv_i_1 + _mbase_mems;
+				localparam _param_33E75_MEM_LATENCY = 3;
+				localparam _param_33E75_BUF_DEPTH = 2;
 				if (1) begin : prefetcher
 					reg _sv2v_0;
-					localparam signed [31:0] MEM_LATENCY = 2;
-					localparam signed [31:0] BUF_DEPTH = 2;
+					localparam signed [31:0] MEM_LATENCY = _param_33E75_MEM_LATENCY;
+					localparam signed [31:0] BUF_DEPTH = _param_33E75_BUF_DEPTH;
 					wire nRST;
 					wire CLK;
 					wire [15:0] data;
@@ -1947,12 +1961,13 @@ module MAIN (
 					reg [15:0] fetch_data;
 					reg fetch_valid;
 					reg fetch_frame_end;
-					(* keep *) reg [7:0] fifo_size;
+					reg overflow;
+					(* keep *) reg [8:0] fifo_size;
 					reg [7:0] wr_ptr;
 					reg [7:0] rd_ptr;
 					reg wr;
 					reg rd;
-					reg [1:0] rd_pipe;
+					reg [2:0] rd_pipe;
 					reg [1:0] inflight_cnt;
 					reg [15:0] buf_data [0:1];
 					reg [1:0] buf_cnt;
@@ -1967,9 +1982,10 @@ module MAIN (
 						if (_sv2v_0)
 							;
 						MAIN.dmafifos[_mbase_mem].wr_en = 0;
+						MAIN.dmafifos[_mbase_mem].rd_en = 0;
 						MAIN.dmafifos[_mbase_mem].addr = rd_ptr;
 						MAIN.dmafifos[_mbase_mem].din = {1'b0, data_frame_end, data};
-						wr = data_valid;
+						wr = data_valid && (fifo_size != 9'd256);
 						rd = (!wr && (fifo_size != 0)) && ((buf_cnt + inflight_cnt) < BUF_DEPTH);
 						if (wr) begin
 							MAIN.dmafifos[_mbase_mem].wr_en = 1;
@@ -1977,9 +1993,10 @@ module MAIN (
 						end
 						else if (rd) begin
 							MAIN.dmafifos[_mbase_mem].wr_en = 0;
+							MAIN.dmafifos[_mbase_mem].rd_en = 1;
 							MAIN.dmafifos[_mbase_mem].addr = rd_ptr;
 						end
-						arrival = rd_pipe[1];
+						arrival = rd_pipe[2];
 						buf_push = arrival;
 						buf_pop = consume && fetch_valid;
 						fetch_data = buf_data[buf_rd_ptr];
@@ -1998,8 +2015,11 @@ module MAIN (
 							buf_rd_ptr <= 0;
 							buf_frame_end0 <= 0;
 							buf_frame_end1 <= 0;
+							overflow <= 0;
 						end
 						else begin
+							if (data_valid && !wr)
+								overflow <= 1;
 							if (wr) begin
 								wr_ptr <= wr_ptr + 1;
 								fifo_size <= fifo_size + 1;
@@ -2008,7 +2028,7 @@ module MAIN (
 								rd_ptr <= rd_ptr + 1;
 								fifo_size <= fifo_size - 1;
 							end
-							rd_pipe <= {rd_pipe[0:0], rd};
+							rd_pipe <= {rd_pipe[1:0], rd};
 							inflight_cnt <= (inflight_cnt + (rd ? 1 : 0)) - (arrival ? 1 : 0);
 							if (buf_push) begin
 								buf_data[buf_wr_ptr] <= MAIN.dmafifos[_mbase_mem].dout[15:0];
@@ -2033,31 +2053,37 @@ module MAIN (
 				assign fetch_datas[i] = prefetcher.fetch_data;
 				assign fetch_valids[i] = prefetcher.fetch_valid;
 				assign fetch_frame_ends[i] = prefetcher.fetch_frame_end;
+				assign skid_overflow[i] = prefetcher.overflow;
+				assign skid_counts[i] = prefetcher.fifo_size;
 			end
-			reg hsel;
-			reg [1:0] htrans;
-			reg [14:0] haddr_offset16;
+			wire hsel;
+			wire [1:0] htrans;
+			wire [14:0] haddr_offset16;
 			reg [44:0] offset16;
 			reg [29:0] ctr16;
-			reg [0:2] sent_ch;
 			localparam [15:0] CHANNEL_STRIDE_HW = (BUFFER_SIZE * BUFFER_COUNT) / 2;
 			localparam [15:0] BUFFER_SIZE_HW = BUFFER_SIZE / 2;
 			localparam [44:0] CH_BASE = {15'd0, sv2v_cast_15(CHANNEL_STRIDE_HW * 1), sv2v_cast_15(CHANNEL_STRIDE_HW * 2)};
-			reg [15:0] hwdata16;
+			reg [15:0] addr_data16;
+			reg [15:0] data_data16;
+			reg addr_frame_end;
 			reg data_frame_end;
-			reg [1:0] tx_channel;
+			reg [1:0] addr_channel;
+			reg [1:0] data_channel;
+			reg [14:0] addr_offset16;
+			reg addr_valid;
+			reg data_valid;
 			reg [1:0] rr_ptr;
 			reg [1:0] grant_ch;
 			reg grant_valid;
-			reg [1:0] bus_state;
 			always @(*) begin
 				if (_sv2v_0)
 					;
 				MAIN.ahb.hready = MAIN.ahb.hreadyout;
-				MAIN.ahb.hsel = hsel;
-				MAIN.ahb.htrans = htrans;
-				MAIN.ahb.haddr = 32'h20010000 | {16'b0000000000000000, haddr_offset16, 1'b0};
-				MAIN.ahb.hwdata = {hwdata16, hwdata16};
+				MAIN.ahb.hsel = addr_valid || data_valid;
+				MAIN.ahb.htrans = (addr_valid ? 2'b10 : 2'b00);
+				MAIN.ahb.haddr = 32'h20010000 | {16'b0000000000000000, addr_offset16, 1'b0};
+				MAIN.ahb.hwdata = {data_data16, data_data16};
 				MAIN.ahb.hsize = 1;
 				MAIN.ahb.hburst = 0;
 				MAIN.ahb.hwrite = 1;
@@ -2105,7 +2131,7 @@ module MAIN (
 							grant_valid = 1;
 						end
 				endcase
-				if (bus_state == 2'd0) begin
+				if ((!addr_valid && (!data_valid || MAIN.ahb.hreadyout)) || (addr_valid && MAIN.ahb.hreadyout)) begin
 					if (grant_valid)
 						fetch_consumes[grant_ch] = 1;
 				end
@@ -2130,56 +2156,50 @@ module MAIN (
 			endtask
 			always @(posedge SYSCLK or negedge nRST)
 				if (!nRST) begin
-					hwdata16 <= 0;
-					hsel <= 0;
-					htrans <= 2'b00;
-					haddr_offset16 <= 0;
-					offset16 <= CH_BASE;
-					sent_ch <= {3 {1'd0}};
+					addr_data16 <= 0;
+					data_data16 <= 0;
+					addr_frame_end <= 0;
 					data_frame_end <= 0;
-					tx_channel <= 0;
+					addr_channel <= 0;
+					data_channel <= 0;
+					addr_offset16 <= 0;
+					addr_valid <= 0;
+					data_valid <= 0;
+					offset16 <= CH_BASE;
 					rr_ptr <= 0;
-					bus_state <= 2'd0;
 					frame_end_out <= {3 {1'd0}};
 				end
 				else begin
-					sent_ch <= {3 {1'd0}};
-					case (bus_state)
-						2'd0: begin
-							hsel <= 0;
-							htrans <= 2'b00;
-							if (grant_valid) begin
-								hwdata16 <= fetch_datas[grant_ch];
-								data_frame_end <= fetch_frame_ends[grant_ch];
-								tx_channel <= grant_ch;
-								haddr_offset16 <= offset16[(2 - grant_ch) * 15+:15];
-								if (grant_ch == 0)
-									incr_offset_opt_n0;
-								else if (grant_ch == 1)
-									incr_offset_opt_n1;
-								else
-									incr_offset_opt_n2;
-								rr_ptr <= (grant_ch == 2 ? 0 : grant_ch + 1);
-								hsel <= 1;
-								htrans <= 2'b10;
-								bus_state <= 2'd1;
-							end
+					if (data_valid && MAIN.ahb.hreadyout) begin
+						if (data_frame_end)
+							frame_end_out[data_channel] <= ~frame_end_out[data_channel];
+					end
+					if (MAIN.ahb.hreadyout && addr_valid) begin
+						data_valid <= 1;
+						data_data16 <= addr_data16;
+						data_frame_end <= addr_frame_end;
+						data_channel <= addr_channel;
+					end
+					else if (data_valid && MAIN.ahb.hreadyout)
+						data_valid <= 0;
+					if ((!addr_valid && (!data_valid || MAIN.ahb.hreadyout)) || (addr_valid && MAIN.ahb.hreadyout)) begin
+						if (grant_valid) begin
+							addr_valid <= 1;
+							addr_data16 <= fetch_datas[grant_ch];
+							addr_frame_end <= fetch_frame_ends[grant_ch];
+							addr_channel <= grant_ch;
+							addr_offset16 <= offset16[(2 - grant_ch) * 15+:15];
+							if (grant_ch == 0)
+								incr_offset_opt_n0;
+							else if (grant_ch == 1)
+								incr_offset_opt_n1;
+							else
+								incr_offset_opt_n2;
+							rr_ptr <= (grant_ch == 2 ? 0 : grant_ch + 1);
 						end
-						2'd1:
-							if (MAIN.ahb.hreadyout) begin
-								htrans <= 2'b00;
-								bus_state <= 2'd2;
-							end
-						2'd2:
-							if (MAIN.ahb.hreadyout) begin
-								hsel <= 0;
-								sent_ch[tx_channel] <= 1;
-								if (data_frame_end)
-									frame_end_out[tx_channel] <= ~frame_end_out[tx_channel];
-								bus_state <= 2'd0;
-							end
-						default: bus_state <= 2'd0;
-					endcase
+						else
+							addr_valid <= 0;
+					end
 				end
 			always @(posedge SYSCLK or negedge nRST)
 				if (!nRST) begin
@@ -2187,7 +2207,7 @@ module MAIN (
 					interrupts_out <= {3 {1'd0}};
 				end
 				else begin
-					if (sent_ch[0]) begin
+					if ((data_valid && MAIN.ahb.hreadyout) && (data_channel == 0)) begin
 						if (ctr16[20+:10] == 0) begin
 							ctr16[20+:10] <= BUFFER_SIZE_HW - 1;
 							interrupts_out[0] <= ~interrupts_out[0];
@@ -2195,7 +2215,7 @@ module MAIN (
 						else
 							ctr16[20+:10] <= ctr16[20+:10] - 1;
 					end
-					if (sent_ch[1]) begin
+					if ((data_valid && MAIN.ahb.hreadyout) && (data_channel == 1)) begin
 						if (ctr16[10+:10] == 0) begin
 							ctr16[10+:10] <= BUFFER_SIZE_HW - 1;
 							interrupts_out[1] <= ~interrupts_out[1];
@@ -2203,7 +2223,7 @@ module MAIN (
 						else
 							ctr16[10+:10] <= ctr16[10+:10] - 1;
 					end
-					if (sent_ch[2]) begin
+					if ((data_valid && MAIN.ahb.hreadyout) && (data_channel == 2)) begin
 						if (ctr16[0+:10] == 0) begin
 							ctr16[0+:10] <= BUFFER_SIZE_HW - 1;
 							interrupts_out[2] <= ~interrupts_out[2];
@@ -2222,4 +2242,77 @@ module MAIN (
 	assign ahb_ctrl.frame_ends = bitpack_frame_ends;
 	assign cambuf_ints = ahb_ctrl.interrupts_out;
 	assign cam_frame_end_ints = ahb_ctrl.frame_end_out;
+endmodule
+module SKID_WORD_FIFO2 (
+	nRST,
+	CLK,
+	data,
+	data_valid,
+	frame_end,
+	consume,
+	fetch_data,
+	fetch_valid,
+	fetch_frame_end,
+	count,
+	overflow
+);
+	reg _sv2v_0;
+	input wire nRST;
+	input wire CLK;
+	input wire [15:0] data;
+	input wire data_valid;
+	input wire frame_end;
+	input wire consume;
+	output reg [15:0] fetch_data;
+	output reg fetch_valid;
+	output reg fetch_frame_end;
+	output reg [1:0] count;
+	output reg overflow;
+	reg [16:0] word0;
+	reg [16:0] word1;
+	reg push;
+	reg pop;
+	reg accept_push;
+	always @(*) begin
+		if (_sv2v_0)
+			;
+		push = data_valid;
+		fetch_valid = count != 0;
+		fetch_data = word0[15:0];
+		fetch_frame_end = fetch_valid && word0[16];
+		pop = consume && fetch_valid;
+		accept_push = push && ((count < 2) || pop);
+	end
+	always @(posedge CLK or negedge nRST)
+		if (!nRST) begin
+			count <= 0;
+			overflow <= 0;
+			word0 <= 0;
+			word1 <= 0;
+		end
+		else begin
+			if (push && !accept_push)
+				overflow <= 1;
+			if (pop) begin
+				if (count == 1) begin
+					word0 <= (accept_push ? {frame_end, data} : 0);
+					word1 <= 0;
+				end
+				else begin
+					word0 <= word1;
+					word1 <= (accept_push ? {frame_end, data} : 0);
+				end
+			end
+			else if (accept_push) begin
+				if (count == 0)
+					word0 <= {frame_end, data};
+				else
+					word1 <= {frame_end, data};
+			end
+			if (accept_push && !pop)
+				count <= count + 1;
+			else if (pop && !accept_push)
+				count <= count - 1;
+		end
+	initial _sv2v_0 = 0;
 endmodule

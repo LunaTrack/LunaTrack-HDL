@@ -1,6 +1,7 @@
-# The accelerated packer accepts a legal Rice word in at most 8 SYSCLK
-# cycles.  At PCLK=14 MHz the throughput-safe floor is therefore 112 MHz.
-SYSCLK 112
+# With Rice16 and the merged DPCM residual/quantization state, the measured
+# sustained DVP floor is just above 90.5 MHz at PCLK=14 MHz. 96 MHz provides
+# margin while leaving timing headroom for the AHB/M9K staging path.
+SYSCLK 96
 
 HSECLK 12
 

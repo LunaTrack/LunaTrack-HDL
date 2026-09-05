@@ -1,12 +1,12 @@
 `timescale 1ns/1ps
 
-// Self-checking test for BITPACKER16_VAR32. The stimulus includes every
-// codeword length and repeats with nine SYSCLK cycles between words, which is
-// the worst-case 32-bit service interval at PCLK=14 MHz, SYSCLK=126 MHz.
+// Self-checking test for BITPACKER16_VAR16. The stimulus includes every
+// supported codeword length and repeats with five SYSCLK cycles between words,
+// which is faster than the four-cycle 16-bit escape service time.
 module TB_BITPACKER;
     logic clk = 0;
     logic nrst = 0;
-    var32_if in_word();
+    var16_if in_word();
     u16 packed_data;
     boolean packed_valid;
     boolean packed_frame_end;
@@ -19,9 +19,9 @@ module TB_BITPACKER;
     logic[63:0] ref_buffer;
     integer ref_count;
 
-    BITPACKER16_VAR32 dut(
+    BITPACKER16_VAR16 dut(
         .nRST(nrst),
-        .var32(in_word),
+        .var16(in_word),
         .CLK(clk),
         .packed_data(packed_data),
         .packed_frame_end(packed_frame_end),
@@ -42,7 +42,7 @@ module TB_BITPACKER;
     // chunk convention as the existing bitstream format and emits a padded
     // final word at frame end.
     task automatic reference_accept(
-        input u32 data,
+        input u16 data,
         input integer length,
         input integer is_frame_end
     );
@@ -77,7 +77,7 @@ module TB_BITPACKER;
     endtask
 
     task automatic send_word(
-        input u32 data,
+        input u16 data,
         input integer length,
         input integer is_frame_end
     );
@@ -143,11 +143,11 @@ module TB_BITPACKER;
         // Cover every input length. Non-frame words prove cross-word packing;
         // the final length of each pass proves both flush cases.
         for (pass = 0; pass < 3; pass = pass + 1) begin
-            for (length = 1; length <= 32; length = length + 1) begin
+            for (length = 1; length <= 16; length = length + 1) begin
                 send_word(
                     (32'h9e37_79b9 * (length + pass * 37)) ^ (32'hd1b5_4a32 >> pass),
                     length,
-                    length == 32
+                    length == 16
                 );
             end
         end

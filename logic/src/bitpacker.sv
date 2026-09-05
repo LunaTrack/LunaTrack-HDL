@@ -1,15 +1,15 @@
-// Packs the LSB-first, variable-length Rice words in var32 into 16-bit words.
+// Packs the LSB-first, variable-length Rice words in var16 into 16-bit words.
 //
-// There is deliberately no variable barrel shifter in this block. RICE_VAR32
-// emits lengths 3..26 or the 32-bit escape. The first nibble is consumed in
-// the acceptance cycle, so a 32-bit word takes eight SYSCLK cycles total.
+// There is deliberately no variable barrel shifter in this block. RICE_VAR16
+// emits lengths 3..10 or the 16-bit escape. The first nibble is consumed in
+// the acceptance cycle, so a 16-bit word takes four SYSCLK cycles total.
 // A frame-only flush consumes one extra cycle, but there is no following pixel
-// to lose at a frame boundary. This is safe for PCLK <= 14 MHz at SYSCLK >=
-// 112 MHz.
-module BITPACKER16_VAR32(
+// to lose at a frame boundary. The packer itself therefore has ample margin
+// at the selected 96 MHz SYSCLK; the end-to-end DPCM limit is measured below.
+module BITPACKER16_VAR16(
     input logic nRST,
 
-    var32_if var32,
+    var16_if var16,
 
     input logic CLK,
 
@@ -25,8 +25,8 @@ module BITPACKER16_VAR32(
     buf_t buffer;
     logic[15:0] cnt_oh;
 
-    u32 input_shift;
-    logic[3:0] nibbles_left; // 0..8
+    u16 input_shift;
+    logic[2:0] nibbles_left; // 0..4
     logic[1:0] tail_bits;    // 0..3
     boolean input_frame_end;
 
@@ -57,7 +57,7 @@ module BITPACKER16_VAR32(
     buf_t tail3_buffer;
 
     assign nibble_buffer = (buffer << 4) | input_shift[3:0];
-    assign first_nibble_buffer = (buffer << 4) | var32.d[3:0];
+    assign first_nibble_buffer = (buffer << 4) | var16.d[3:0];
     assign tail1_buffer = (buffer << 1) | input_shift[0];
     assign tail2_buffer = (buffer << 2) | input_shift[1:0];
     assign tail3_buffer = (buffer << 3) | input_shift[2:0];
@@ -183,18 +183,18 @@ module BITPACKER16_VAR32(
                 cnt_oh <= 16'b0000_0000_0000_0001;
                 run_flush <= 0;
 
-            end else if (var32.valid) begin
-                // RICE_VAR32 never produces length zero. Keeping this check
+            end else if (var16.valid) begin
+                // RICE_VAR16 never produces length zero. Keeping this check
                 // makes a malformed producer visible in simulation instead of
                 // silently making the bitpacker busy forever.
-                assert (var32.length != 0)
-                    else $error("BITPACKER16_VAR32 received a zero-length word");
+                assert (var16.length != 0)
+                    else $error("BITPACKER16_VAR16 received a zero-length word");
 
-                tail_bits <= var32.length[1:0];
-                input_frame_end <= var32.frame_end;
-                input_shift <= var32.d;
+                tail_bits <= var16.length[1:0];
+                input_frame_end <= var16.frame_end;
+                input_shift <= var16.d;
 
-                if (var32.length >= 4) begin
+                if (var16.length >= 4) begin
                     // Consume the first nibble in the acceptance cycle.
                     if (|cnt_oh[15:12]) begin
                         emit_data <= first_nibble_buffer[15:0];
@@ -204,17 +204,17 @@ module BITPACKER16_VAR32(
                         buffer <= first_nibble_buffer;
                     end
                     cnt_oh <= {cnt_oh[11:0], cnt_oh[15:12]};
-                    input_shift <= var32.d >> 4;
+                    input_shift <= var16.d >> 4;
 
-                    if (var32.length[5:2] == 1) begin
-                        if (var32.length[1:0] != 0)
+                    if (var16.length[4:2] == 1) begin
+                        if (var16.length[1:0] != 0)
                             run_tail <= 1;
-                        else if (var32.frame_end) begin
+                        else if (var16.frame_end) begin
                             if (cnt_oh[12]) emit_frame_end <= 1;
                             else run_flush <= 1;
                         end
                     end else begin
-                        nibbles_left <= var32.length[5:2] - 1;
+                        nibbles_left <= var16.length[4:2] - 1;
                         run_nibble <= 1;
                     end
                 end else begin

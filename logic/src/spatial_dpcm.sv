@@ -101,7 +101,7 @@ module SPATIAL_MED_DPCM_NEAR(
     residual_if residual_out
 );
     // why so many split-up PROC states? because of timing huh.
-    typedef enum logic[2:0] { READY, LOAD, PROC_MED_L0, PROC_MED_L1, PROC_MED_L2, PROC_MED_L3, PROC_QUANT, PROC_WRITE } state_t;
+    typedef enum logic[2:0] { READY, LOAD, PROC_MED_L0, PROC_MED_L1, PROC_MED_L2, PROC_MED_L3, PROC_WRITE } state_t;
 
     u8 pixel_data;
 
@@ -122,6 +122,9 @@ module SPATIAL_MED_DPCM_NEAR(
     u9 med_temp;
     sqsize residual_q_tmp;
     sqsize residual_recon;
+    s9 residual_now;
+    sqsize residual_q_now;
+    s10 residual_recon_now;
 
     u8 max_AB, min_AB;
 
@@ -286,16 +289,22 @@ module SPATIAL_MED_DPCM_NEAR(
             end
 
             PROC_MED_L3: begin
-                residual <= $signed({ 1'b0, X }) - $signed({ 1'b0, X_hat });
+                // Residual generation and quantization are both small fixed
+                // arithmetic operations.  Keeping them in one state removes
+                // a whole SYSCLK from the per-pixel service time (the old
+                // separate PROC_QUANT state was the reason the design needed
+                // essentially eight clocks per pixel at 14 MHz PCLK).
+                residual_now = $signed({ 1'b0, X }) - $signed({ 1'b0, X_hat });
+                residual <= residual_now;
+                residual_q_now = quantize(residual_now);
+                residual_q <= residual_q_now;
+                // Preserve the established RTL reconstruction rule: it uses
+                // the original residual bits (with the fixed rounding
+                // suffix), while residual_q is the separately encoded value.
+                residual_recon_now = { residual_now[consts::SQ_SIZE-1 : consts::QUANT_STRENGTH],
+                                       1'b1, {(consts::QUANT_STRENGTH-1){1'b0}} };
+                recon_pixel <= residual_recon_now + X_hat;
 
-                state <= PROC_QUANT;
-            end
-
-            PROC_QUANT: begin
-                residual_q <= quantize(residual);
-                residual_recon = { residual[consts::SQ_SIZE-1 : consts::QUANT_STRENGTH], 1'b1, {(consts::QUANT_STRENGTH-1){1'b0}} };
-                recon_pixel <= residual_recon + X_hat;
-                
                 state <= PROC_WRITE;
             end
 

@@ -1,7 +1,7 @@
 // Software reference for the facial_v2 FPGA image path.
 //
 // It mirrors the RTL's exact integer behavior:
-//   MED predictor -> arithmetic quantization (>> 2) -> Rice_VAR32
+//   MED predictor -> arithmetic quantization (>> 2) -> Rice_VAR16
 //   -> LSB-first four-bit bitpacker.
 // Input files are binary 224x224 PGM (P5), one byte per pixel.
 
@@ -13,7 +13,8 @@ const HEIGHT = 224;
 const QUANT_STRENGTH = 2;
 const SQ_SIZE = 8;
 const K = 2;
-const Q_THRESH = 32 - SQ_SIZE;
+const MAX_CODE_BITS = 16;
+const Q_THRESH = MAX_CODE_BITS - SQ_SIZE;
 
 function signed9(bits) {
   bits &= 0x1ff;
@@ -72,7 +73,7 @@ function riceEncode(qbits) {
   const remainder = residualU & ((1 << K) - 1);
   if (quotient < Q_THRESH)
     return { d: (1 << K) | remainder, length: quotient + 1 + K };
-  return { d: residualU, length: 32 };
+  return { d: residualU, length: MAX_CODE_BITS };
 }
 
 function encodeFrame(pixels) {
@@ -106,7 +107,7 @@ function encodeFrame(pixels) {
     }
   }
 
-  // Match BITPACKER16_VAR32: append four-bit chunks, preserving the RTL's
+  // Match BITPACKER16_VAR16: append four-bit chunks, preserving the RTL's
   // chunk ordering, and pad only at frame end.
   let buffer = 0n;
   let count = 0;
@@ -138,22 +139,28 @@ function writeHex(file, pixels) {
   fs.writeFileSync(file, Array.from(pixels, p => p.toString(16).padStart(2, "0")).join("\n") + "\n");
 }
 
-const inputDir = process.argv[2] || path.join(__dirname, "../../../testdata/pgm");
-const files = fs.readdirSync(inputDir).filter(f => f.toLowerCase().endsWith(".pgm")).sort();
-if (!files.length) throw new Error(`No PGM files found in ${inputDir}`);
+function main(inputDir = process.argv[2] || path.join(__dirname, "../../../testdata/pgm")) {
+  const files = fs.readdirSync(inputDir).filter(f => f.toLowerCase().endsWith(".pgm")).sort();
+  if (!files.length) throw new Error(`No PGM files found in ${inputDir}`);
 
-for (const name of files) {
-  const input = path.join(inputDir, name);
-  const pixels = readPgm(input);
-  const result = encodeFrame(pixels);
-  const stem = path.basename(name, path.extname(name));
-  writeHex(path.join(inputDir, `${stem}.hex`), pixels);
-  fs.writeFileSync(path.join(inputDir, `${stem}.reference.json`), JSON.stringify({
-    width: WIDTH, height: HEIGHT, sq_size: SQ_SIZE, k: K,
-    rice_lengths: Array.from(new Set(result.rice.map(w => w.length))).sort((a, b) => a - b),
-    residuals: result.residuals,
-    rice: result.rice,
-    packed: result.packed
-  }, null, 2));
-  console.log(`${stem}: ${result.rice.length} Rice words, ${result.packed.length} packed words`);
+  for (const name of files) {
+    const input = path.join(inputDir, name);
+    const pixels = readPgm(input);
+    const result = encodeFrame(pixels);
+    const stem = path.basename(name, path.extname(name));
+    writeHex(path.join(inputDir, `${stem}.hex`), pixels);
+    fs.writeFileSync(path.join(inputDir, `${stem}.reference.json`), JSON.stringify({
+      width: WIDTH, height: HEIGHT, sq_size: SQ_SIZE, k: K,
+      max_code_bits: MAX_CODE_BITS,
+      rice_lengths: Array.from(new Set(result.rice.map(w => w.length))).sort((a, b) => a - b),
+      residuals: result.residuals,
+      rice: result.rice,
+      packed: result.packed
+    }, null, 2));
+    console.log(`${stem}: ${result.rice.length} Rice words, ${result.packed.length} packed words`);
+  }
 }
+
+if (require.main === module) main();
+
+module.exports = { readPgm, encodeFrame, riceEncode, medPredictor, quantize };

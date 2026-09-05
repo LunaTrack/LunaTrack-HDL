@@ -7,14 +7,15 @@ module TB_DPCM_IMAGE;
     localparam int H = 224;
 
     logic sysclk = 0;
+    real sys_half_ns = 3.90625;
     logic nrst = 1;
-    always #3.90625 sysclk = ~sysclk; // 128 MHz
+    always #(sys_half_ns) sysclk = ~sysclk;
 
     dvp_if dvp();
     pixel_if pixel();
     tdp16_port_if mem();
     residual_if residual();
-    var32_if codeword();
+    var16_if codeword();
     u16 packed_data;
     boolean packed_valid, packed_frame_end;
     boolean frame_stabilized = 0;
@@ -31,6 +32,9 @@ module TB_DPCM_IMAGE;
     reg [1023:0] rtl_file = "testdata/pgm/left_eye.rtl.txt";
 
     initial begin
+        real sys_mhz;
+        if ($value$plusargs("SYS_MHZ=%f", sys_mhz))
+            sys_half_ns = 500.0 / sys_mhz;
         if (!$value$plusargs("IMAGE=%s", image_file)) begin end
         if (!$value$plusargs("RTL=%s", rtl_file)) begin end
         $readmemh(image_file, image);
@@ -44,12 +48,12 @@ module TB_DPCM_IMAGE;
         .nRST(nrst), .HSCLK(sysclk), .pixel(pixel),
         .mem(mem), .residual_out(residual)
     );
-    RICE_VAR32 rice(
+    RICE_VAR16 rice(
         .nRST(nrst), .CLK(sysclk), .residual(residual),
         .output_data(codeword)
     );
-    BITPACKER16_VAR32 bitpacker(
-        .nRST(nrst), .var32(codeword), .CLK(sysclk),
+    BITPACKER16_VAR16 bitpacker(
+        .nRST(nrst), .var16(codeword), .CLK(sysclk),
         .packed_data(packed_data), .packed_frame_end(packed_frame_end),
         .packed_valid(packed_valid)
     );

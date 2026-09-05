@@ -18,6 +18,7 @@ endinterface
 // bit 16 is frame_end, and bit 17 is reserved/padded.
 interface tdp18_port_if;
     logic wr_en;
+    logic rd_en;
     u18 dout;
     u18 din;
     u8 addr;
@@ -78,7 +79,7 @@ module TDP16x256x2_NR_R(
         .ReA          (1'b1          ),
         .AddressStallB(1'b0          ),
         .WeB          (port_b.wr_en  ),
-        .ReB          (1'b1          )
+        .ReB          (port_b.rd_en  )
     );
 endmodule
 
@@ -141,7 +142,7 @@ module TDP16_18x256x2_NR_R(
         .ReA          (1'b1),
         .AddressStallB(1'b0),
         .WeB          (port_b.wr_en),
-        .ReB          (1'b1)
+        .ReB          (port_b.rd_en)
     );
 
     // The line-buffer read data is intentionally 16-bit. The primitive's

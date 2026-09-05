@@ -1,6 +1,7 @@
 @echo off
-rem Timing-clean AGM fit for the current round-robin AHB-master revision.
-rem Seed 888 produced 123.824 MHz routed SYSCLK at SYSCLK=112 MHz.
+rem Successful AGM fit for the Rice16 + M9K-backed AHB staging revision.
+rem Seed 888 produced 111.346 MHz routed SYSCLK at SYSCLK=96 MHz
+rem (setup slack +1.436 ns, 0 errors/fatals).
 "C:\Users\user\Desktop\AGM_MCU\pio\AgRV_pio\packages\tool-agrv_logic\bin\af_cmd.bat" -B --batch --mode NATIVE ^
   -X "set SEED 888" ^
   -X "set QUARTUS_SDC true" ^
