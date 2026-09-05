@@ -144,6 +144,37 @@ function verifyDefaultReference(file, result) {
   }
 }
 
+// Pack the generated codewords with the same bit ordering as BITPACKER16.
+// Kept separate from encodeLengths so the rate sweep remains lightweight,
+// while callers can compare complete RTL streams when desired.
+function packWords(words) {
+  let buffer = 0n;
+  let count = 0;
+  const packed = [];
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    // BITPACKER consumes nibbles (and a final 1..3-bit tail) as a small
+    // integer chunk.  Appending the chunk, rather than individual low-first
+    // bits, preserves the RTL's exact within-nibble ordering.
+    for (let bit = 0; bit < word.length; bit += 4) {
+      const n = Math.min(4, word.length - bit);
+      const mask = (1n << BigInt(n)) - 1n;
+      buffer = (buffer << BigInt(n)) | ((BigInt(word.d) >> BigInt(bit)) & mask);
+      count += n;
+      if (count >= 16) {
+        packed.push({ data: Number(buffer & 0xffffn), frame_end: false });
+        buffer >>= 16n;
+        count -= 16;
+      }
+    }
+    if (i === words.length - 1) {
+      if (count !== 0) packed.push({ data: Number(buffer & 0xffffn), frame_end: true });
+      else if (packed.length) packed[packed.length - 1].frame_end = true;
+    }
+  }
+  return packed;
+}
+
 function parseCaps(argv) {
   const arg = argv.find(a => a.startsWith('--caps='));
   if (!arg) return Array.from({ length: 25 }, (_, i) => i + 8);
@@ -194,4 +225,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { readPgm, encodeLengths, riceEncode };
+module.exports = { readPgm, encodeLengths, riceEncode, packWords };
