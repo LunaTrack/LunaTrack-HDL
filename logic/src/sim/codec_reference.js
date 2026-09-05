@@ -41,7 +41,9 @@ function readPgm(file) {
   const maxval = Number(token());
   if (width !== WIDTH || height !== HEIGHT || maxval !== 255)
     throw new Error(`${file}: expected ${WIDTH}x${HEIGHT} 8-bit PGM`);
-  while (p < bytes.length && bytes[p] <= 32) p++;
+  // Consume only the header delimiter.  A binary PGM may legitimately start
+  // with pixel byte 0x00..0x20, which must not be skipped as whitespace.
+  if (p < bytes.length && bytes[p] <= 32) p++;
   const pixels = bytes.subarray(p, p + WIDTH * HEIGHT);
   if (pixels.length !== WIDTH * HEIGHT) throw new Error(`${file}: truncated pixel data`);
   return Uint8Array.from(pixels);
