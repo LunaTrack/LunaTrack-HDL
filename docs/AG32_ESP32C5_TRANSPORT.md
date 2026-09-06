@@ -12,9 +12,19 @@ boards are connected.
 - The data transfer is unidirectional, AG32 to C5.  C5 must post a DMA receive
   descriptor before asserting its active-high `READY` output to AG32.
 - UART1 is bidirectional, 921600 baud, 8-N-1, no hardware flow control.
-- The current board map uses SPI1 IO0..IO3 on package pins 51..54, SCK on
-  pin 55, CSN on pin 38, UART1 TX/RX on pins 40/42, and active-high READY on
-  GPIO3.0/package pin 44.
+- The current board map keeps the complete SPI1 bus together on package pins
+  51..56: IO0..IO3 on 51..54, SCK on 55, and CSN on 56. UART1 TX/RX remain
+  on pins 40/42, and active-high READY remains on GPIO3.0/package pin 44.
+  Keeping the six SPI signals contiguous gives the PCB a short, uniform
+  controlled-impedance escape; CSN is low-rate but benefits from staying with
+  the bus and does not need a separate long route to pin 38.
+- PCB routing recommendation: route PIN_51..PIN_56 as one short, solid-ground-
+  referenced single-ended bus, with SCK and IO0..IO3 length-matched closely
+  enough for the 20 MHz edge rate. Place optional 22--33 ohm source-series
+  damping footprints at the AG32 end of SCK and the four QIO outputs, and a
+  22--47 ohm option on CSN. Keep the bus away from camera PCLK and the XCLK
+  buffer outputs; do not route it across a split reference plane. UART1 and
+  READY are low-speed control signals and can use ordinary GPIO routing.
 - GPIO4 carries only `cambuf_int0..2` on bits 1..3.  GPIO9 carries
   `cam_frame_end0..2` on bits 0..2 and drives `cam_stabilized` on bit 3.
   GPIO4.7 remains reserved for FlashSPI1 SCK.
@@ -23,6 +33,10 @@ boards are connected.
   unassigned in the FPGA package map; the external buffer fans the clock out
   to all three cameras.  There is no RTL XCLK fanout, and the runtime divider
   control remains in `src/example.c`.
+- Place the XCLK buffer close to PIN_88, use a short source trace into the
+  buffer, and fan out its three outputs with a continuous ground reference and
+  approximately matched lengths. Add footprints for output damping if the
+  selected buffer or camera-module interconnect requires it.
 
 ## SPI record transaction
 

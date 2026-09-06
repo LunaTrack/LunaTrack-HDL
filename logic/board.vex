@@ -3,7 +3,6 @@
 dvp2_pclk      PIN_1
 dvp2_d0        PIN_2
 dvp2_d1        PIN_3
-SPI1_CSN       PIN_38
 dvp2_d2        PIN_4
 UART1_UARTTXD  PIN_40
 UART1_UARTRXD  PIN_42
@@ -14,6 +13,7 @@ SPI1_SO_IO1    PIN_52
 SPI1_WPN_IO2   PIN_53
 SPI1_HOLDN_IO3 PIN_54
 SPI1_SCK       PIN_55
+SPI1_CSN       PIN_56
 dvp1_hsync     PIN_57
 dvp1_d0        PIN_58
 dvp1_d1        PIN_59

@@ -1,6 +1,6 @@
 # Facial V2 FPGA Project Memory
 
-Last updated: 2026-09-06 (Asia/Seoul)
+Last updated: 2026-09-07 (Asia/Seoul)
 
 ## Purpose and hardware
 
@@ -12,7 +12,7 @@ Last updated: 2026-09-06 (Asia/Seoul)
 
 ## Current repository state
 
-- Current branch is `main` at commit `1afd3b0` (`Stop tracking ignored generated files`).
+- Current branch is `main`; this memory was refreshed after the PIN-56 timing batch promotion described below.
 - The timing/RTL consolidation is in the preceding commit `22dc99d` (`Consolidate timing-optimized facial pipeline`). The old `ahb-skid-cdc-redesign` branch still points to that preceding commit.
 - The repository is on `main`, but the working tree currently contains intentional uncommitted RTL, board-map, transport, test, documentation, and helper-script changes from the recent handoff. Generated AGM/build outputs remain local and ignored; do not discard the uncommitted work.
 - The cleanup removed 153 files from Git tracking without deleting their local copies. `git ls-files -ci --exclude-standard` currently reports zero tracked files that match `.gitignore`.
@@ -100,8 +100,10 @@ Functional correctness is established, but timing closure at 160 MHz is highly p
 - Historical timing results: an earlier route reached SYSCLK 166.113 MHz / BUSCLK 97.561 MHz with +0.230 ns SYSCLK setup slack, and an older main fit reported 157.679 MHz / 99.443 MHz. These results belong to earlier fit/topology states and should not be confused with the current promoted image.
 - Do not program or publish a bitstream merely because `af.exe` exits successfully. Inspect `alta_db/fmax.rpt` and require SYSCLK >= 160 MHz and BUSCLK >= 80 MHz.
 - Historical final single-clock-buffer verification (2026-09-06): Prepare LOGIC passed, mapping passed, the AG32 firmware build passed, and the then-current regression run reported the expected M9K/AHB/end-to-end results. The historical seed-9 retry-0 fit with affinity `0xF` recognized one XCLK GCLK (`dvp0_xclk_out_data_gclk_outclk`) but failed routing with 81 unresolved overflows. That seed-9 failure and the earlier “no timing-approved image” conclusion preceded the timing batch described below.
-- Current timing-approved candidate (2026-09-06): the controlled parallel batch `logic/build/timing_batch_final_topology_batch1/` produced three passing routes. The selected `seed42_base` result reached SYSCLK Fmax 167.168 MHz, BUSCLK Fmax 83.029 MHz, and SYSCLK setup slack +0.456 ns. Its `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` were promoted into the `logic/` root by `scripts/promote_timing_binary.ps1`. The promoted `board.bin` SHA-256 is `4C622B77CE850D02932D32FA3E00EE4782D1F0A152C7A83448BF9202D4DC96CD`; provenance is in the ignored `logic/board.bin.source.json`.
-- The promoted image has a timing-qualified source report, but it has not yet been revalidated by a fresh full regression after promotion. Keep it as the current candidate image, not as final deployment approval, until regression and hardware bring-up acceptance are complete.
+- Historical timing-approved candidate for the previous package map (2026-09-06): the controlled parallel batch `logic/build/timing_batch_final_topology_batch1/` produced three passing routes. The selected `seed42_base` result reached SYSCLK Fmax 167.168 MHz, BUSCLK Fmax 83.029 MHz, and SYSCLK setup slack +0.456 ns. Its `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` were promoted into the `logic/` root by `scripts/promote_timing_binary.ps1`. The promoted `board.bin` SHA-256 is `4C622B77CE850D02932D32FA3E00EE4782D1F0A152C7A83448BF9202D4DC96CD`; provenance is in the ignored `logic/board.bin.source.json`.
+- The CSN relocation to PIN 56 changes the package map, so the older PIN-38 image is not valid for the current source map. The current map was remapped successfully with `af_map`, then searched with 12 explicit configurations, three concurrent jobs, retry 0, and no affinity restriction.
+- Current timing-approved candidate for the PIN-56 map (2026-09-07): `logic/build/timing_batch_csn56_maprerun/seed42_base/` reached SYSCLK Fmax 164.312 MHz / BUSCLK Fmax 91.349 MHz with reported worst setup slack +0.164 ns. Its `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` were promoted into `logic/` by `scripts/promote_timing_binary.ps1`. The promoted `logic/board.bin` SHA-256 is `F43672791DD2F8FCCDB4D8A4E82AC06B9E914C5F050D79975FE83B006696A9B4`; provenance is in the ignored `logic/board.bin.source.json`.
+- The current promoted image has a timing-qualified source report for the current PIN-56 map, but it has not yet been revalidated by a fresh full regression or hardware bring-up. Treat it as the current timing candidate, not final deployment approval.
 
 Historical isolated seed results:
 
@@ -115,7 +117,7 @@ Historical isolated seed results:
 | seed 9, retry 0, process affinity `0xF`, isolated run 1 | 173.250 MHz | pass (101.616 MHz), setup slack +0.478 ns; historical result |
 | seed 9, retry 0, process affinity `0xF`, isolated run 2 | 171.556 MHz | pass (97.962 MHz), setup slack +0.421 ns; historical result |
 
-Current controlled timing batch:
+Previous package-map controlled timing batch (historical):
 
 | Configuration | SYSCLK Fmax | BUSCLK Fmax | Result |
 | --- | ---: | ---: | --- |
@@ -123,7 +125,17 @@ Current controlled timing batch:
 | `seed42_advanced_default` | 161.264 MHz | 86.987 MHz | pass |
 | `seed666_base` | 160.875 MHz | 89.166 MHz | pass |
 
-The batch used 12 explicit configurations, three concurrent jobs, retry 0, and no affinity restriction. Nine configurations routed successfully; three met both clock constraints, and the strongest worst-clock margin was `seed42_base` at 3.029 MHz.
+The previous-package-map batch used 12 explicit configurations, three concurrent jobs, retry 0, and no affinity restriction. Nine configurations routed successfully; three met both clock constraints, and the strongest worst-clock margin was `seed42_base` at 3.029 MHz.
+
+Current PIN-56 controlled timing batch (`logic/build/timing_batch_csn56_maprerun/`):
+
+| Configuration | SYSCLK Fmax | BUSCLK Fmax | Result |
+| --- | ---: | ---: | --- |
+| `seed42_base` | 164.312 MHz | 91.349 MHz | selected and promoted |
+| `seed42_advanced_default` | 163.026 MHz | 86.289 MHz | pass |
+| `seed9_aggressive_default` | 161.160 MHz | 97.172 MHz | pass |
+
+Nine configurations produced timing reports; three met both clock constraints and three ended in routing/resource failure without an `fmax.rpt`. The no-report cases included unavailable GCLK resources for `sys_resetn` and final routing overflows ranging from 4 to 112. Rerunning `af_map` before this batch improved both route completion and the best timing result compared with the previous PIN-56 batch.
 
 AGM behavior discovered:
 
@@ -189,10 +201,11 @@ Approved legacy cleanup already performed:
 - `src/ag32_transport.c` owns the round-robin source queues, per-stream sequences, capture epochs, CRC generation, SPI phase/DMA setup, COBS UART1 framing, status counters, and idempotent AG32-side control replies. `src/example.c` is now the transport service loop.
 - C5 is the supervisor: use ESP-IDF SPI Slave Half Duplex QIO on SPI2, an initial pool of eight word-aligned 1,420-byte DMA receive buffers, and active-high READY only when at least two usable descriptors remain. Forward valid records to the PC as one UDP payload with custom pbufs; one internal Wi-Fi TX copy is accepted. C5/PC code lives outside this repository.
 - UART1 is 921600 baud, 8-N-1, COBS-framed with CRC-16/CCITT-FALSE. Supported phase-1 commands are HELLO, STATUS, CONFIGURE_CAPTURE, START, STOP, and RESTART. A PC sequence loss must cause reliable UDP `RESTART_CAPTURE`, C5 READY deassertion, a new capture epoch, and decoder reset; do not silently continue a variable-length compressed stream after loss.
-- FlashSPI1 uses GPIO0_4..7 for IO0..3, GPIO4_7 for SCK, and GPIO5_0 for CSN. The verified package map is IO0..3 on PIN_51..PIN_54, SCK on PIN_55, CSN on PIN_38, UART1 TX/RX on PIN_40/PIN_42, and active-high C5 READY on GPIO3_0/PIN_44.
+- FlashSPI1 uses GPIO0_4..7 for IO0..3, GPIO4_7 for SCK, and GPIO5_0 for CSN. The current package map keeps IO0..3 on PIN_51..PIN_54, SCK and CSN on PIN_55/PIN_56, UART1 TX/RX on PIN_40/PIN_42, and active-high C5 READY on GPIO3_0/PIN_44. The six SPI signals are intentionally contiguous to simplify the PCB escape and controlled-impedance routing at 20 MHz QIO.
+- PCB SI guidance for the contiguous SPI block: use a solid ground reference, keep SCK/IO0..IO3 closely length-matched, add optional AG32-end source damping (22--33 ohm for SCK/QIO and 22--47 ohm for CSN), and keep the bus away from camera clocks. Place the external camera XCLK buffer close to PIN_88 and route its three outputs with a continuous reference and approximately matched lengths.
 - GPIO4 is reserved for `cambuf_int0..2` on bits 1..3. GPIO9 carries `cam_frame_end0..2` on bits 0..2 and `cam_stabilized` on bit 3; GPIO4.4..6 are unused and GPIO4.7 remains reserved for FlashSPI1 SCK. The frame-end toggles retain the existing MCU-side frame ID/flag behavior.
 - `PLL_CLKOUT4` drives only `dvp0_xclk` on package pin 88 as the input to a PCB clock buffer; `dvp1_xclk` and `dvp2_xclk` are unassigned in the FPGA map. There is no RTL XCLK fanout. The external buffer drives all three camera XCLK inputs, while the existing `src/example.c` runtime PLL_CLKOUT4 divider logic remains authoritative. PARLIO package assignments and RTL ports were removed.
 - Final RTL/wrapper state: `logic/rtl/main.sv` has no XCLK or PARLIO ports/fanout. The ignored generated wrapper `logic/facial_v2.v` matches `logic/facial_v2_tmpl.v` and connects only `dvp0_xclk_out_data/en` to the single `dvp0_xclk` package pin; the external PCB buffer is responsible for fanout to all cameras.
-- `AG32_C5_BOARD_PINMAP_READY` is enabled for the verified `board.ve` map, and `AG32_C5_ReadyIsAsserted()` reads GPIO3_0 directly. No FPGA SPI logic or compression algorithm was added.
-- The target remains at least 40 Mbps sustained lossless AG32→C5 payload. Acceptance requires protocol vectors, C5 descriptor/ownership and Wi-Fi-backpressure tests, deliberate UDP-loss epoch recovery, and an extended three-camera hardware run at 1/5/10/20 MHz with logic-analyzer traces. After any pin/mapping change, run Prepare LOGIC, mapping, a deterministic seed-9 retry-0 affinity-`0xF` fit, and inspect both SYSCLK and BUSCLK Fmax before using `board.bin`. The latest final-topology seed-9 attempt failed routing with 81 unresolved overflows, so no `board.bin` is accepted; repeat the seed search after timing optimization.
+- `AG32_C5_BOARD_PINMAP_READY` is enabled for the current `board.ve` map, and `AG32_C5_ReadyIsAsserted()` reads GPIO3_0 directly. No FPGA SPI logic or compression algorithm was added.
+- The target remains at least 40 Mbps sustained lossless AG32→C5 payload. Acceptance requires protocol vectors, C5 descriptor/ownership and Wi-Fi-backpressure tests, deliberate UDP-loss epoch recovery, and an extended three-camera hardware run at 1/5/10/20 MHz with logic-analyzer traces. After any pin/mapping change, run Prepare LOGIC, mapping, a deterministic timing fit, and inspect both SYSCLK and BUSCLK Fmax before using `board.bin`. The current PIN-56 image is timing-qualified and promoted, but still requires a fresh full regression and hardware bring-up acceptance; the previous PIN-38 timing image must not be reused.
 
