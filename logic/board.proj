@@ -1,5 +1,5 @@
 [GuiMigrateQuartusPage]
-verilogFiles=board.v, facial_v2.v, src/gen.v
+verilogFiles=board.v, facial_v2.v, build/gen.v
 libraryDirs=@Invalid()
 retiming=3
 

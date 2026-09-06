@@ -3,3 +3,38 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# Node dependencies and local tooling
+node_modules/
+tools/sv2v.exe
+
+# AGM mapping / place-and-route outputs
+logic/alta_db/
+logic/alta_logs/
+logic/board.bin
+logic/board_batch.bin
+logic/probe_board.bin
+logic/board.hx
+logic/board.inc
+logic/board.v
+logic/board.vqm
+logic/board_routed.v
+logic/facial_v2.v
+logic/facial_v2_tmpl.v
+logic/logic_log.txt
+
+# Generated sv2v and simulator products
+logic/build/gen.v
+logic/build/sim/
+logic/build/seed_*/
+logic/build/*.vvp
+logic/build/*_flat.v
+logic/sim/*.vvp
+logic/sim/*_flat.v
+
+# Local test captures / transient outputs
+*.rtl.txt
+*.split.txt
+*.endtoend.txt
+out.bin
+pinmap_backup_*.json

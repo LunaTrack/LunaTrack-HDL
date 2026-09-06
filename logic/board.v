@@ -148,17 +148,17 @@ defparam pll_inst.CLKIN_HIGH      = 8'd0;
 defparam pll_inst.CLKIN_LOW       = 8'd1;
 defparam pll_inst.CLKIN_TRIM      = 1'b0;
 defparam pll_inst.CLKIN_BYPASS    = 1'b0;
-defparam pll_inst.CLKFB_HIGH      = 8'd55;
-defparam pll_inst.CLKFB_LOW       = 8'd55;
+defparam pll_inst.CLKFB_HIGH      = 8'd39;
+defparam pll_inst.CLKFB_LOW       = 8'd39;
 defparam pll_inst.CLKFB_TRIM      = 1'b0;
 defparam pll_inst.CLKFB_BYPASS    = 1'b0;
 defparam pll_inst.CLKDIV0_EN      = 1'b1;
 defparam pll_inst.CLKDIV1_EN      = 1'b0;
 defparam pll_inst.CLKDIV2_EN      = 1'b0;
-defparam pll_inst.CLKDIV3_EN      = 1'b0;
+defparam pll_inst.CLKDIV3_EN      = 1'b1;
 defparam pll_inst.CLKDIV4_EN      = 1'b0;
-defparam pll_inst.CLKOUT0_HIGH    = 8'd1;
-defparam pll_inst.CLKOUT0_LOW     = 8'd1;
+defparam pll_inst.CLKOUT0_HIGH    = 8'd0;
+defparam pll_inst.CLKOUT0_LOW     = 8'd0;
 defparam pll_inst.CLKOUT0_TRIM    = 1'b0;
 defparam pll_inst.CLKOUT0_BYPASS  = 1'b0;
 defparam pll_inst.CLKOUT0_DEL     = 8'd0;
@@ -175,8 +175,8 @@ defparam pll_inst.CLKOUT2_TRIM    = 1'b0;
 defparam pll_inst.CLKOUT2_BYPASS  = 1'b0;
 defparam pll_inst.CLKOUT2_DEL     = 8'd0;
 defparam pll_inst.CLKOUT2_PHASE   = 3'd0;
-defparam pll_inst.CLKOUT3_HIGH    = 8'd255;
-defparam pll_inst.CLKOUT3_LOW     = 8'd255;
+defparam pll_inst.CLKOUT3_HIGH    = 8'd1;
+defparam pll_inst.CLKOUT3_LOW     = 8'd1;
 defparam pll_inst.CLKOUT3_TRIM    = 1'b0;
 defparam pll_inst.CLKOUT3_BYPASS  = 1'b0;
 defparam pll_inst.CLKOUT3_DEL     = 8'd0;
@@ -201,20 +201,20 @@ altpll pll_inst (
   .clk   (PLL_CLKOUT),
   .locked(PLL_LOCK));
 defparam pll_inst.bandwidth_type          = "AUTO";
-defparam pll_inst.clk0_divide_by          = 12;
-defparam pll_inst.clk0_multiply_by        = 112;
+defparam pll_inst.clk0_divide_by          = 6;
+defparam pll_inst.clk0_multiply_by        = 80;
 defparam pll_inst.clk0_phase_shift        = "0";
-defparam pll_inst.clk1_divide_by          = 12;
-defparam pll_inst.clk1_multiply_by        = 112;
+defparam pll_inst.clk1_divide_by          = 6;
+defparam pll_inst.clk1_multiply_by        = 80;
 defparam pll_inst.clk1_phase_shift        = "0";
-defparam pll_inst.clk2_divide_by          = 12;
-defparam pll_inst.clk2_multiply_by        = 112;
+defparam pll_inst.clk2_divide_by          = 6;
+defparam pll_inst.clk2_multiply_by        = 80;
 defparam pll_inst.clk2_phase_shift        = "0";
 defparam pll_inst.clk3_divide_by          = 12;
-defparam pll_inst.clk3_multiply_by        = 112;
+defparam pll_inst.clk3_multiply_by        = 80;
 defparam pll_inst.clk3_phase_shift        = "0";
-defparam pll_inst.clk4_divide_by          = 12;
-defparam pll_inst.clk4_multiply_by        = 112;
+defparam pll_inst.clk4_divide_by          = 6;
+defparam pll_inst.clk4_multiply_by        = 80;
 defparam pll_inst.clk4_phase_shift        = "0";
 defparam pll_inst.compensate_clock        = "CLK0";
 defparam pll_inst.inclk0_input_frequency  = 83333;
@@ -228,13 +228,33 @@ defparam pll_inst.port_locked             = "PORT_USED";
 defparam pll_inst.port_clk0               = "PORT_USED";
 defparam pll_inst.port_clk1               = "PORT_UNUSED";
 defparam pll_inst.port_clk2               = "PORT_UNUSED";
-defparam pll_inst.port_clk3               = "PORT_UNUSED";
+defparam pll_inst.port_clk3               = "PORT_USED";
 defparam pll_inst.port_clk4               = "PORT_UNUSED";
 defparam pll_inst.width_clock             = 5;
 defparam pll_inst.width_phasecounterselect = 3;
 `endif
 assign usb0_xcvr_clk = 1'b1;
-assign bus_clk = sys_gck;
+`ifdef ALTA_SYN
+alta_gclkgen \PLL_CLKOUT[3]_gclkgen (
+  .clkin(PLL_CLKOUT[3]),
+  .ena(1'b1),
+  .clkout(bus_clk_gclkgen)
+);
+alta_io_gclk \bus_clk_gclk (
+  .inclk(bus_clk_gclkgen),
+  .outclk(bus_clk)
+);
+`else
+cycloneive_clkctrl #(
+  .clock_type       ("Global Clock"),
+  .ena_register_mode("falling edge")
+) \bus_clk_gclk (
+  .clkselect(2'b00),
+  .ena(1'b1),
+  .inclk({3'b0, PLL_CLKOUT[3]}),
+  .outclk(bus_clk)
+);
+`endif
 
 // Location: BBOX_X22_Y4_N0 FIXED_COORD
 alta_gclksw gclksw_inst (

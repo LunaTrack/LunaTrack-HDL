@@ -1,7 +1,9 @@
-# With Rice16 and the merged DPCM residual/quantization state, the measured
-# sustained DVP floor is just above 90.5 MHz at PCLK=14 MHz. 96 MHz provides
-# margin while leaving timing headroom for the AHB/M9K staging path.
-SYSCLK 96
+# Keep the MCU/AHB clock at 160 MHz, but give the FPGA image-processing
+# pipeline a separate 80 MHz PLL output.  The AHB wrapper still samples
+# slave_ahb on SYSCLK; CAM_PIPELINE will use BUSCLK and cross its packed-word
+# stream with a bundled-data toggle CDC.
+SYSCLK 160
+BUSCLK 80
 
 HSECLK 12
 
