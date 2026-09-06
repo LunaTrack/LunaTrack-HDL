@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
-// End-to-end BUSCLK/SYSCLK regression.  DVP is 14 MHz, image processing is
-// 96 MHz BUSCLK, and the consumer side is 192 MHz SYSCLK with randomized
+// End-to-end BUSCLK/SYSCLK regression. DVP is 14 MHz, image processing is
+// 80 MHz BUSCLK, and the consumer side is 160 MHz SYSCLK with randomized
 // ready stalls.  The test verifies that DPCM does not lose pixels and that
 // the CDC preserves every packed word and frame marker.
 module TB_DPCM_SPLIT;
@@ -10,9 +10,10 @@ module TB_DPCM_SPLIT;
 
     logic pclk = 0, busclk = 0, sysclk = 0, nrst = 0;
     always #35.7142857 pclk = ~pclk;
-    real bus_half_ns = 5.2083333;
+    real bus_half_ns = 6.25;
+    real sys_half_ns = 3.125;
     always #(bus_half_ns) busclk = ~busclk;
-    always #2.6041667 sysclk = ~sysclk;
+    always #(sys_half_ns) sysclk = ~sysclk;
 
     dvp_if dvp();
     pixel_if pixel();
@@ -38,9 +39,11 @@ module TB_DPCM_SPLIT;
     reg [1023:0] rtl_file = "testdata/pgm/left_eye.split.txt";
 
     initial begin
-        real bus_mhz;
+        real bus_mhz, sys_mhz;
         if ($value$plusargs("BUS_MHZ=%f", bus_mhz))
             bus_half_ns = 500.0 / bus_mhz;
+        if ($value$plusargs("SYS_MHZ=%f", sys_mhz))
+            sys_half_ns = 500.0 / sys_mhz;
         if (!$value$plusargs("IMAGE=%s", image_file)) begin end
         if (!$value$plusargs("RTL=%s", rtl_file)) begin end
         $readmemh(image_file, image);

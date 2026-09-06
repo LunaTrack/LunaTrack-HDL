@@ -1,8 +1,8 @@
 `timescale 1ns/1ps
 
 // Self-checking test for BITPACKER16_VAR16. The stimulus includes every
-// supported codeword length and repeats with five SYSCLK cycles between words,
-// which is faster than the four-cycle 16-bit escape service time.
+// supported codeword length and repeats with a bounded BUSCLK gap between
+// words, exercising the four-cycle 16-bit escape service time.
 module TB_BITPACKER;
     logic clk = 0;
     logic nrst = 0;
@@ -93,8 +93,8 @@ module TB_BITPACKER;
             in_word.valid = 0;
             in_word.frame_end = 0;
 
-            // The next producer word is exactly nine SYSCLK cycles after this
-            // word's accepting clock edge.
+            // Leave a bounded gap before the next producer word. The current
+            // CAM_PIPELINE drives this block from BUSCLK, not SYSCLK.
             repeat (7) @(negedge clk);
         end
     endtask

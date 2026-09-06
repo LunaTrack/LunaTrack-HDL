@@ -1,5 +1,7 @@
 #include <board.h>
 
+#include "ag32_transport.h"
+
 // freq = VCO / (2 * (div + 1))
 int set_clkout4_div(int div) {
     // I dont exactly know how these work internally. but it works.
@@ -39,5 +41,11 @@ int set_clkout4_div(int div) {
 int main(void) {
     board_init();
 
-    printf("Hello World!\n");
+    AG32_Transport_Init();
+    printf("facial_v2 AG32 transport: SPI1 QIO %s\n",
+           AG32_Transport_GetStatus()->pinmap_ready ? "enabled" : "awaiting pin map");
+
+    while (1) {
+        AG32_Transport_Poll();
+    }
 }

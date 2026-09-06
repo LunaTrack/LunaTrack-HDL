@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 
-// Full-rate DVP CDC/integration test. The PCLK source is exactly 14 MHz and
-// SYSCLK is exactly 128 MHz, matching board.ve after Prepare LOGIC.
+// Legacy single-clock diagnostic. The active design separates BUSCLK and
+// SYSCLK and is covered by TB_DPCM_SPLIT and TB_THREE_CAMERA_AGM. Keep this
+// file only for debugging the pre-CDC codec chain; it is not active regression.
 module TB_DPCM_IMAGE;
     localparam int W = 224;
     localparam int H = 224;

@@ -63,8 +63,8 @@ module alta_ram9k #(
 endmodule
 `endif
 
-// Verifies the port partitioning used by the domain-separated four-M9K
-// experiment.  Each pair deliberately uses the same low address on both
+// Verifies the port partitioning used by the active domain-separated four-M9K
+// layout. Each pair deliberately uses the same low address on both
 // ports, proving that the wrapper's fixed address MSB keeps the cameras
 // independent.
 module TB_M9K_LAYOUT;

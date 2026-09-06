@@ -1,19 +1,19 @@
 `timescale 1ns/1ps
 
-// End-to-end single-camera regression using the four-M9K experiment's two
+// Legacy single-camera codec/CDC regression using the active four-M9K layout's two
 // physical RAM configurations: unregistered 16-bit line-buffer reads and
 // registered 18-bit output-FIFO reads.  Camera 0 is active; camera 1/2 FIFO
 // ports remain empty but are instantiated to give the AHB master its normal
-// three-camera topology.  The emitted AHB stream is compared to the JavaScript
-// codec reference by sim/compare_stream.js after this test exits.
+// three-camera topology. The authoritative active integration test is
+// TB_THREE_CAMERA_AGM; this bench remains useful for focused debugging.
 module TB_END_TO_END_AGM;
     localparam integer W = 224;
     localparam integer H = 224;
 
     logic pclk = 0, busclk = 0, sysclk = 0, nrst = 0;
     always #35.7142857 pclk = ~pclk;       // 14 MHz
-    always #5.2083333 busclk = ~busclk;    // 96 MHz
-    always #2.6041667 sysclk = ~sysclk;    // 192 MHz
+    always #6.25 busclk = ~busclk;         // 80 MHz
+    always #3.125 sysclk = ~sysclk;        // 160 MHz
 
     dvp_if dvp();
     pixel_if pixel();

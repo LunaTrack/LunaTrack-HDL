@@ -1,6 +1,7 @@
 `timescale 1ns/1ps
 
-// AHB-Lite SRAM model/test.  hreadyout is deliberately randomized to model
+// Legacy duplicate AHB-Lite SRAM model/test. The active protocol coverage is
+// TB_AHB_DIRECT and TB_AHB_THROUGHPUT. hreadyout is deliberately randomized to model
 // arbitration/stalls on the shared SRAM bridge.  The test checks that every
 // accepted source word is written exactly once and that frame-end toggles are
 // generated on the corresponding final transfer.

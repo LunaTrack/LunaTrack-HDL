@@ -2,8 +2,8 @@
 
 module TB_CLOCK_CDC;
     logic bus_clk = 0, sys_clk = 0, nrst = 0;
-    always #5.0 bus_clk = ~bus_clk;
-    always #2.5 sys_clk = ~sys_clk;
+    always #6.25 bus_clk = ~bus_clk;  // 80 MHz
+    always #3.125 sys_clk = ~sys_clk; // 160 MHz
 
     logic [15:0] bus_data;
     logic bus_frame_end, bus_valid;
@@ -66,8 +66,9 @@ module TB_CLOCK_CDC;
         repeat (4) @(posedge sys_clk);
         nrst = 1;
 
-        // Seven BUSCLK cycles between words matches 14-MHz PCLK at BUSCLK
-        // 96 MHz.  Interleave frame markers and then drain under stalls.
+        // Six BUSCLK cycles between words approximates the current 14-MHz
+        // camera service cadence at 80 MHz. Interleave frame markers and
+        // then drain under stalls.
         for (integer i = 0; i < 128; i = i + 1) begin
             send_word(16'h5000 + i, ((i % 32) == 31));
             repeat (5) @(negedge bus_clk);
