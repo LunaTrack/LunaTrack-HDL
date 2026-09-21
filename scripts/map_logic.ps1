@@ -16,8 +16,6 @@ try {
         (Join-Path $rtlDir 'tdp256x2.sv'),
         (Join-Path $rtlDir 'rice.sv'),
         (Join-Path $rtlDir 'bitpacker.sv'),
-        (Join-Path $rtlDir 'clock_cdc.sv'),
-        (Join-Path $rtlDir 'pipeline.sv'),
         (Join-Path $rtlDir 'ahb_mem16x3_master.sv')
     )
     $sv2vText = & $sv2v @sv2vArgs

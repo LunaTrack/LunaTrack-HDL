@@ -152,8 +152,8 @@ endmodule
 
 // Two independent 16-bit line buffers in one M9K.  Each logical buffer owns
 // one 256-word half, and both output paths stay unregistered for the DPCM
-// pipeline.  Keeping both ports on BUSCLK lets the fitter place this macro
-// with the camera-side logic rather than compromise with the SYSCLK FIFO.
+// legacy single-camera pipeline.  The active three-camera design clocks both
+// line-buffer ports from SYSCLK; the wrapper remains available for diagnostics.
 module TDP16x256x2_NN(
     input logic clk_a,
     tdp16_port_if port_a,
