@@ -62,7 +62,7 @@ module TB_SHARED_DPCM_AGM;
     boolean packed_valid[3], packed_frame_end[3];
     boolean packed_ready[3];
     assign packed_ready = '{default: 1};
-    PER_CAM_RICE_PACKER3 codec(
+    SHARED_RICE_PACKER3_SERIAL codec(
         .nRST(nrst), .CLK(sysclk),
         .residual_data(residual_data), .residual_valid(residual_valid),
         .residual_frame_end(residual_frame_end), .residual_ready(residual_ready),

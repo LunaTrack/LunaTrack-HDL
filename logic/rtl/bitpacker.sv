@@ -224,3 +224,184 @@ module BITPACKER16_VAR16(
         end
     end
 endmodule
+
+// Shared serialized Rice/bit-packing controller. One active codeword and one
+// nibble append datapath are shared; each stream retains only its bit buffer,
+// flush state, and output holding register.
+module SHARED_RICE_PACKER3_SERIAL(
+    input logic nRST,
+    input logic CLK,
+    input sqsize residual_data[3],
+    input boolean residual_valid[3],
+    input boolean residual_frame_end[3],
+    output boolean residual_ready[3],
+    output u16 packed_data[3],
+    output boolean packed_valid[3],
+    output boolean packed_frame_end[3],
+    input boolean packed_ready[3]
+);
+    logic [18:0] buffer[3];
+    logic [4:0] bit_count[3];
+    boolean flush_pending[3];
+    u16 held_data[3];
+    boolean held_valid[3], held_end[3];
+    boolean active, active_end;
+    logic [1:0] active_channel, round_robin, service_channel;
+    u16 active_code;
+    logic [4:0] active_bits;
+    boolean service_valid, service_input, service_flush;
+    u16 service_code;
+    logic [4:0] service_length, remaining_bits;
+    boolean service_frame_end;
+    logic [2:0] chunk_bits;
+    logic [18:0] next_buffer;
+    logic [4:0] next_count;
+    boolean emits_word, final_chunk;
+    u16 emitted_word;
+
+    // The Rice encoder is a separate combinational stage.  The packer owns
+    // scheduling and stream-local bit buffers; this interface carries only
+    // the currently selected work item.
+    rice_work_if rice_work();
+    rice_code_if rice_code();
+
+    assign rice_work.valid = service_input;
+    assign rice_work.stream_id = service_channel;
+    assign rice_work.residual = residual_data[service_channel];
+    assign rice_work.frame_end = residual_frame_end[service_channel];
+
+    RICE_ENCODE_STAGE rice_stage(
+        .input_work(rice_work),
+        .output_code(rice_code)
+    );
+
+    assign packed_data = held_data;
+    assign packed_valid = held_valid;
+    assign packed_frame_end = held_end;
+
+    always_comb begin
+        residual_ready = '{default: 0};
+        service_valid = 0;
+        service_input = 0;
+        service_flush = 0;
+        service_channel = round_robin;
+
+        if (active) begin
+            if (!held_valid[active_channel]) begin
+                service_valid = 1;
+                service_channel = active_channel;
+            end
+        end else begin
+            case (round_robin)
+                0: begin
+                    if (flush_pending[0] && !held_valid[0]) begin service_valid=1; service_flush=1; service_channel=0; end
+                    else if (residual_valid[0] && !held_valid[0]) begin service_valid=1; service_input=1; service_channel=0; end
+                    else if (flush_pending[1] && !held_valid[1]) begin service_valid=1; service_flush=1; service_channel=1; end
+                    else if (residual_valid[1] && !held_valid[1]) begin service_valid=1; service_input=1; service_channel=1; end
+                    else if (flush_pending[2] && !held_valid[2]) begin service_valid=1; service_flush=1; service_channel=2; end
+                    else if (residual_valid[2] && !held_valid[2]) begin service_valid=1; service_input=1; service_channel=2; end
+                end
+                1: begin
+                    if (flush_pending[1] && !held_valid[1]) begin service_valid=1; service_flush=1; service_channel=1; end
+                    else if (residual_valid[1] && !held_valid[1]) begin service_valid=1; service_input=1; service_channel=1; end
+                    else if (flush_pending[2] && !held_valid[2]) begin service_valid=1; service_flush=1; service_channel=2; end
+                    else if (residual_valid[2] && !held_valid[2]) begin service_valid=1; service_input=1; service_channel=2; end
+                    else if (flush_pending[0] && !held_valid[0]) begin service_valid=1; service_flush=1; service_channel=0; end
+                    else if (residual_valid[0] && !held_valid[0]) begin service_valid=1; service_input=1; service_channel=0; end
+                end
+                default: begin
+                    if (flush_pending[2] && !held_valid[2]) begin service_valid=1; service_flush=1; service_channel=2; end
+                    else if (residual_valid[2] && !held_valid[2]) begin service_valid=1; service_input=1; service_channel=2; end
+                    else if (flush_pending[0] && !held_valid[0]) begin service_valid=1; service_flush=1; service_channel=0; end
+                    else if (residual_valid[0] && !held_valid[0]) begin service_valid=1; service_input=1; service_channel=0; end
+                    else if (flush_pending[1] && !held_valid[1]) begin service_valid=1; service_flush=1; service_channel=1; end
+                    else if (residual_valid[1] && !held_valid[1]) begin service_valid=1; service_input=1; service_channel=1; end
+                end
+            endcase
+        end
+
+        if (service_input) residual_ready[service_channel] = 1;
+        service_code = active ? active_code : 0;
+        service_length = active ? active_bits : 0;
+        service_frame_end = active ? active_end : 0;
+        if (service_input) begin
+            service_code = rice_code.bits;
+            service_length = rice_code.length;
+            service_frame_end = rice_code.frame_end;
+        end
+        chunk_bits = (service_length >= 4) ? 4 : service_length;
+        next_buffer = (buffer[service_channel] << chunk_bits) |
+                      (service_code & ((16'd1 << chunk_bits) - 1'b1));
+        next_count = bit_count[service_channel] + chunk_bits;
+        emits_word = next_count >= 16;
+        emitted_word = next_buffer[15:0];
+        if (emits_word) begin
+            next_buffer = next_buffer >> 16;
+            next_count = next_count - 16;
+        end
+        final_chunk = service_length == chunk_bits;
+    end
+
+    always_ff @(posedge CLK or negedge nRST) begin
+        if (!nRST) begin
+            buffer <= '{default: 0};
+            bit_count <= '{default: 0};
+            flush_pending <= '{default: 0};
+            held_data <= '{default: 0};
+            held_valid <= '{default: 0};
+            held_end <= '{default: 0};
+            active <= 0;
+            active_channel <= 0;
+            active_code <= 0;
+            active_bits <= 0;
+            active_end <= 0;
+            round_robin <= 0;
+        end else begin
+            for (integer i = 0; i < 3; i = i + 1)
+                if (held_valid[i] && packed_ready[i]) held_valid[i] <= 0;
+            if (service_valid) begin
+                round_robin <= (service_channel == 2) ? 0 : service_channel + 1'b1;
+                if (service_flush) begin
+                    held_data[service_channel] <= buffer[service_channel][15:0];
+                    held_valid[service_channel] <= 1;
+                    held_end[service_channel] <= 1;
+                    buffer[service_channel] <= 0;
+                    bit_count[service_channel] <= 0;
+                    flush_pending[service_channel] <= 0;
+                end else begin
+                    buffer[service_channel] <= next_buffer;
+                    bit_count[service_channel] <= next_count;
+                    if (emits_word) begin
+                        held_data[service_channel] <= emitted_word;
+                        held_valid[service_channel] <= 1;
+                        held_end[service_channel] <= 0;
+                    end
+                    if (final_chunk) begin
+                        active <= 0;
+                        if (service_frame_end) begin
+                            if (emits_word && next_count == 0) begin
+                                held_end[service_channel] <= 1;
+                                buffer[service_channel] <= 0;
+                                bit_count[service_channel] <= 0;
+                            end else if (emits_word) begin
+                                flush_pending[service_channel] <= 1;
+                            end else begin
+                                held_data[service_channel] <= next_buffer[15:0];
+                                held_valid[service_channel] <= 1;
+                                held_end[service_channel] <= 1;
+                                buffer[service_channel] <= 0;
+                                bit_count[service_channel] <= 0;
+                            end
+                        end
+                    end else begin
+                        active <= 1;
+                        active_channel <= service_channel;
+                        active_code <= service_code >> chunk_bits;
+                        active_bits <= service_length - chunk_bits;
+                        active_end <= service_frame_end;
+                    end
+                end
+            end
+        end
+    end
+endmodule

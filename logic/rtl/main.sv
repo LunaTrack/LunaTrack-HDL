@@ -202,7 +202,7 @@ module MAIN(
         .residual_ready2(sys_residual_readys[2])
     );
 
-    PER_CAM_RICE_PACKER3 shared_dpcm_entropy(
+    SHARED_RICE_PACKER3_SERIAL shared_dpcm_entropy(
         .nRST(resetn),
         .CLK(sys_clock),
         .residual_data(sys_residual_data),

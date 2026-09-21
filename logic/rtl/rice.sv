@@ -90,3 +90,49 @@ module RICE_VAR16(
             output_data.frame_end <= buf_frame_end;
         end
 endmodule
+
+// Named contracts for the shared serialized entropy path.
+interface rice_work_if;
+    logic valid;
+    logic [1:0] stream_id;
+    sqsize residual;
+    boolean frame_end;
+endinterface
+
+interface rice_code_if;
+    logic valid;
+    logic [1:0] stream_id;
+    u16 bits;
+    size16 length;
+    boolean frame_end;
+endinterface
+
+// One shared combinational Rice encoder. The controller in bitpacker.sv
+// schedules one work item at a time and retains stream-local packing state.
+module RICE_ENCODE_STAGE(
+    rice_work_if input_work,
+    rice_code_if output_code
+);
+    localparam int MAX_CODE_BITS = 16;
+    localparam int Q_THRESH = MAX_CODE_BITS - consts::SQ_SIZE;
+    uqsize zigzag;
+    logic [consts::SQ_SIZE-consts::K-1:0] quotient;
+    logic [consts::K-1:0] remainder;
+
+    always_comb begin
+        zigzag = (input_work.residual << 1) ^
+                 {consts::SQ_SIZE{input_work.residual[consts::SQ_SIZE-1]}};
+        quotient = zigzag >> consts::K;
+        remainder = zigzag[consts::K-1:0];
+        output_code.valid = input_work.valid;
+        output_code.stream_id = input_work.stream_id;
+        output_code.frame_end = input_work.frame_end;
+        if (quotient < Q_THRESH) begin
+            output_code.bits = (1 << consts::K) | remainder;
+            output_code.length = quotient + 1 + consts::K;
+        end else begin
+            output_code.bits = unsigned'(zigzag);
+            output_code.length = MAX_CODE_BITS;
+        end
+    end
+endmodule
