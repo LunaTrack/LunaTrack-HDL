@@ -6,9 +6,9 @@ interface dvp_if;
 endinterface
 
 interface pixel_if;
-	fsize x;
-	fsize y;
 	u8 data;
+	boolean x0;
+	boolean y0;
     boolean frame_end;
 
     logic req;
@@ -35,12 +35,12 @@ module DVP_CAPTURE(
 
     always_ff @(posedge dvp.PCLK or negedge nRST)
 		if (!nRST) begin
-			x <= 0;
-			y <= 0;
+            x <= 0;
+            y <= 0;
             pixel.req <= 0;
-            pixel.x <= 0;
-            pixel.y <= 0;
             pixel.data <= 0;
+            pixel.x0 <= 0;
+            pixel.y0 <= 0;
             pixel.frame_end <= 0;
             frame_stabilized_ff1 <= 0;
             frame_stabilized_ff2 <= 0;
@@ -62,8 +62,8 @@ module DVP_CAPTURE(
 				end
 
                 pixel.data <= dvp.D;
-				pixel.x <= x;
-				pixel.y <= y;
+                pixel.x0 <= (x == 0);
+                pixel.y0 <= (y == 0);
                 pixel.frame_end <= (x == consts::FRAME_SIZE - 1) && (y == consts::FRAME_SIZE - 1);
 
                 pixel.req <= ~pixel.req;

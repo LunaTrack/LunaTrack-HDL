@@ -168,7 +168,7 @@ module SPATIAL_MED_DPCM_NEAR(
     (* async_reg = 1, keep = 1 *) logic req_ff2; 
     logic req_prev;
 
-    fsize pixel_x_reg;
+    fsize pixel_addr_reg;
     boolean xeq0_reg;
     boolean yeq0_reg;
     u8 pixel_data_reg;
@@ -187,7 +187,7 @@ module SPATIAL_MED_DPCM_NEAR(
             pixel_data_reg <= 0;
             frame_end_reg <= 0;
             pending <= 0;
-            pixel_x_reg <= 0;
+            pixel_addr_reg <= 0;
         end else begin
             req_ff1 <= pixel.req;
             req_ff2 <= req_ff1;
@@ -199,11 +199,18 @@ module SPATIAL_MED_DPCM_NEAR(
             if (req_prev != req_ff2) begin
                 req_prev <= req_ff2;
 
-                pixel_x_reg <= pixel.x;
-                xeq0_reg <= pixel.x == 0;
-                yeq0_reg <= pixel.y == 0;
+                xeq0_reg <= pixel.x0;
+                yeq0_reg <= pixel.y0;
                 pixel_data_reg <= pixel.data;
                 frame_end_reg <= pixel.frame_end;
+
+                // The DVP interface carries only border flags.  The legacy
+                // single-camera path still needs a horizontal line-buffer
+                // address, so maintain that address locally in SYSCLK.
+                if (pixel.x0)
+                    pixel_addr_reg <= 0;
+                else
+                    pixel_addr_reg <= pixel_addr_reg + 1'b1;
 
                 pending <= 1;
             end 
@@ -228,7 +235,7 @@ module SPATIAL_MED_DPCM_NEAR(
                 if (pending) begin
                     pending_ack <= 1;
 
-                    mem.addr <= pixel_x_reg;
+                    mem.addr <= pixel_addr_reg;
 
                     xeq0 <= xeq0_reg;
                     yeq0 <= yeq0_reg;
@@ -335,32 +342,93 @@ endmodule
 // predictor history.  These small stage modules make the pipeline boundaries
 // explicit without duplicating the arithmetic for the three cameras.
 module DPCM_MED_STAGE(
-    input  boolean x0,
-    input  boolean y0,
-    input  u8       A,
-    input  u8       B,
-    input  u8       C,
-    output u8       predictor
+    input  logic    nRST,
+    input  logic    CLK,
+    input  boolean  in_valid,
+    input  logic [1:0] in_channel,
+    input  fsize    in_addr,
+    input  boolean  in_x0,
+    input  boolean  in_y0,
+    input  u8       in_data,
+    input  u8       in_a,
+    input  u8       in_b,
+    input  u8       in_c,
+    input  boolean  in_frame_end,
+    output boolean  out_valid,
+    output logic [1:0] out_channel,
+    output fsize    out_addr,
+    output u8       out_data,
+    output u8       out_b,
+    output u8       out_predictor,
+    output boolean  out_frame_end
 );
-    always_comb predictor = med_predictor_flags(x0, y0, A, B, C);
+    always_ff @(posedge CLK or negedge nRST) begin
+        if (!nRST) begin
+            out_valid <= 0;
+            out_channel <= 0;
+            out_addr <= 0;
+            out_data <= 0;
+            out_b <= 0;
+            out_predictor <= 0;
+            out_frame_end <= 0;
+        end else begin
+            out_valid <= in_valid;
+            out_channel <= in_channel;
+            out_addr <= in_addr;
+            out_data <= in_data;
+            out_b <= in_b;
+            out_predictor <= med_predictor_flags(in_x0, in_y0, in_a, in_b, in_c);
+            out_frame_end <= in_frame_end;
+        end
+    end
 endmodule
 
 module DPCM_QUANT_STAGE(
-    input  u8       pixel,
-    input  u8       predictor,
-    output sqsize   residual_q,
-    output u8       reconstructed
+    input  logic    nRST,
+    input  logic    CLK,
+    input  boolean  in_valid,
+    input  logic [1:0] in_channel,
+    input  fsize    in_addr,
+    input  u8       in_data,
+    input  u8       in_predictor,
+    input  u8       in_b,
+    input  boolean  in_frame_end,
+    output boolean  out_valid,
+    output logic [1:0] out_channel,
+    output fsize    out_addr,
+    output sqsize   out_residual_q,
+    output u8       out_reconstructed,
+    output u8       out_b,
+    output boolean  out_frame_end
 );
-    s9  residual;
-    s10 residual_recon;
+    s9 residual_now;
+    s10 residual_recon_now;
 
-    always_comb begin
-        residual = $signed({1'b0, pixel}) - $signed({1'b0, predictor});
-        residual_q = quantize(residual);
-        residual_recon = {residual[consts::SQ_SIZE-1 : consts::QUANT_STRENGTH],
-                          1'b1,
-                          {(consts::QUANT_STRENGTH-1){1'b0}}};
-        reconstructed = residual_recon + predictor;
+    assign residual_now = $signed({1'b0, in_data}) - $signed({1'b0, in_predictor});
+    assign residual_recon_now = {
+        residual_now[consts::SQ_SIZE-1 : consts::QUANT_STRENGTH],
+        1'b1,
+        {(consts::QUANT_STRENGTH-1){1'b0}}
+    };
+
+    always_ff @(posedge CLK or negedge nRST) begin
+        if (!nRST) begin
+            out_valid <= 0;
+            out_channel <= 0;
+            out_addr <= 0;
+            out_residual_q <= 0;
+            out_reconstructed <= 0;
+            out_b <= 0;
+            out_frame_end <= 0;
+        end else begin
+            out_valid <= in_valid;
+            out_channel <= in_channel;
+            out_addr <= in_addr;
+            out_residual_q <= quantize(residual_now);
+            out_reconstructed <= residual_recon_now + in_predictor;
+            out_b <= in_b;
+            out_frame_end <= in_frame_end;
+        end
     end
 endmodule
 
@@ -421,37 +489,66 @@ module SHARED_SPATIAL_MED_DPCM3(
     logic [1:0] read_channel;
     u8 selected_read_data;
 
-    boolean s0_valid, s1_valid, s2_valid, s3_valid;
-    logic [1:0] s0_channel, s1_channel, s2_channel, s3_channel;
-    fsize s0_addr, s1_addr, s2_addr, s3_addr;
+    boolean s0_valid, s1_valid;
+    logic [1:0] s0_channel, s1_channel;
+    fsize s0_addr, s1_addr;
     boolean s0_x0, s0_y0, s1_x0, s1_y0;
     u8 s0_data, s0_a, s0_c;
     u8 s1_data, s1_a, s1_b, s1_c;
-    u8 s2_data, s2_xhat, s2_b;
-    u8 s3_b, s3_recon;
-    sqsize s3_residual_q;
-    boolean s0_frame_end, s1_frame_end, s2_frame_end, s3_frame_end;
+    boolean s0_frame_end, s1_frame_end;
+
+    boolean med_valid;
+    logic [1:0] med_channel;
+    fsize med_addr;
+    u8 med_data, med_b, med_predictor;
+    boolean med_frame_end;
+
+    boolean quant_valid;
+    logic [1:0] quant_channel;
+    fsize quant_addr;
+    sqsize quant_residual;
+    u8 quant_reconstructed, quant_b;
+    boolean quant_frame_end;
 
     sqsize residual_data_reg[3];
     boolean residual_valid_reg[3];
     boolean residual_frame_end_reg[3];
     boolean residual_ready[3];
 
-    u8 med_predictor;
-    sqsize quantized_residual;
-    u8 reconstructed_pixel;
-
     DPCM_MED_STAGE med_stage(
-        .x0(s1_x0), .y0(s1_y0),
-        .A(s1_a), .B(s1_b), .C(s1_c),
-        .predictor(med_predictor)
+        .nRST(nRST), .CLK(CLK),
+        .in_valid(s1_valid),
+        .in_channel(s1_channel),
+        .in_addr(s1_addr),
+        .in_x0(s1_x0), .in_y0(s1_y0),
+        .in_data(s1_data),
+        .in_a(s1_a), .in_b(s1_b), .in_c(s1_c),
+        .in_frame_end(s1_frame_end),
+        .out_valid(med_valid),
+        .out_channel(med_channel),
+        .out_addr(med_addr),
+        .out_data(med_data),
+        .out_b(med_b),
+        .out_predictor(med_predictor),
+        .out_frame_end(med_frame_end)
     );
 
     DPCM_QUANT_STAGE quant_stage(
-        .pixel(s2_data),
-        .predictor(s2_xhat),
-        .residual_q(quantized_residual),
-        .reconstructed(reconstructed_pixel)
+        .nRST(nRST), .CLK(CLK),
+        .in_valid(med_valid),
+        .in_channel(med_channel),
+        .in_addr(med_addr),
+        .in_data(med_data),
+        .in_predictor(med_predictor),
+        .in_b(med_b),
+        .in_frame_end(med_frame_end),
+        .out_valid(quant_valid),
+        .out_channel(quant_channel),
+        .out_addr(quant_addr),
+        .out_residual_q(quant_residual),
+        .out_reconstructed(quant_reconstructed),
+        .out_b(quant_b),
+        .out_frame_end(quant_frame_end)
     );
 
     always_comb begin
@@ -496,37 +593,37 @@ module SHARED_SPATIAL_MED_DPCM3(
             case (rr_ptr)
                 2'd0: begin
                     if (input_pending[0] && !camera_inflight[0] &&
-                        !(s3_valid && s3_channel == 0) && !residual_valid_reg[0]) begin
+                        !(quant_valid && quant_channel == 0) && !residual_valid_reg[0]) begin
                         read_issue = 1'b1; read_channel = 0;
                     end else if (input_pending[1] && !camera_inflight[1] &&
-                                 !(s3_valid && s3_channel == 1) && !residual_valid_reg[1]) begin
+                                 !(quant_valid && quant_channel == 1) && !residual_valid_reg[1]) begin
                         read_issue = 1'b1; read_channel = 1;
                     end else if (input_pending[2] && !camera_inflight[2] &&
-                                 !(s3_valid && s3_channel == 2) && !residual_valid_reg[2]) begin
+                                 !(quant_valid && quant_channel == 2) && !residual_valid_reg[2]) begin
                         read_issue = 1'b1; read_channel = 2;
                     end
                 end
                 2'd1: begin
                     if (input_pending[1] && !camera_inflight[1] &&
-                        !(s3_valid && s3_channel == 1) && !residual_valid_reg[1]) begin
+                        !(quant_valid && quant_channel == 1) && !residual_valid_reg[1]) begin
                         read_issue = 1'b1; read_channel = 1;
                     end else if (input_pending[2] && !camera_inflight[2] &&
-                                 !(s3_valid && s3_channel == 2) && !residual_valid_reg[2]) begin
+                                 !(quant_valid && quant_channel == 2) && !residual_valid_reg[2]) begin
                         read_issue = 1'b1; read_channel = 2;
                     end else if (input_pending[0] && !camera_inflight[0] &&
-                                 !(s3_valid && s3_channel == 0) && !residual_valid_reg[0]) begin
+                                 !(quant_valid && quant_channel == 0) && !residual_valid_reg[0]) begin
                         read_issue = 1'b1; read_channel = 0;
                     end
                 end
                 default: begin
                     if (input_pending[2] && !camera_inflight[2] &&
-                        !(s3_valid && s3_channel == 2) && !residual_valid_reg[2]) begin
+                        !(quant_valid && quant_channel == 2) && !residual_valid_reg[2]) begin
                         read_issue = 1'b1; read_channel = 2;
                     end else if (input_pending[0] && !camera_inflight[0] &&
-                                 !(s3_valid && s3_channel == 0) && !residual_valid_reg[0]) begin
+                                 !(quant_valid && quant_channel == 0) && !residual_valid_reg[0]) begin
                         read_issue = 1'b1; read_channel = 0;
                     end else if (input_pending[1] && !camera_inflight[1] &&
-                                 !(s3_valid && s3_channel == 1) && !residual_valid_reg[1]) begin
+                                 !(quant_valid && quant_channel == 1) && !residual_valid_reg[1]) begin
                         read_issue = 1'b1; read_channel = 1;
                     end
                 end
@@ -539,11 +636,11 @@ module SHARED_SPATIAL_MED_DPCM3(
         mem1.addr = 0; mem1.din = 0; mem1.wr_en = 0;
         mem2.addr = 0; mem2.din = 0; mem2.wr_en = 0;
 
-        if (s3_valid) begin
-            case (s3_channel)
-                2'd0: begin mem0.addr = s3_addr; mem0.din = s3_recon; mem0.wr_en = 1; end
-                2'd1: begin mem1.addr = s3_addr; mem1.din = s3_recon; mem1.wr_en = 1; end
-                default: begin mem2.addr = s3_addr; mem2.din = s3_recon; mem2.wr_en = 1; end
+        if (quant_valid) begin
+            case (quant_channel)
+                2'd0: begin mem0.addr = quant_addr; mem0.din = quant_reconstructed; mem0.wr_en = 1; end
+                2'd1: begin mem1.addr = quant_addr; mem1.din = quant_reconstructed; mem1.wr_en = 1; end
+                default: begin mem2.addr = quant_addr; mem2.din = quant_reconstructed; mem2.wr_en = 1; end
             endcase
         end
 
@@ -579,16 +676,13 @@ module SHARED_SPATIAL_MED_DPCM3(
             residual_valid_reg <= '{default: 0};
             residual_frame_end_reg <= '{default: 0};
             rr_ptr <= 0;
-            s0_valid <= 0; s1_valid <= 0; s2_valid <= 0; s3_valid <= 0;
-            s0_channel <= 0; s1_channel <= 0; s2_channel <= 0; s3_channel <= 0;
-            s0_addr <= 0; s1_addr <= 0; s2_addr <= 0; s3_addr <= 0;
+            s0_valid <= 0; s1_valid <= 0;
+            s0_channel <= 0; s1_channel <= 0;
+            s0_addr <= 0; s1_addr <= 0;
             s0_x0 <= 0; s0_y0 <= 0; s1_x0 <= 0; s1_y0 <= 0;
             s0_data <= 0; s0_a <= 0; s0_c <= 0;
             s1_data <= 0; s1_a <= 0; s1_b <= 0; s1_c <= 0;
-            s2_data <= 0; s2_xhat <= 0; s2_b <= 0;
-            s3_b <= 0; s3_residual_q <= 0; s3_recon <= 0;
             s0_frame_end <= 0; s1_frame_end <= 0;
-            s2_frame_end <= 0; s3_frame_end <= 0;
         end else begin
             for (integer i = 0; i < 3; i++) begin
                 req_ff1[i] <= source_req[i];
@@ -606,32 +700,14 @@ module SHARED_SPATIAL_MED_DPCM3(
                     residual_valid_reg[i] <= 0;
             end
 
-            if (s3_valid) begin
-                context_a[s3_channel] <= s3_recon;
-                context_c[s3_channel] <= s3_b;
-                camera_inflight[s3_channel] <= 0;
-                residual_data_reg[s3_channel] <= s3_residual_q;
-                residual_frame_end_reg[s3_channel] <= s3_frame_end;
-                residual_valid_reg[s3_channel] <= 1;
+            if (quant_valid) begin
+                context_a[quant_channel] <= quant_reconstructed;
+                context_c[quant_channel] <= quant_b;
+                camera_inflight[quant_channel] <= 0;
+                residual_data_reg[quant_channel] <= quant_residual;
+                residual_frame_end_reg[quant_channel] <= quant_frame_end;
+                residual_valid_reg[quant_channel] <= 1;
             end
-
-            // Stage 3: quantization and exact legacy reconstruction.
-            s3_valid <= s2_valid;
-            s3_channel <= s2_channel;
-            s3_addr <= s2_addr;
-            s3_residual_q <= quantized_residual;
-            s3_recon <= reconstructed_pixel;
-            s3_b <= s2_b;
-            s3_frame_end <= s2_frame_end;
-
-            // Stage 2: MED predictor.
-            s2_valid <= s1_valid;
-            s2_channel <= s1_channel;
-            s2_addr <= s1_addr;
-            s2_data <= s1_data;
-            s2_xhat <= med_predictor;
-            s2_b <= s1_b;
-            s2_frame_end <= s1_frame_end;
 
             // Stage 1: registered RAM read return.
             s1_valid <= s0_valid;

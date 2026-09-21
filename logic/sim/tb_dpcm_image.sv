@@ -67,13 +67,13 @@ module TB_DPCM_IMAGE;
 
     always @(posedge sysclk) begin
         if (nrst && (pixel.req !== 1'bx) && (pixel.req !== pixel_req_seen) && (pclk_count < 16)) begin
-            $display("PIX req=%b x=%0d y=%0d d=%02x", pixel.req, pixel.x, pixel.y, pixel.data);
+            $display("PIX req=%b x0=%b y0=%b d=%02x", pixel.req, pixel.x0, pixel.y0, pixel.data);
             pclk_count = pclk_count + 1;
             pixel_req_seen = pixel.req;
         end
         if (nrst && residual.valid) residual_count = residual_count + 1;
         if (nrst && residual.valid && residual_count < 16)
-            $display("RES[%0d] q=%02x dpcm(x=%0d y0=%b X=%02x Xhat=%02x res=%0d recon=%02x)", residual_count, residual.data, dpcm.pixel_x_reg, dpcm.yeq0, dpcm.X, dpcm.X_hat, dpcm.residual, dpcm.recon_pixel);
+            $display("RES[%0d] q=%02x dpcm(addr=%0d y0=%b X=%02x Xhat=%02x res=%0d recon=%02x)", residual_count, residual.data, dpcm.pixel_addr_reg, dpcm.yeq0, dpcm.X, dpcm.X_hat, dpcm.residual, dpcm.recon_pixel);
         if (nrst && codeword.valid) begin
             if (codeword_count < 16)
                 $display("CODE[%0d] d=%02x len=%0d", codeword_count, codeword.d, codeword.length);
