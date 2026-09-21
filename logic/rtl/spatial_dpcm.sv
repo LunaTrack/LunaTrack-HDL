@@ -47,6 +47,32 @@ function automatic u8 med_predictor(input fsize pixel_x, pixel_y, input u8 X, A,
     end
 endfunction
 
+// Shared-DPCM token stages need only the border predicates, not both original
+// 8-bit DVP coordinates.  The arbiter derives these from its per-camera line
+// counter before the token enters the global fetch/MED/quant/writeback pipe.
+function automatic u8 med_predictor_flags(input boolean xeq0, yeq0, input u8 A, B, C);
+    u9 temp;
+    begin
+        if (yeq0) begin
+            if (xeq0) med_predictor_flags = 8'h80;
+            else      med_predictor_flags = A;
+        end else if (xeq0) begin
+            med_predictor_flags = B;
+        end else begin
+            temp = {1'b0, A} + {1'b0, B} - {1'b0, C};
+            if (A > B) begin
+                if (C >= A) med_predictor_flags = B;
+                else if (C <= B) med_predictor_flags = A;
+                else med_predictor_flags = temp[7:0];
+            end else begin
+                if (C >= B) med_predictor_flags = A;
+                else if (C <= A) med_predictor_flags = B;
+                else med_predictor_flags = temp[7:0];
+            end
+        end
+    end
+endfunction
+
 /* 
     quantization logic
     gets signed 9-bit residual and returns signed 9-bit quantized residual

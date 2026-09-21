@@ -366,12 +366,15 @@ module SHARED_SPATIAL_MED_DPCM3(
     (* async_reg = 1, keep = 1 *) logic req_ff2[3];
     logic req_prev[3];
     boolean input_pending[3];
-    fsize input_x[3], input_y[3];
     u8 input_data[3];
     boolean input_frame_end[3];
-    fsize source_x[3], source_y[3];
     u8 source_data[3];
     boolean source_frame_end[3], source_req[3];
+
+    // Per-camera spatial state is unavoidable, but it stays outside the
+    // shared token pipeline.  Only addr/x0/y0 accompany a pixel downstream.
+    fsize next_addr[3];
+    boolean first_row[3];
 
     // Predictor context is written only in the final writeback stage.
     u8 context_a[3], context_c[3];
@@ -385,7 +388,8 @@ module SHARED_SPATIAL_MED_DPCM3(
     // Read-return, MED, and residual/writeback pipeline stages.
     boolean s0_valid, s1_valid, s2_valid, s3_valid;
     logic [1:0] s0_channel, s1_channel, s2_channel, s3_channel;
-    fsize s0_x, s0_y, s1_x, s1_y, s2_x, s2_y, s3_x;
+    fsize s0_addr, s1_addr, s2_addr, s3_addr;
+    boolean s0_x0, s0_y0, s1_x0, s1_y0;
     u8 s0_data, s0_a, s0_c;
     u8 s1_data, s1_a, s1_b, s1_c;
     u8 s2_data, s2_xhat, s2_b;
@@ -405,11 +409,8 @@ module SHARED_SPATIAL_MED_DPCM3(
     u8 recon_now;
 
     always_comb begin
-        source_x[0] = pixel0.x; source_y[0] = pixel0.y;
         source_data[0] = pixel0.data; source_frame_end[0] = pixel0.frame_end; source_req[0] = pixel0.req;
-        source_x[1] = pixel1.x; source_y[1] = pixel1.y;
         source_data[1] = pixel1.data; source_frame_end[1] = pixel1.frame_end; source_req[1] = pixel1.req;
-        source_x[2] = pixel2.x; source_y[2] = pixel2.y;
         source_data[2] = pixel2.data; source_frame_end[2] = pixel2.frame_end; source_req[2] = pixel2.req;
         residual_ready[0] = residual_ready0;
         residual_ready[1] = residual_ready1;
@@ -437,9 +438,9 @@ module SHARED_SPATIAL_MED_DPCM3(
 
         // Writeback has priority for its one physical line-buffer port.
         if (s3_valid) case (s3_channel)
-            0: begin mem0.addr = s3_x; mem0.din = s3_recon; mem0.wr_en = 1; end
-            1: begin mem1.addr = s3_x; mem1.din = s3_recon; mem1.wr_en = 1; end
-            default: begin mem2.addr = s3_x; mem2.din = s3_recon; mem2.wr_en = 1; end
+            0: begin mem0.addr = s3_addr; mem0.din = s3_recon; mem0.wr_en = 1; end
+            1: begin mem1.addr = s3_addr; mem1.din = s3_recon; mem1.wr_en = 1; end
+            default: begin mem2.addr = s3_addr; mem2.din = s3_recon; mem2.wr_en = 1; end
         endcase
 
         read_issue = 0;
@@ -472,13 +473,13 @@ module SHARED_SPATIAL_MED_DPCM3(
         endcase
 
         if (s0_valid) case (s0_channel)
-            0: mem0.addr = s0_x;
-            1: mem1.addr = s0_x;
-            default: mem2.addr = s0_x;
+            0: mem0.addr = s0_addr;
+            1: mem1.addr = s0_addr;
+            default: mem2.addr = s0_addr;
         endcase else if (read_issue) case (read_channel)
-            0: mem0.addr = input_x[0];
-            1: mem1.addr = input_x[1];
-            default: mem2.addr = input_x[2];
+            0: mem0.addr = next_addr[0];
+            1: mem1.addr = next_addr[1];
+            default: mem2.addr = next_addr[2];
         endcase
     end
 
@@ -488,10 +489,10 @@ module SHARED_SPATIAL_MED_DPCM3(
             req_ff2 <= '{default: 0};
             req_prev <= '{default: 0};
             input_pending <= '{default: 0};
-            input_x <= '{default: 0};
-            input_y <= '{default: 0};
             input_data <= '{default: 0};
             input_frame_end <= '{default: 0};
+            next_addr <= '{default: 0};
+            first_row <= '{default: 1};
             context_a <= '{default: 0};
             context_c <= '{default: 0};
             camera_inflight <= '{default: 0};
@@ -504,13 +505,14 @@ module SHARED_SPATIAL_MED_DPCM3(
             s1_channel <= 0;
             s2_channel <= 0;
             s3_channel <= 0;
-            s0_x <= 0;
-            s0_y <= 0;
-            s1_x <= 0;
-            s1_y <= 0;
-            s2_x <= 0;
-            s2_y <= 0;
-            s3_x <= 0;
+            s0_addr <= 0;
+            s1_addr <= 0;
+            s2_addr <= 0;
+            s3_addr <= 0;
+            s0_x0 <= 0;
+            s0_y0 <= 0;
+            s1_x0 <= 0;
+            s1_y0 <= 0;
             s0_data <= 0;
             s0_a <= 0;
             s0_c <= 0;
@@ -543,8 +545,6 @@ module SHARED_SPATIAL_MED_DPCM3(
                     input_pending[i] <= 0;
                 if (req_prev[i] != req_ff2[i]) begin
                     req_prev[i] <= req_ff2[i];
-                    input_x[i] <= source_x[i];
-                    input_y[i] <= source_y[i];
                     input_data[i] <= source_data[i];
                     input_frame_end[i] <= source_frame_end[i];
                     input_pending[i] <= 1;
@@ -568,7 +568,7 @@ module SHARED_SPATIAL_MED_DPCM3(
             // Stage 3: residual, quantization, and exact reconstruction.
             s3_valid <= s2_valid;
             s3_channel <= s2_channel;
-            s3_x <= s2_x;
+            s3_addr <= s2_addr;
             s3_residual_q <= residual_q_now;
             s3_recon <= recon_now;
             s3_b <= s2_b;
@@ -577,29 +577,30 @@ module SHARED_SPATIAL_MED_DPCM3(
             // Stage 2: MED predictor after the line-buffer value is stable.
             s2_valid <= s1_valid;
             s2_channel <= s1_channel;
-            s2_x <= s1_x;
-            s2_y <= s1_y;
+            s2_addr <= s1_addr;
             s2_data <= s1_data;
-            s2_xhat <= med_predictor(s1_x, s1_y, s1_data, s1_a, s1_b, s1_c);
+            s2_xhat <= med_predictor_flags(s1_x0, s1_y0, s1_a, s1_b, s1_c);
             s2_b <= s1_b;
             s2_frame_end <= s1_frame_end;
 
             // Stage 1: capture a read after one complete RAM address cycle.
             s1_valid <= s0_valid;
             s1_channel <= s0_channel;
-            s1_x <= s0_x;
-            s1_y <= s0_y;
+            s1_addr <= s0_addr;
             s1_data <= s0_data;
             s1_a <= s0_a;
             s1_b <= selected_read_data;
             s1_c <= s0_c;
+            s1_x0 <= s0_x0;
+            s1_y0 <= s0_y0;
             s1_frame_end <= s0_frame_end;
 
             // Stage 0: issue and retain the line-buffer address/token.
             s0_valid <= read_issue;
             s0_channel <= read_channel;
-            s0_x <= input_x[read_channel];
-            s0_y <= input_y[read_channel];
+            s0_addr <= next_addr[read_channel];
+            s0_x0 <= (next_addr[read_channel] == 0);
+            s0_y0 <= first_row[read_channel];
             s0_data <= input_data[read_channel];
             s0_a <= context_a[read_channel];
             s0_c <= context_c[read_channel];
@@ -607,6 +608,15 @@ module SHARED_SPATIAL_MED_DPCM3(
 
             if (read_issue) begin
                 camera_inflight[read_channel] <= 1;
+                if (input_frame_end[read_channel]) begin
+                    next_addr[read_channel] <= 0;
+                    first_row[read_channel] <= 1;
+                end else if (next_addr[read_channel] == consts::FRAME_SIZE - 1) begin
+                    next_addr[read_channel] <= 0;
+                    first_row[read_channel] <= 0;
+                end else begin
+                    next_addr[read_channel] <= next_addr[read_channel] + 1'b1;
+                end
                 rr_ptr <= (read_channel == 2) ? 0 : read_channel + 1'b1;
             end
         end
