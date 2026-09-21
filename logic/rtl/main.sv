@@ -98,20 +98,20 @@ module MAIN(
     //   M9K2: cam0/cam1 line buffers (A/B)
     //   M9K3: cam2 AHB FIFO (A)
     //   M9K4: cam0/cam1 AHB FIFOs (A/B)
-    // This avoids forcing one physical M9K to serve both the BUSCLK DPCM
-    // logic and the SYSCLK AHB logic for any camera.
+    // The shared predictor and AHB writer now use SYSCLK; each camera still
+    // owns exactly one logical line-buffer port and one FIFO port.
     tdp16_port_if linebufs[3]();
     tdp18_port_if dmafifos[3]();
 
     TDP16x256_SINGLE_N M9K1_CAM2_LINEBUF(
-        .clk(bus_clock),
+        .clk(sys_clock),
         .port(linebufs[2])
     );
 
     TDP16x256x2_NN M9K2_CAM01_LINEBUF(
-        .clk_a(bus_clock),
+        .clk_a(sys_clock),
         .port_a(linebufs[0]),
-        .clk_b(bus_clock),
+        .clk_b(sys_clock),
         .port_b(linebufs[1])
     );
 
@@ -127,45 +127,39 @@ module MAIN(
         .port_b(dmafifos[1])
     );
 
-    u16 bitpack_outs[3];
-    boolean bitpack_valids[3];
-    boolean bitpack_frame_ends[3];
+    pixel_if dpcm_pixels[3]();
+    residual_if dpcm_residuals[3]();
+    sqsize sys_residual_data[3];
+    boolean sys_residual_valids[3];
+    boolean sys_residual_frame_ends[3];
+    boolean sys_residual_readys[3];
+    u16 packed_outs[3];
+    boolean packed_valids[3];
+    boolean packed_frame_ends[3];
 
     boolean cam_stabilized;
     
     assign cam_stabilized = cam_stabilized_out_data & cam_stabilized_out_en;
 
-    CAM_PIPELINE cam0(
+    CAM_CAPTURE_ONLY cam0(
         .nRST(resetn),
-        .BUSCLK(bus_clock),
         .cam_stabilized(cam_stabilized),
-        .bitpack_out(bitpack_outs[0]),
-        .bitpack_frame_end(bitpack_frame_ends[0]),
-        .bitpack_valid(bitpack_valids[0]),
         .dvp(dvp0),
-        .linebuf(linebufs[0])
+        .pixel(dpcm_pixels[0])
     );
 
-    CAM_PIPELINE cam1(
+    CAM_CAPTURE_ONLY cam1(
         .nRST(resetn),
-        .BUSCLK(bus_clock),
         .cam_stabilized(cam_stabilized),
-        .bitpack_out(bitpack_outs[1]),
-        .bitpack_frame_end(bitpack_frame_ends[1]),
-        .bitpack_valid(bitpack_valids[1]),
         .dvp(dvp1),
-        .linebuf(linebufs[1])
+        .pixel(dpcm_pixels[1])
     );
 
-    CAM_PIPELINE cam2(
+    CAM_CAPTURE_ONLY cam2(
         .nRST(resetn),
-        .BUSCLK(bus_clock),
         .cam_stabilized(cam_stabilized),
-        .bitpack_out(bitpack_outs[2]),
-        .bitpack_frame_end(bitpack_frame_ends[2]),
-        .bitpack_valid(bitpack_valids[2]),
         .dvp(dvp2),
-        .linebuf(linebufs[2])
+        .pixel(dpcm_pixels[2])
     );
 
     logic cambuf_ints[3];
@@ -179,37 +173,54 @@ module MAIN(
     assign cam_frame_end1_in = cam_frame_end_ints[1];
     assign cam_frame_end2_in = cam_frame_end_ints[2];
 
-    // Packed words are produced in BUSCLK and consumed by the AHB controller
-    // in SYSCLK. Each channel uses a bundled-data toggle CDC, so no one-cycle
-    // BUSCLK pulse is sampled directly by the faster SYSCLK clock.
-    u16 sys_bitpack_outs[3];
-    boolean sys_bitpack_valids[3];
-    boolean sys_bitpack_frame_ends[3];
+    // One SYSCLK predictor owns all line-buffer transactions, then feeds the
+    // SYSCLK entropy codec directly. No image-domain PLL output is assumed.
     boolean ahb_input_readys[3];
 
     generate
         for (genvar i = 0; i < 3; i++) begin
-            BUS_TO_SYS_WORD_CDC packed_word_cdc(
-                .nRST(resetn),
-                .BUSCLK(bus_clock),
-                .SYSCLK(sys_clock),
-                .bus_data(bitpack_outs[i]),
-                .bus_frame_end(bitpack_frame_ends[i]),
-                .bus_valid(bitpack_valids[i]),
-                .sys_data(sys_bitpack_outs[i]),
-                .sys_frame_end(sys_bitpack_frame_ends[i]),
-                .sys_valid(sys_bitpack_valids[i]),
-                .sys_ready(ahb_input_readys[i])
-            );
+            assign sys_residual_data[i] = dpcm_residuals[i].data;
+            assign sys_residual_valids[i] = dpcm_residuals[i].valid;
+            assign sys_residual_frame_ends[i] = dpcm_residuals[i].frame_end;
         end
     endgenerate
+
+    SHARED_SPATIAL_MED_DPCM3 shared_dpcm(
+        .nRST(resetn),
+        .CLK(sys_clock),
+        .pixel0(dpcm_pixels[0]),
+        .pixel1(dpcm_pixels[1]),
+        .pixel2(dpcm_pixels[2]),
+        .mem0(linebufs[0]),
+        .mem1(linebufs[1]),
+        .mem2(linebufs[2]),
+        .residual0(dpcm_residuals[0]),
+        .residual1(dpcm_residuals[1]),
+        .residual2(dpcm_residuals[2]),
+        .residual_ready0(sys_residual_readys[0]),
+        .residual_ready1(sys_residual_readys[1]),
+        .residual_ready2(sys_residual_readys[2])
+    );
+
+    PER_CAM_RICE_PACKER3 shared_dpcm_entropy(
+        .nRST(resetn),
+        .CLK(sys_clock),
+        .residual_data(sys_residual_data),
+        .residual_valid(sys_residual_valids),
+        .residual_frame_end(sys_residual_frame_ends),
+        .residual_ready(sys_residual_readys),
+        .packed_data(packed_outs),
+        .packed_valid(packed_valids),
+        .packed_frame_end(packed_frame_ends),
+        .packed_ready(ahb_input_readys)
+    );
 
     AHB_MEM16x3_MASTER ahb_ctrl(
         .nRST(resetn),
         .SYSCLK(sys_clock),
-        .datas(sys_bitpack_outs),
-        .data_valids(sys_bitpack_valids),
-        .frame_ends(sys_bitpack_frame_ends),
+        .datas(packed_outs),
+        .data_valids(packed_valids),
+        .frame_ends(packed_frame_ends),
         .data_readys(ahb_input_readys),
         .mems(dmafifos),
         .ahb(ahb),
