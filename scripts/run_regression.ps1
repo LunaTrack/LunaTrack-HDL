@@ -2,13 +2,14 @@
 # Invoke from any directory:
 #   powershell -ExecutionPolicy Bypass -File scripts/run_regression.ps1
 
+param([int[]]$MainClockMHz = @(160), [string]$OutputDir = '')
 $ErrorActionPreference = 'Stop'
 $workspaceDir = Split-Path -Parent $PSScriptRoot
 $srcDir = Join-Path $workspaceDir 'logic/rtl'
 $simDir = Join-Path $workspaceDir 'logic/sim'
 $sv2v = Join-Path $workspaceDir 'tools/sv2v.exe'
 $model = Join-Path $simDir 'alta_ram9k_icarus.sv'
-$outDir = Join-Path $workspaceDir 'logic/build/sim'
+$outDir = if ($OutputDir) { [IO.Path]::GetFullPath($OutputDir) } else { Join-Path $workspaceDir 'logic/build/sim' }
 $compare = Join-Path $simDir 'compare_stream.js'
 $image0 = Join-Path $workspaceDir 'testdata/pgm/left_eye.hex'
 $image1 = Join-Path $workspaceDir 'testdata/pgm/right_eye.hex'
@@ -38,9 +39,9 @@ function Invoke-Sv2vFlat {
     }
 
     Write-Host ("[sv2v] {0}" -f $Name)
-    $stdout = & $sv2v @Arguments 2> $stderrPath
+    $stdout = & $sv2v --exclude=SeverityTask @Arguments 2> $stderrPath
     $exitCode = $LASTEXITCODE
-    $text = $stdout -join [Environment]::NewLine
+    $text = '`timescale 1ns/1ps' + [Environment]::NewLine + ($stdout -join [Environment]::NewLine)
     [System.IO.File]::WriteAllText($flatPath, $text, $utf8NoBom)
 
     if ($exitCode -ne 0) {
@@ -79,114 +80,44 @@ function Remove-Generated {
 
 Push-Location $srcDir
 try {
-    $flat = Invoke-Sv2vFlat -Name 'tb_m9k_layout' -Arguments @(
-        'common.sv', 'tdp256x2.sv', (Join-Path $simDir 'tb_m9k_layout.sv')
+    & (Join-Path $PSScriptRoot 'test_med_predictor.ps1')
+    & (Join-Path $PSScriptRoot 'test_dpcm_quant.ps1')
+    & (Join-Path $PSScriptRoot 'test_entropy_pipeline.ps1')
+    $fixtureDir = Join-Path $outDir 'pipeline3'
+    Invoke-NativeRequired -Name 'shared codec reference' -FilePath 'python' -Arguments @(
+        (Join-Path $simDir 'export_pipeline_fixtures.py'), $workspaceDir, $fixtureDir
     )
-    $vvp = Join-Path $outDir 'tb_m9k_layout.vvp'
-    Remove-Generated @('tb_m9k_layout.vvp')
-    Invoke-NativeRequired -Name 'iverilog TB_M9K_LAYOUT' -FilePath 'iverilog' -Arguments @(
-        '-g2012', '-s', 'TB_M9K_LAYOUT', '-o', $vvp, $flat
+    $flat = Invoke-Sv2vFlat -Name 'tb_ahb_pipeline' -Arguments @(
+        '-DPIPELINE3_SIM_CHECKS', '--top=TB_AHB_PIPELINE', 'common.sv', $model,
+        'ahb_mem16_pipeline.sv', (Join-Path $simDir 'tb_ahb_pipeline.sv')
     )
-    Invoke-NativeRequired -Name 'vvp TB_M9K_LAYOUT' -FilePath 'vvp' -Arguments @($vvp)
-
-    $flat = Invoke-Sv2vFlat -Name 'tb_ahb_direct' -Arguments @(
-        '-DAGM_RAM9K_SIM', 'common.sv', $model, 'tdp256x2.sv',
-        'ahb_mem16x3_master.sv', (Join-Path $simDir 'tb_ahb_direct.sv')
+    $vvp = Join-Path $outDir 'tb_ahb_pipeline.vvp'
+    Remove-Generated @('tb_ahb_pipeline.vvp')
+    Invoke-NativeRequired -Name 'iverilog tagged AHB' -FilePath 'iverilog' -Arguments @(
+        '-g2012', '-s', 'TB_AHB_PIPELINE', '-o', $vvp, $flat
     )
-    $vvp = Join-Path $outDir 'tb_ahb_direct.vvp'
-    Remove-Generated @('tb_ahb_direct.vvp')
-    Invoke-NativeRequired -Name 'iverilog TB_AHB_DIRECT' -FilePath 'iverilog' -Arguments @(
-        '-g2012', '-s', 'TB_AHB_DIRECT', '-P', 'TB_AHB_DIRECT.NWORDS=11000',
-        '-o', $vvp, $flat
+    Invoke-NativeRequired -Name 'vvp tagged AHB' -FilePath 'vvp' -Arguments @($vvp)
+    $flat = Invoke-Sv2vFlat -Name 'tb_main_pipeline' -Arguments @(
+        '-DPIPELINE3_SIM_CHECKS', '-DENTROPY3_SIM_CHECKS',
+        '--top=TB_MAIN_PIPELINE', 'common.sv', $model, 'sdp8x1024.sv', 'dvp.sv',
+        'spatial_dpcm.sv', 'rice.sv', 'bitpacker.sv', 'ahb_mem16_pipeline.sv', 'main.sv',
+        (Join-Path $simDir 'tb_main_pipeline.sv')
     )
-    Invoke-NativeRequired -Name 'vvp TB_AHB_DIRECT' -FilePath 'vvp' -Arguments @($vvp)
-
-    $flat = Invoke-Sv2vFlat -Name 'tb_ahb_throughput' -Arguments @(
-        '-DAGM_RAM9K_SIM', 'common.sv', $model, 'tdp256x2.sv',
-        'ahb_mem16x3_master.sv', (Join-Path $simDir 'tb_ahb_throughput.sv')
-    )
-    $vvp = Join-Path $outDir 'tb_ahb_throughput.vvp'
-    Remove-Generated @('tb_ahb_throughput.vvp')
-    Invoke-NativeRequired -Name 'iverilog TB_AHB_THROUGHPUT' -FilePath 'iverilog' -Arguments @(
-        '-g2012', '-s', 'TB_AHB_THROUGHPUT', '-o', $vvp, $flat
-    )
-    Invoke-NativeRequired -Name 'vvp TB_AHB_THROUGHPUT PERIOD=16' -FilePath 'vvp' -Arguments @(
-        $vvp, '+PERIOD=16', '+SEED=4256'
-    )
-    Invoke-NativeRequired -Name 'vvp TB_AHB_THROUGHPUT PERIOD=12' -FilePath 'vvp' -Arguments @(
-        $vvp, '+PERIOD=12', '+SEED=4257', '+BURST=64', '+BURST_AT=1800'
-    )
-
-    $flat = Invoke-Sv2vFlat -Name 'tb_bitpacker' -Arguments @(
-        'common.sv', 'rice.sv', 'bitpacker.sv', (Join-Path $simDir 'tb_bitpacker.sv')
-    )
-    $vvp = Join-Path $outDir 'tb_bitpacker.vvp'
-    Remove-Generated @('tb_bitpacker.vvp')
-    Invoke-NativeRequired -Name 'iverilog TB_BITPACKER' -FilePath 'iverilog' -Arguments @(
-        '-g2012', '-s', 'TB_BITPACKER', '-o', $vvp, $flat
-    )
-    Invoke-NativeRequired -Name 'vvp TB_BITPACKER' -FilePath 'vvp' -Arguments @($vvp)
-
-    $flat = Invoke-Sv2vFlat -Name 'tb_clock_cdc' -Arguments @(
-        'common.sv', 'clock_cdc.sv', (Join-Path $simDir 'tb_clock_cdc.sv')
-    )
-    $vvp = Join-Path $outDir 'tb_clock_cdc.vvp'
-    Remove-Generated @('tb_clock_cdc.vvp')
-    Invoke-NativeRequired -Name 'iverilog TB_CLOCK_CDC' -FilePath 'iverilog' -Arguments @(
-        '-g2012', '-s', 'TB_CLOCK_CDC', '-o', $vvp, $flat
-    )
-    Invoke-NativeRequired -Name 'vvp TB_CLOCK_CDC' -FilePath 'vvp' -Arguments @($vvp)
-
-    $flat = Invoke-Sv2vFlat -Name 'tb_dpcm_split' -Arguments @(
-        '-DAGM_RAM9K_SIM', 'common.sv', $model, 'tdp256x2.sv', 'dvp.sv',
-        'spatial_dpcm.sv', 'rice.sv', 'bitpacker.sv', 'clock_cdc.sv',
-        (Join-Path $simDir 'tb_dpcm_split.sv')
-    )
-    $vvp = Join-Path $outDir 'tb_dpcm_split.vvp'
-    $rtlSplit = Join-Path $outDir 'tb_dpcm_split.txt'
-    Remove-Generated @('tb_dpcm_split.vvp', 'tb_dpcm_split.txt')
-    Invoke-NativeRequired -Name 'iverilog TB_DPCM_SPLIT' -FilePath 'iverilog' -Arguments @(
-        '-g2012', '-s', 'TB_DPCM_SPLIT', '-o', $vvp, $flat
-    )
-    Invoke-NativeRequired -Name 'vvp TB_DPCM_SPLIT' -FilePath 'vvp' -Arguments @(
-        $vvp, '+BUS_MHZ=80', '+SYS_MHZ=160', "+IMAGE=$image0", "+RTL=$rtlSplit"
-    )
-    Invoke-NativeRequired -Name 'compare TB_DPCM_SPLIT' -FilePath 'node' -Arguments @(
-        $compare, $rtlSplit, $reference0
-    )
-
-    $flat = Invoke-Sv2vFlat -Name 'tb_three_camera_agm' -Arguments @(
-        '-DAGM_RAM9K_SIM', 'common.sv', $model, 'tdp256x2.sv', 'dvp.sv',
-        'spatial_dpcm.sv', 'rice.sv', 'bitpacker.sv', 'clock_cdc.sv',
-        'pipeline.sv', 'ahb_mem16x3_master.sv',
-        (Join-Path $simDir 'tb_three_camera_agm.sv')
-    )
-    $vvp = Join-Path $outDir 'tb_three_camera_agm.vvp'
-    $rtl0 = Join-Path $outDir 'tb_three_camera_cam0.txt'
-    $rtl1 = Join-Path $outDir 'tb_three_camera_cam1.txt'
-    $rtl2 = Join-Path $outDir 'tb_three_camera_cam2.txt'
-    Remove-Generated @('tb_three_camera_agm.vvp', 'tb_three_camera_cam0.txt',
-        'tb_three_camera_cam1.txt', 'tb_three_camera_cam2.txt')
-    Invoke-NativeRequired -Name 'iverilog TB_THREE_CAMERA_AGM' -FilePath 'iverilog' -Arguments @(
-        '-g2012', '-s', 'TB_THREE_CAMERA_AGM', '-o', $vvp, $flat
-    )
-    Invoke-NativeRequired -Name 'vvp TB_THREE_CAMERA_AGM' -FilePath 'vvp' -Arguments @(
-        $vvp, '+PCLK_MHZ=14', '+BUS_MHZ=80', '+SYS_MHZ=160',
-        "+IMAGE0=$image0", "+IMAGE1=$image1", "+IMAGE2=$image2",
-        "+RTL0=$rtl0", "+RTL1=$rtl1", "+RTL2=$rtl2"
-    )
-    Invoke-NativeRequired -Name 'compare TB_THREE_CAMERA_AGM camera0' -FilePath 'node' -Arguments @(
-        $compare, $rtl0, $reference0
-    )
-    Invoke-NativeRequired -Name 'compare TB_THREE_CAMERA_AGM camera1' -FilePath 'node' -Arguments @(
-        $compare, $rtl1, $reference1
-    )
-    Invoke-NativeRequired -Name 'compare TB_THREE_CAMERA_AGM camera2' -FilePath 'node' -Arguments @(
-        $compare, $rtl2, $reference2
-    )
+    foreach ($mhz in $MainClockMHz) {
+      foreach ($aligned in @(0, 1, 2)) {
+        $vvp = Join-Path $outDir ("tb_main_pipeline_{0}_{1}.vvp" -f $mhz,$aligned)
+        Remove-Generated @("tb_main_pipeline_${mhz}_$aligned.vvp")
+        Invoke-NativeRequired -Name "iverilog MAIN aligned=$aligned" -FilePath 'iverilog' -Arguments @(
+            '-g2012', '-s', 'TB_MAIN_PIPELINE', '-P', "TB_MAIN_PIPELINE.ALIGNED=$aligned",
+            '-P', "TB_MAIN_PIPELINE.SYSCLK_MHZ=$mhz", '-o', $vvp, $flat
+        )
+        Invoke-NativeRequired -Name "vvp MAIN aligned=$aligned" -FilePath 'vvp' -Arguments @(
+            $vvp, "+FIXTURE_DIR=$($fixtureDir.Replace('\', '/'))"
+        )
+      }
+    }
 }
 finally {
     Pop-Location
 }
-
-Write-Host 'REGRESSION PASS: all active simulation gates completed.'
+Write-Host 'REGRESSION PASS: all active shared-pipeline gates completed.'

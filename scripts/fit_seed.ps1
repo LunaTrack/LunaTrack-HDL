@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][int]$Seed,
     [string]$ResultTag = '',
-    [ValidateRange(0, 100)][int]$Retry = 1
+    [ValidateRange(0, 100)][int]$Retry = 3
 )
 $ErrorActionPreference = 'Stop'
 $workspaceDir = Split-Path -Parent $PSScriptRoot

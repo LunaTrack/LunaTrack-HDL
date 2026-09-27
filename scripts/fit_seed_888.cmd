@@ -4,7 +4,7 @@ pushd "%~dp0..\logic"
 call "C:\Users\user\Desktop\AGM_MCU\pio\AgRV_pio\packages\tool-agrv_logic\bin\af_cmd.bat" -B --batch --mode NATIVE ^
   -X "set SEED 888" ^
   -X "set QUARTUS_SDC true" ^
-  --retry 1 ^
+  --retry 3 ^
   -X "set FITTING timing_more" ^
   -X "set EFFORT highest" ^
   -X "set HOLDX aggressive" ^

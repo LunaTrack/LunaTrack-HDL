@@ -1,0 +1,71 @@
+{
+  "all_current_sources_match_map": true,
+  "full_functional_regression_pass": true,
+  "three_full_MAIN_phases_pass": true,
+  "nine_prefix_phase_cases_pass": true,
+  "bypass_negative_control_detects_hazard": true,
+  "vendor_quant_ahb_ram36_pass": true,
+  "read_to_write_clocks": 10,
+  "minimum_read_spacing_clocks": 9,
+  "minimum_CDC_spacing_clocks": 11,
+  "all_36_settings_preserved": true,
+  "all_36_netlists_match_current_map": true,
+  "qualified_pass_count": 24,
+  "status_counts": {
+    "PASS": 24,
+    "TIMING_FAIL": 12
+  },
+  "cells": {
+    "cycloneive_lcell_comb": 969,
+    "dffeas": 1093,
+    "alta_bram9k": 4
+  },
+  "vqm_sha256": "D8B740A56A64DB48E104236355A19144465535A5D6D3B286361E57354C044CD1",
+  "regression_sha256": "F3AF55568A6B4DE6A6043D7DD177171CDB14A1B4C96F7C85EF5F151CB591AD9A",
+  "main_flat_sha256": "0F6CE07408453C43A42260449951C0AC62712F695B94AA13DC8FF1D07E50D6C8",
+  "root_binary_unchanged": true,
+  "promoted": false,
+  "best": {
+    "Name": "seed777_basic_default_timing_highest",
+    "Seed": 777,
+    "Skew": "basic",
+    "Fitting": "timing",
+    "Effort": "highest",
+    "HoldX": "default",
+    "Skope": "all",
+    "Tuning": "sharpest",
+    "Retry": 3,
+    "Jobs": 6,
+    "AffinityMask": "",
+    "SysclkMHz": 184.23,
+    "SetupSlackNs": 0.822,
+    "HoldSlackNs": 0.285,
+    "Status": "PASS",
+    "ExitCode": 0,
+    "ToolErrors": 0,
+    "FinalOverflow": 0,
+    "FinalConflict": 0,
+    "LogicSlices": 1541,
+    "Clocks": {
+      "PIN_HSI": 184.23,
+      "dvp1_pclk": 219.346,
+      "pll_inst|clkout0": 184.23,
+      "dvp0_pclk": 149.209,
+      "PIN_HSE": 184.23,
+      "dvp2_pclk": 176.929
+    },
+    "NetlistVerified": true,
+    "BinarySha256": "BE31ED23BBDA6785A1A2230A6B15FB39F4E4CCCF8410BF61C39576DE35C40E7E",
+    "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_fixed_a_20260927\\seed777_basic_default_timing_highest"
+  },
+  "source_hashes": {
+    "ahb_mem16_pipeline.sv": "F4B69E9C3EA29451F5E8ACBFBBF603D14527E62CCF19E2C53DFF1D1E5C499222",
+    "bitpacker.sv": "7DFED98232B3555CDBEA4F3B1D325C82E1FD96122A3F9CE93F2C3D0304658924",
+    "common.sv": "4E43F324964B560082E8D9846A66389DFD35B0EA3EDE82F621252AB5A603E841",
+    "dvp.sv": "30571614E8926208084DBD99B0A4720695AC3BC3DA1065FBC5E05AB35942278A",
+    "main.sv": "1A4285DDF09485D285573895946F0ECE381244B73FFFD89EDE11E9CC88B503E0",
+    "rice.sv": "F7E585B86058442D9505D8DB1BD994A64846E32C63AD50EF67E16B0AF39DF5EC",
+    "sdp8x1024.sv": "7E4BD5F64975971642F1A3968D8738C2D170F1D36E685145994C3D42A6063BF3",
+    "spatial_dpcm.sv": "DB7FD52F97BE47463F2E27A51E02D2F3913FC890F12D313A66E91F68D9478791"
+  }
+}

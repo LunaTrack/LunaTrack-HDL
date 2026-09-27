@@ -10,22 +10,30 @@
 
     JOBS controls the number of complete fits running at once.  It is not an
     AGM internal thread-count setting.  AffinityMask is applied to each AGM
-    process through the existing Windows START command.
+    process through the existing Windows START command.  COUNT selects the
+    first COUNT rows from the explicit experiment matrix.
 
 .EXAMPLE
-    .\scripts\fit_timing_batch.ps1 -Jobs 3 -BatchTag final_topology_a
+    .\scripts\fit_timing_batch.ps1 -Jobs 6 -Count 36 -Retry 3 -RegressionLog logic/build/regression.log
 #>
 
 param(
     [ValidateRange(1, 8)]
-    [int]$Jobs = 3,
+    [int]$Jobs = 6,
+
+    [ValidateRange(1, 48)]
+    [int]$Count = 36,
 
     [ValidateRange(0, 100)]
-    [int]$Retry = 0,
+    [int]$Retry = 3,
 
     [string]$BatchTag = '',
 
     [string]$AffinityMask = '',
+
+    [string]$MapDirectory = '',
+
+    [Parameter(Mandatory = $true)][string]$RegressionLog,
 
     [string]$AgmToolPath = 'C:\Users\user\Desktop\AGM_MCU\pio\AgRV_pio\packages\tool-agrv_logic\bin\af_cmd.bat'
 )
@@ -34,6 +42,8 @@ $ErrorActionPreference = 'Stop'
 
 $workspaceDir = Split-Path -Parent $PSScriptRoot
 $logicDir = Join-Path $workspaceDir 'logic'
+
+if ($BatchTag -and $BatchTag -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Invalid BatchTag' }
 
 if ($BatchTag -eq '') {
     $BatchTag = Get-Date -Format 'yyyyMMdd_HHmmss'
@@ -66,16 +76,89 @@ $configurations = @(
     [pscustomobject]@{ Name = 'seed666_timing_boosted';  Seed = 666; Fitting = 'timing';      Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
     [pscustomobject]@{ Name = 'seed888_timing_default';  Seed = 888; Fitting = 'timing';      Effort = 'highest'; Skew = 'advanced'; HoldX = 'default';    Skope = 'all'; Tuning = 'sharpest' }
     [pscustomobject]@{ Name = 'seed123_base';            Seed = 123; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+
+    [pscustomobject]@{ Name = 'seed3_base';              Seed = 3;    Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed7_base';              Seed = 7;    Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed11_base';             Seed = 11;   Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed21_base';             Seed = 21;   Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed84_base';             Seed = 84;   Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed256_base';            Seed = 256;  Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed314_base';            Seed = 314;  Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed512_base';            Seed = 512;  Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed777_base';            Seed = 777;  Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed1001_base';           Seed = 1001; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed2024_base';           Seed = 2024; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'boosted';  HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed7_advanced_default';  Seed = 7;    Fitting = 'timing_more'; Effort = 'highest'; Skew = 'advanced'; HoldX = 'default';    Skope = 'all'; Tuning = 'sharpest' }
+
+    # Additional skew/hold/fitting/effort alternatives; preserve the original matrix.
+    [pscustomobject]@{ Name = 'seed42_basic_aggressive_timing_more_highest'; Seed = 42; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'basic'; HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed666_basic_aggressive_timing_more_highest'; Seed = 666; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'basic'; HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed777_basic_aggressive_timing_more_highest'; Seed = 777; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'basic'; HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed888_basic_aggressive_timing_more_highest'; Seed = 888; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'basic'; HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed42_basic_default_timing_more_highest'; Seed = 42; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'basic'; HoldX = 'default'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed666_basic_default_timing_more_highest'; Seed = 666; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'basic'; HoldX = 'default'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed777_basic_default_timing_highest'; Seed = 777; Fitting = 'timing'; Effort = 'highest'; Skew = 'basic'; HoldX = 'default'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed888_basic_default_timing_highest'; Seed = 888; Fitting = 'timing'; Effort = 'highest'; Skew = 'basic'; HoldX = 'default'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed42_advanced_aggressive_timing_more_highest'; Seed = 42; Fitting = 'timing_more'; Effort = 'highest'; Skew = 'advanced'; HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed777_advanced_aggressive_timing_high'; Seed = 777; Fitting = 'timing'; Effort = 'high'; Skew = 'advanced'; HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed666_aggressive_aggressive_timing_more_high'; Seed = 666; Fitting = 'timing_more'; Effort = 'high'; Skew = 'aggressive'; HoldX = 'aggressive'; Skope = 'all'; Tuning = 'sharpest' }
+    [pscustomobject]@{ Name = 'seed888_boosted_default_timing_more_high'; Seed = 888; Fitting = 'timing_more'; Effort = 'high'; Skew = 'boosted'; HoldX = 'default'; Skope = 'all'; Tuning = 'sharpest' }
 )
 
+if ($Count -gt $configurations.Count) {
+    throw "Requested Count=$Count but the experiment matrix contains only $($configurations.Count) configurations."
+}
+$configurations = @($configurations | Select-Object -First $Count)
+
 New-Item -ItemType Directory -Path $resultRoot -Force | Out-Null
+
+
+# Verify source provenance before freezing all inputs for this batch.
+if (!$MapDirectory) { $MapDirectory=$logicDir }
+$MapDirectory=[IO.Path]::GetFullPath($MapDirectory)
+$RegressionLog=[IO.Path]::GetFullPath($RegressionLog)
+if (!(Get-Content -LiteralPath $RegressionLog -Raw).Contains('REGRESSION PASS:')) { throw 'Passing regression log required' }
+$mapping=Get-Content "$MapDirectory/build/mapping_manifest.json" -Raw | ConvertFrom-Json
+foreach ($inputFile in $mapping.inputs) {
+    $inputPath=$inputFile.path
+    if (![IO.Path]::IsPathRooted($inputPath)) { $inputPath=Join-Path $MapDirectory $inputPath }
+    if ((Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash -ne $inputFile.sha256) { throw "Mapped input changed: $inputPath" }
+}
+$utf8=New-Object Text.UTF8Encoding($false)
+function Save-Json($Path,$Value) { [IO.File]::WriteAllText($Path,($Value | ConvertTo-Json -Depth 8),$utf8) }
+$sourceDir=Join-Path $resultRoot 'inputs'
+New-Item -ItemType Directory -Path $sourceDir | Out-Null
+Copy-Item "$MapDirectory/board.vqm" $sourceDir
+Copy-Item "$MapDirectory/build/mapping_manifest.json" $sourceDir
+Copy-Item "$MapDirectory/alta_logs/map.log" "$sourceDir/source_map.log"
+Copy-Item $RegressionLog "$sourceDir/regression.log"
+$fitInputs=@('board.vqm','board.proj','board.sdc','board.vex','board.asf','board.pre.asf','board.post.asf','af_ip.tcl')
+foreach ($name in @('board.proj','board.sdc','board.vex','board.asf','board.pre.asf','board.post.asf','af_ip.tcl','af_run.tcl')) { Copy-Item (Join-Path $logicDir $name) $sourceDir }
+$hashes=@{}
+foreach ($file in Get-ChildItem $sourceDir -File) { $hashes[$file.Name]=(Get-FileHash $file.FullName -Algorithm SHA256).Hash }
+function Read-Number($Text,$Pattern) {
+    $match=[regex]::Match($Text,$Pattern)
+    if ($match.Success) { return [double]$match.Groups[1].Value }
+    return $null
+}
+function Read-Report($Directory,$Name) {
+    $path=Join-Path $Directory "alta_db/$Name"
+    if (Test-Path $path) { return [IO.File]::ReadAllText($path) }
+    return ''
+}
 
 $manifest = [pscustomobject]@{
     CreatedAtUtc  = (Get-Date).ToUniversalTime().ToString('o')
     Workspace     = $workspaceDir
     Jobs          = $Jobs
+    Count         = $Count
     Retry         = $Retry
     AffinityMask  = $AffinityMask
+    MapDirectory = $MapDirectory
+    InputSha256 = $hashes
+    SourcesVerified = $true
+    SysclkTargetMHz = 160
+    PclkTargetMHz = 14
     AgmToolPath   = $AgmToolPath
     Configurations = $configurations
 }
@@ -93,31 +176,27 @@ function Start-AgmFit {
     )
 
     $agmResultDirectory = Convert-ToAgmPath $OutputDirectory
-    $tool = $AgmToolPath
-
-    # START applies the affinity mask to af_cmd.bat and its inherited child
-    # process.  Forward slashes are intentional: AGM interprets backslashes
-    # in RESULT_DIR as Tcl escape characters.
-    $affinityOption = ''
-    if (-not [string]::IsNullOrWhiteSpace($AffinityMask)) {
-        $affinityOption = "/affinity $AffinityMask"
-    }
-    if ($affinityOption -ne '') {
-        $command = 'start "" /wait /b {0} {1} -B --batch --mode NATIVE -X "set SEED {2}" -X "set RESULT_DIR {3}" -X "set QUARTUS_SDC true" --retry {4} -X "set FITTING {5}" -X "set EFFORT {6}" -X "set HOLDX {7}" -X "set SKEW {8}" -X "set SKOPE {9}" -X "set TUNING {10}"' -f `
-            $affinityOption, $tool, $Configuration.Seed, $agmResultDirectory, $Retry, `
-            $Configuration.Fitting, $Configuration.Effort, $Configuration.HoldX, `
-            $Configuration.Skew, $Configuration.Skope, $Configuration.Tuning
+    foreach ($name in $fitInputs) { Copy-Item -LiteralPath (Join-Path $sourceDir $name) -Destination $OutputDirectory }
+    $prefix = @(
+        "set SEED $($Configuration.Seed)", "set RESULT_DIR {$agmResultDirectory}",
+        'set QUARTUS_SDC true', "set RETRY $Retry", 'set MODE NATIVE', 'set FLOW ALL',
+        "set FITTING $($Configuration.Fitting)", "set EFFORT $($Configuration.Effort)",
+        "set HOLDX $($Configuration.HoldX)", "set SKEW $($Configuration.Skew)",
+        "set SKOPE $($Configuration.Skope)", "set TUNING $($Configuration.Tuning)",
+        'puts "BATCH FIT: SEED=$SEED RETRY=$RETRY SKEW=$SKEW HOLDX=$HOLDX FITTING=$FITTING EFFORT=$EFFORT SKOPE=$SKOPE TUNING=$TUNING"', ''
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $OutputDirectory 'af_run.tcl'), $prefix + [IO.File]::ReadAllText("$sourceDir/af_run.tcl"), $utf8)
+    if ([string]::IsNullOrWhiteSpace($AffinityMask)) {
+        $command = 'call "{0}" -B --batch --mode NATIVE --retry {1}' -f $AgmToolPath, $Retry
     } else {
-        $command = 'call {0} -B --batch --mode NATIVE -X "set SEED {1}" -X "set RESULT_DIR {2}" -X "set QUARTUS_SDC true" --retry {3} -X "set FITTING {4}" -X "set EFFORT {5}" -X "set HOLDX {6}" -X "set SKEW {7}" -X "set SKOPE {8}" -X "set TUNING {9}"' -f `
-            $tool, $Configuration.Seed, $agmResultDirectory, $Retry, `
-            $Configuration.Fitting, $Configuration.Effort, $Configuration.HoldX, `
-            $Configuration.Skew, $Configuration.Skope, $Configuration.Tuning
+        if ($AffinityMask -notmatch '^[a-fA-F0-9]+$') { throw 'AffinityMask must be hexadecimal' }
+        $command = 'start "" /wait /b /affinity {0} "{1}" -B --batch --mode NATIVE --retry {2}' -f $AffinityMask, $AgmToolPath, $Retry
     }
 
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = 'cmd.exe'
     $startInfo.Arguments = "/d /c $command"
-    $startInfo.WorkingDirectory = $logicDir
+    $startInfo.WorkingDirectory = $OutputDirectory
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardOutput = $true
@@ -174,38 +253,38 @@ while (($pending.Count -gt 0) -or ($running.Count -gt 0)) {
         $stdout | Set-Content -LiteralPath (Join-Path $fit.OutputDirectory 'fit.stdout.log') -Encoding UTF8
         $stderr | Set-Content -LiteralPath (Join-Path $fit.OutputDirectory 'fit.stderr.log') -Encoding UTF8
 
-        $reportPath = Join-Path $fit.OutputDirectory 'alta_db/fmax.rpt'
-        $sysclk = $null
-        $busclk = $null
-        $routeFailed = $false
-        if (Test-Path -LiteralPath $reportPath) {
-            $report = Get-Content -LiteralPath $reportPath -Raw
-            $sysMatch = [regex]::Match($report, 'Fmax:\s+([0-9.]+)MHz, Clock: pll_inst\|clkout0')
-            $busMatch = [regex]::Match($report, 'Fmax:\s+([0-9.]+)MHz, Clock: pll_inst\|clkout3')
-            if ($sysMatch.Success) { $sysclk = [double]$sysMatch.Groups[1].Value }
-            if ($busMatch.Success) { $busclk = [double]$busMatch.Groups[1].Value }
-        } else {
-            $routeFailed = ($stdout -match 'Routing failed|Failed to route|overflows remain unsolved')
+        $console=$stdout+"`n"+$stderr
+        [IO.File]::WriteAllText("$($fit.OutputDirectory)/console.log",$console,$utf8)
+        $fmax=Read-Report $fit.OutputDirectory 'fmax.rpt'
+        $setup=Read-Report $fit.OutputDirectory 'setup_summary.rpt'
+        $hold=Read-Report $fit.OutputDirectory 'hold_summary.rpt'
+        $clocks=@{}
+        $constraints=@{}
+        foreach ($m in [regex]::Matches($fmax,'User constraint:\s*([0-9.]+)MHz, Fmax:\s*([0-9.]+)MHz, Clock:\s*([^\r\n]+)')) {
+            $clockName=$m.Groups[3].Value.Trim()
+            $clocks[$clockName]=[double]$m.Groups[2].Value
+            $constraints[$clockName]=[double]$m.Groups[1].Value
         }
-
-        $passed = ($null -ne $sysclk) -and ($null -ne $busclk) -and ($sysclk -ge 160.0) -and ($busclk -ge 80.0)
-        $status = if ($passed) { 'PASS' } elseif ($routeFailed) { 'ROUTE_FAIL' } elseif ($null -eq $sysclk) { 'NO_REPORT' } else { 'TIMING_FAIL' }
-        $result = [pscustomobject]@{
-            Name = $fit.Configuration.Name
-            Seed = $fit.Configuration.Seed
-            Retry = $Retry
-            Jobs = $Jobs
-            AffinityMask = $AffinityMask
-            SysclkMHz = $sysclk
-            BusclkMHz = $busclk
-            Status = $status
-            ExitCode = $fit.Process.ExitCode
-            ResultDirectory = $fit.OutputDirectory
-        }
+        $sys=$clocks['pll_inst|clkout0']
+        $setupSlack=Read-Number $setup 'Worst setup:\s*([-0-9.]+), with clock pll_inst\|clkout0'
+        $holdSlack=Read-Number $hold 'Worst\s+hold:\s*([-0-9.]+), with clock pll_inst\|clkout0'
+        $negativeSlacks=@([regex]::Matches($setup+$hold,'(?:Slack:|Worst\s+(?:setup|hold):)\s*([-0-9.]+)') | Where-Object { [double]$_.Groups[1].Value -lt 0 })
+        $totals=@([regex]::Matches($console,'Total (\d+) fatals, (\d+) errors, (\d+) warnings')) | Select-Object -Last 1
+        $route=@([regex]::Matches($console,'iter = .*?overflow#\s*:\s*(\d+), conflict#\s*:\s*(\d+)')) | Select-Object -Last 1
+        $errors=if ($totals) { [int]$totals.Groups[1].Value+[int]$totals.Groups[2].Value } else { $null }
+        $routeClean=$route -and [int]$route.Groups[1].Value -eq 0 -and [int]$route.Groups[2].Value -eq 0
+        $clocksPass=$null -ne $sys -and $sys -ge 160 -and $constraints['pll_inst|clkout0'] -eq 160
+        foreach ($camera in 0..2) { $c="dvp${camera}_pclk"; $clocksPass=$clocksPass -and $clocks.ContainsKey($c) -and $clocks[$c] -ge 14 }
+        $netlistMatch=(Get-FileHash "$($fit.OutputDirectory)/board.vqm" -Algorithm SHA256).Hash -eq $hashes['board.vqm']
+        $status=if (!$netlistMatch) {'INPUT_CHANGED'} elseif ($fit.Process.ExitCode -ne 0 -or $errors -gt 0) {'TOOL_ERROR'} elseif (!$fmax -or !$setup -or !$hold -or $null -eq $errors) {'INCOMPLETE'} elseif (!$routeClean) {'ROUTE_FAIL'} elseif (!$clocksPass -or $null -eq $setupSlack -or $null -eq $holdSlack -or $setupSlack -lt 0 -or $holdSlack -lt 0 -or $negativeSlacks.Count -gt 0) {'TIMING_FAIL'} elseif (!(Test-Path "$($fit.OutputDirectory)/board.bin")) {'NO_BINARY'} else {'PASS'}
+        $result=[pscustomobject]@{Name=$fit.Configuration.Name;Seed=$fit.Configuration.Seed;Skew=$fit.Configuration.Skew;Fitting=$fit.Configuration.Fitting;Effort=$fit.Configuration.Effort;HoldX=$fit.Configuration.HoldX;Skope=$fit.Configuration.Skope;Tuning=$fit.Configuration.Tuning;Retry=$Retry;Jobs=$Jobs;AffinityMask=$AffinityMask;SysclkMHz=$sys;SetupSlackNs=$setupSlack;HoldSlackNs=$holdSlack;Status=$status;ExitCode=$fit.Process.ExitCode;ToolErrors=$errors;FinalOverflow=$(if($route){[int]$route.Groups[1].Value}else{$null});FinalConflict=$(if($route){[int]$route.Groups[2].Value}else{$null});LogicSlices=(Read-Number $console 'Logic\s+Slices\s*:\s*(\d+)/(\d+)');Clocks=$clocks;NetlistVerified=$netlistMatch;BinarySha256=$(if(Test-Path "$($fit.OutputDirectory)/board.bin"){(Get-FileHash "$($fit.OutputDirectory)/board.bin" -Algorithm SHA256).Hash}else{$null});ResultDirectory=$fit.OutputDirectory}
+        Save-Json "$($fit.OutputDirectory)/summary.json" $result
         [void]$completed.Add($result)
         [void]$running.Remove($fit)
         $fit.Process.Dispose()
-        Write-Host ("Completed {0}: {1}, SYSCLK={2}, BUSCLK={3}" -f $result.Name, $result.Status, $result.SysclkMHz, $result.BusclkMHz)
+        $completed | Sort-Object SysclkMHz -Descending | Select-Object * -ExcludeProperty Clocks |
+            Export-Csv -LiteralPath (Join-Path $resultRoot 'batch_summary.csv') -NoTypeInformation -Encoding UTF8
+        Write-Host ("Completed {0}: {1}, SYSCLK={2}, setup={3}, hold={4}, errors={5}" -f $result.Name, $result.Status, $result.SysclkMHz, $result.SetupSlackNs, $result.HoldSlackNs, $result.ToolErrors)
     }
 
     if ($running.Count -gt 0) {
@@ -214,7 +293,9 @@ while (($pending.Count -gt 0) -or ($running.Count -gt 0)) {
 }
 
 $summaryPath = Join-Path $resultRoot 'batch_summary.csv'
-$completed | Sort-Object -Property SysclkMHz -Descending | Export-Csv -LiteralPath $summaryPath -NoTypeInformation -Encoding UTF8
-$completed | Sort-Object -Property SysclkMHz -Descending | Format-Table Name, Seed, Status, SysclkMHz, BusclkMHz, ExitCode -AutoSize
+$completed | Sort-Object -Property SysclkMHz -Descending | Select-Object * -ExcludeProperty Clocks | Export-Csv -LiteralPath $summaryPath -NoTypeInformation -Encoding UTF8
+$completed | Sort-Object -Property SysclkMHz -Descending | Format-Table Name, Seed, Skew, Fitting, Effort, HoldX, Status, SysclkMHz, SetupSlackNs, HoldSlackNs, ToolErrors -AutoSize
 Write-Host "Batch results: $resultRoot"
 Write-Host "Summary: $summaryPath"
+
+if (@($completed | Where-Object Status -eq 'PASS').Count -eq 0) { exit 2 }

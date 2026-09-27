@@ -3,6 +3,8 @@
 dvp2_pclk      PIN_1
 dvp2_d0        PIN_2
 dvp2_d1        PIN_3
+I2C0_SCL       PIN_30
+I2C0_SDA       PIN_34
 dvp2_d2        PIN_4
 UART1_UARTTXD  PIN_40
 UART1_UARTRXD  PIN_42
@@ -25,6 +27,8 @@ dvp1_d6        PIN_64
 dvp1_d7        PIN_65
 dvp1_pclk      PIN_66
 dvp1_vsync     PIN_67
+UART0_UARTTXD  PIN_68
+UART0_UARTRXD  PIN_69
 dvp0_pclk      PIN_77
 dvp0_d0        PIN_78
 dvp0_d1        PIN_79

@@ -5,14 +5,14 @@ interface dvp_if;
 	boolean HSYNC;
 endinterface
 
-interface pixel_if;
-	fsize x;
-	fsize y;
+typedef struct packed {
 	u8 data;
+	fsize x;
+	boolean yeq0;
     boolean frame_end;
 
-    logic req;
-endinterface
+    logic req_valid;
+} pixel_t;
 
 module DVP_CAPTURE(
 	input logic nRST,
@@ -21,7 +21,7 @@ module DVP_CAPTURE(
 
 	dvp_if dvp,
 	
-	pixel_if pixel
+	output pixel_t pixel
 );  
     // Before camera configuration is done, it should not process camera data.
     // So mcu will assert frame_stabilized to HIGH when configuration is done and some time is passed
@@ -37,11 +37,7 @@ module DVP_CAPTURE(
 		if (!nRST) begin
 			x <= 0;
 			y <= 0;
-            pixel.req <= 0;
-            pixel.x <= 0;
-            pixel.y <= 0;
-            pixel.data <= 0;
-            pixel.frame_end <= 0;
+            pixel.req_valid <= 0;
             frame_stabilized_ff1 <= 0;
             frame_stabilized_ff2 <= 0;
             frame_stabilized_ff3 <= 0;
@@ -61,12 +57,16 @@ module DVP_CAPTURE(
 					x <= x + 1;
 				end
 
-                pixel.data <= dvp.D;
-				pixel.x <= x;
-				pixel.y <= y;
-                pixel.frame_end <= (x == consts::FRAME_SIZE - 1) && (y == consts::FRAME_SIZE - 1);
 
-                pixel.req <= ~pixel.req;
+                pixel.req_valid <= ~pixel.req_valid;
 			end
 		end
+    // Payload has no asynchronous reset. The toggle alone owns validity.
+    always_ff @(posedge dvp.PCLK)
+        if (!dvp.VSYNC && dvp.HSYNC && frame_stabilized_ff3) begin
+            pixel.data <= dvp.D;
+            pixel.x <= x;
+            pixel.yeq0 <= y == 0;
+            pixel.frame_end <= (x == consts::FRAME_SIZE - 1) && (y == consts::FRAME_SIZE - 1);
+        end
 endmodule

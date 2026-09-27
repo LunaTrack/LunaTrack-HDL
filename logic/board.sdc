@@ -18,14 +18,12 @@ derive_pll_clocks -create_base_clocks
 set_false_path -from rv32|resetn_out
 # pio_end
 
-derive_pll_clocks -create_base_clocks
-
 # 14MHz set. (XCLK=28MHz)
 create_clock -name dvp0_pclk -period 71.42857142857143 [get_ports dvp0_pclk]
 create_clock -name dvp1_pclk -period 71.42857142857143 [get_ports dvp1_pclk]
 create_clock -name dvp2_pclk -period 71.42857142857143 [get_ports dvp2_pclk]
 
-# pclk is async to pll (SYSCLK: clkout0, BUSCLK: clkout3)
-set_clock_groups -asynchronous -group [get_clocks {pll_inst|clkout0 pll_inst|clkout3}] -group [get_clocks dvp0_pclk]
-set_clock_groups -asynchronous -group [get_clocks {pll_inst|clkout0 pll_inst|clkout3}] -group [get_clocks dvp1_pclk]
-set_clock_groups -asynchronous -group [get_clocks {pll_inst|clkout0 pll_inst|clkout3}] -group [get_clocks dvp2_pclk]
+# pclk is async to pll (SYSCLK: clkout0)
+set_clock_groups -asynchronous -group [get_clocks {pll_inst|clkout0}] -group [get_clocks dvp0_pclk]
+set_clock_groups -asynchronous -group [get_clocks {pll_inst|clkout0}] -group [get_clocks dvp1_pclk]
+set_clock_groups -asynchronous -group [get_clocks {pll_inst|clkout0}] -group [get_clocks dvp2_pclk]

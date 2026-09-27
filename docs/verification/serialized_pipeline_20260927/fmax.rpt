@@ -1,0 +1,55 @@
+Fmax report
+  User constraint:  12.000MHz, Fmax: 184.230MHz, Clock: PIN_HSE
+  User constraint:  10.000MHz, Fmax: 184.230MHz, Clock: PIN_HSI
+  User constraint:  14.000MHz, Fmax: 149.209MHz, Clock: dvp0_pclk
+  User constraint:  14.000MHz, Fmax: 219.346MHz, Clock: dvp1_pclk
+  User constraint:  14.000MHz, Fmax: 176.929MHz, Clock: dvp2_pclk
+  User constraint: 160.000MHz, Fmax: 184.230MHz, Clock: pll_inst|clkout0
+
+
+
+Setup from macro_inst|main|linebuf.mem.0.0|inst|ram_inst to macro_inst|main|dpcm.c[2][0]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.851
+  Slack:   0.822
+    Arrival Time:    5.741
+        0.000    0.000   R                         Launch Clock Edge
+      Launch Clock Path:
+        0.000    0.000   RR                            board|PIN_HSE =>                          PIN_HSE_i|padio
+        1.309    1.309   RR                          PIN_HSE_i|padio =>                        PIN_HSE_i|combout
+        1.546    0.237   RR                        PIN_HSE_i|combout =>                           pll_inst|clkin
+      Compensation Path:
+       -2.390   -3.936   RR                           pll_inst|clkfb =>                        pll_inst|clkfbout
+       -2.390   -0.000   RR                        pll_inst|clkfbout =>                           pll_inst|clkfb
+      Compensation Path End
+       -1.410    0.980   RR                           pll_inst|clkin =>                         pll_inst|clkout0 D
+       -1.410    0.000   RR                         pll_inst|clkout0 =>                       gclksw_inst|clkin2 D
+       -1.008    0.402   RR                       gclksw_inst|clkin2 =>                       gclksw_inst|clkout
+       -1.008    0.000   RR                       gclksw_inst|clkout =>                         gclksw_gen|clkin
+       -0.895    0.113   RR                         gclksw_gen|clkin =>                        gclksw_gen|clkout
+       -0.895    0.000   RR                        gclksw_gen|clkout =>                        gclksw_gclk|inclk
+       -0.895    0.000   RR                        gclksw_gclk|inclk =>                       gclksw_gclk|outclk
+        0.776    1.671   RR                       gclksw_gclk|outclk => macro_inst|main|linebuf.mem.0.0|inst|ram_inst|Clk1
+      Data Path:
+        4.149    3.373   RF macro_inst|main|linebuf.mem.0.0|inst|ram_inst|Clk1 => macro_inst|main|linebuf.mem.0.0|inst|ram_inst|DataOutB[9] D
+        5.741    1.592   FF macro_inst|main|linebuf.mem.0.0|inst|ram_inst|DataOutB[9] =>       macro_inst|main|dpcm.c[2][0]_reg|C E
+    Required Time:   6.563
+        6.250    6.250   R                          Latch Clock Edge
+      Latch Clock Path:
+        6.250    0.000   RR                            board|PIN_HSE =>                          PIN_HSE_i|padio
+        7.559    1.309   RR                          PIN_HSE_i|padio =>                        PIN_HSE_i|combout
+        7.786    0.227   RR                        PIN_HSE_i|combout =>                           pll_inst|clkin
+      Compensation Path:
+        3.850   -3.936   RR                           pll_inst|clkfb =>                        pll_inst|clkfbout
+        3.850   -0.000   RR                        pll_inst|clkfbout =>                           pll_inst|clkfb
+      Compensation Path End
+        4.830    0.980   RR                           pll_inst|clkin =>                         pll_inst|clkout0 D
+        4.830    0.000   RR                         pll_inst|clkout0 =>                       gclksw_inst|clkin2 D
+        5.232    0.402   RR                       gclksw_inst|clkin2 =>                       gclksw_inst|clkout
+        5.232    0.000   RR                       gclksw_inst|clkout =>                         gclksw_gen|clkin
+        5.345    0.113   RR                         gclksw_gen|clkin =>                        gclksw_gen|clkout
+        5.345    0.000   RR                        gclksw_gen|clkout =>                        gclksw_gclk|inclk
+        5.345    0.000   RR                        gclksw_gclk|inclk =>                       gclksw_gclk|outclk
+        6.855    1.510   RR                       gclksw_gclk|outclk =>        clken_ctrl_X10011_Y10003_N0|ClkIn
+        7.003    0.148   RR        clken_ctrl_X10011_Y10003_N0|ClkIn =>       clken_ctrl_X10011_Y10003_N0|ClkOut
+        7.134    0.131   RR       clken_ctrl_X10011_Y10003_N0|ClkOut =>     macro_inst|main|dpcm.c[2][0]_reg|Clk
+        6.553   -0.581   R                                     Setup
+        6.563    0.010                               Clock Variation

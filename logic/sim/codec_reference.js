@@ -1,4 +1,5 @@
-// Software reference for the facial_v2 FPGA image path.
+// Legacy per-camera codec reference, retained for entropy-format fixtures.
+// Active shared NEAR quantization uses export_pipeline_fixtures.py.
 //
 // It mirrors the RTL's exact integer behavior:
 //   MED predictor -> arithmetic quantization (>> 2) -> Rice_VAR16

@@ -3,9 +3,9 @@
     Promote the best passing timing-batch board.bin to logic/board.bin.
 
 .DESCRIPTION
-    Scans one timing-batch result directory, validates SYSCLK and BUSCLK from
-    each candidate's fmax.rpt, and selects the candidate with the largest
-    minimum margin above the two required clocks.  A candidate must also have
+    Scans one timing-batch result directory, validates SYSCLK and each camera
+    clock plus the batch routing/setup/hold qualification, and selects the
+    candidate with the largest SYSCLK margin. A candidate must also have
     a completed board.bin.  The selected image is copied to the AGM root
     location used by downstream tools.
 
@@ -86,46 +86,53 @@ foreach ($candidateDir in Get-ChildItem -LiteralPath $batchPath -Directory) {
 
     $reportPath = Join-Path $candidateDir.FullName 'alta_db/fmax.rpt'
     $binaryPath = Join-Path $candidateDir.FullName 'board.bin'
+    $summaryPath = Join-Path $candidateDir.FullName 'summary.json'
     if ((-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) -or
-        (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf))) {
+        (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) -or
+        (-not (Test-Path -LiteralPath $summaryPath -PathType Leaf))) {
         continue
     }
 
     $report = Get-Content -LiteralPath $reportPath -Raw
     $sysclk = Read-FmaxValue -Report $report -ClockName 'pll_inst|clkout0'
-    $busclk = Read-FmaxValue -Report $report -ClockName 'pll_inst|clkout3'
-    if (($null -eq $sysclk) -or ($null -eq $busclk)) {
+    $qualification = Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json
+    if (($null -eq $sysclk) -or $qualification.Status -ne 'PASS' -or
+        !$qualification.NetlistVerified -or $qualification.ToolErrors -ne 0 -or
+        $qualification.SetupSlackNs -lt 0 -or $qualification.HoldSlackNs -lt 0 -or
+        $qualification.BinarySha256 -ne (Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256).Hash) {
         continue
     }
+    $cameraClocksPass = $true
+    foreach ($camera in 0..2) {
+        $pclk = Read-FmaxValue -Report $report -ClockName "dvp${camera}_pclk"
+        if ($null -eq $pclk -or $pclk -lt 14) { $cameraClocksPass = $false }
+    }
+    if (!$cameraClocksPass) { continue }
 
     $sysMargin = $sysclk - 160.0
-    $busMargin = $busclk - 80.0
     $candidates += [pscustomobject]@{
         Name = $candidateDir.Name
         SysclkMHz = $sysclk
-        BusclkMHz = $busclk
         SysMarginMHz = $sysMargin
-        BusMarginMHz = $busMargin
-        WorstMarginMHz = [Math]::Min($sysMargin, $busMargin)
+        WorstMarginMHz = $sysMargin
         ReportPath = $reportPath
         BinaryPath = $binaryPath
     }
 }
 
 $passingCandidates = @($candidates | Where-Object {
-    ($_.SysclkMHz -ge 160.0) -and ($_.BusclkMHz -ge 80.0)
+    ($_.SysclkMHz -ge 160.0)
 })
 if ($passingCandidates.Count -eq 0) {
     if ($CandidateName -ne '') {
         throw "Candidate '$CandidateName' has no complete timing-passing fmax.rpt and board.bin in $batchPath"
     }
-    throw "No complete candidate in $batchPath meets SYSCLK >= 160 MHz and BUSCLK >= 80 MHz"
+    throw "No qualified candidate in $batchPath meets SYSCLK >= 160 MHz"
 }
 
 $selected = $passingCandidates | Sort-Object `
     @{ Expression = 'WorstMarginMHz'; Descending = $true },
-    @{ Expression = 'SysclkMHz'; Descending = $true },
-    @{ Expression = 'BusclkMHz'; Descending = $true } | Select-Object -First 1
+    @{ Expression = 'SysclkMHz'; Descending = $true } | Select-Object -First 1
 
 $sourceCandidateDirectory = Split-Path -Parent $selected.BinaryPath
 $copiedArtifacts = @()
@@ -153,7 +160,6 @@ $manifest = [pscustomobject]@{
     SourceBinary = $selected.BinaryPath
     SourceFmaxReport = $selected.ReportPath
     SysclkMHz = $selected.SysclkMHz
-    BusclkMHz = $selected.BusclkMHz
     WorstMarginMHz = $selected.WorstMarginMHz
     CopiedArtifacts = $copiedArtifacts
     Destination = $destinationPath
@@ -161,8 +167,8 @@ $manifest = [pscustomobject]@{
 }
 $manifest | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 
-Write-Host ("Promoted {0}: SYSCLK={1} MHz, BUSCLK={2} MHz, worst margin={3} MHz" -f `
-    $selected.Name, $selected.SysclkMHz, $selected.BusclkMHz, $selected.WorstMarginMHz)
+Write-Host ("Promoted {0}: SYSCLK={1} MHz, margin={2} MHz" -f `
+    $selected.Name, $selected.SysclkMHz, $selected.WorstMarginMHz)
 Write-Host ("Copied AGM artifacts: {0}" -f ($copiedArtifacts -join ', '))
 Write-Host "Destination: $destinationPath"
 Write-Host "Source report: $($selected.ReportPath)"
