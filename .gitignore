@@ -70,3 +70,11 @@ eda/analysis/**
 !eda/analysis/**/*.md
 !eda/analysis/**/*.py
 !eda/analysis/routing_fpc_closure_20260926/**/*.json
+
+# Directory exclusions must follow the analysis-directory allow rules.
+eda/**/.history/
+eda/**/.history_trim/
+eda/**/*-backups/
+eda/**/gbr/
+eda/**/__pycache__/
+eda/**/.git/
