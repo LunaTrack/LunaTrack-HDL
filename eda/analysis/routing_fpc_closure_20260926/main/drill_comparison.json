@@ -1,0 +1,10 @@
+[
+  {
+    "file": "main_pcb-PTH.drl",
+    "matches": true
+  },
+  {
+    "file": "main_pcb-NPTH.drl",
+    "matches": true
+  }
+]

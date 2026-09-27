@@ -1,0 +1,279 @@
+{
+  "native_source_and_model_hashes_unchanged": true,
+  "native_files": 61,
+  "library_tables": [
+    {
+      "table": "eda\\fp-lib-table",
+      "uri": "${KIPRJMOD}/JLCImport.pretty"
+    },
+    {
+      "table": "eda\\sym-lib-table",
+      "uri": "${KIPRJMOD}/JLCImport.kicad_sym"
+    },
+    {
+      "table": "eda\\fpc_recv_pcb\\fp-lib-table",
+      "uri": "${KIPRJMOD}/../JLCImport.pretty"
+    },
+    {
+      "table": "eda\\fpc_recv_pcb\\sym-lib-table",
+      "uri": "${KIPRJMOD}/../JLCImport.kicad_sym"
+    }
+  ],
+  "selected_eda_files": 138,
+  "native_hashes": [
+    {
+      "path": "eda/JLCImport.3dshapes/05B20L10P.step",
+      "sha256": "084361A438C7EDB2D5F1180687B94E071D2892D37274C2427C3C881D8B7DCD8E"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/05B20L10P.wrl",
+      "sha256": "EAF3D3ED9E55D584FC2CF60D99E4A7A4972F92E25C4D35E304F8B10926C709A1"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/5001-FPC0520-24R1-00.step",
+      "sha256": "C6FE04DBD6128D4FD86EA2BAE9F4E359CABC2F213EDC2EE5B41B48502CD20991"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/5001-FPC0520-24R1-00.wrl",
+      "sha256": "225249B3F7C7AD4CE5E6A649FC0ED97BEA6CC6C020658F63EAB8D0C53C012D02"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/A05FC-8RLTAG-H10.step",
+      "sha256": "C77C2F5938624FAF38C8E0D04EABD84C518022F77570D50C15025CEE849D5D48"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/A05FC-8RLTAG-H10.wrl",
+      "sha256": "F2F7E023F728FFD910B0BE75B4124461C2AD1E8F33504A91AD8F38D4E6A5170E"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/GT-USB-7002A.step",
+      "sha256": "C5200FF991B3EB17866FDDB2CB5BD0CA68B5C9BA31DD81E1A461BA00C33D7686"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/GT-USB-7002A.wrl",
+      "sha256": "259630E807FC4A3F4467B7752C6C1EBE1D0C3B68D94F68EF2D710A913C82AF83"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/GT-USB-7010ASV.step",
+      "sha256": "F262E94687C44441C3649618A0102B8FD28EEFD8B755D89FD7D40F60C977B3AF"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/GT-USB-7010ASV.wrl",
+      "sha256": "91718E97A3377C6BF2246D524F65705493ED965D6AB63EE82794F12C4E6268B2"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/HC-FPC-0_5-10P-CSH20.step",
+      "sha256": "E07D96FA0BAE3FB1A7C27CA920319D0ED34934D31F5FC0201C67BF3CB3746F95"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/HC-FPC-0_5-10P-CSH20.wrl",
+      "sha256": "FF9E323F49FE22A4687107D579219F0247FB50542E51BD26F9C0E384ADA02387"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/LW05201-10.step",
+      "sha256": "F1211CDF9795AF398B4DB736124FDC04D0F35FDBF2E0DE5E584564F057B719C7"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/LW05201-10.wrl",
+      "sha256": "F13A00DFA5118DC1FC8F7C2200B92D934F39F279576A70201BB3E47736B462BD"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/PS14.step",
+      "sha256": "5C7A107C46B7FCD9ABD24AD1513FC629A6FA228C68E256C1A1E2A939BA2FED9E"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/PS14.wrl",
+      "sha256": "B49E25F0D967A43429D84754B6B6C760F9B560E75A127551492CD56B188F5B4B"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/SMD-3225_4P_12_000MHZ_9PF.step",
+      "sha256": "AC5E6A47FB1441D0DD9A7AD61A5D012AA5B2367D0BC008201FF2A3E539AD25AC"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/SMD-3225_4P_12_000MHZ_9PF.wrl",
+      "sha256": "409232504AFB15D52EAD241584370A3A870D9F37566FDE95584AF098635C5683"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/XL-3216HIRC-850.step",
+      "sha256": "BDEEFFA494279A5E4D81BFC143F1E1A4BEEFD7E249611E8B850A0B70512FC16E"
+    },
+    {
+      "path": "eda/JLCImport.3dshapes/XL-3216HIRC-850.wrl",
+      "sha256": "97CC68FD20A7AB6BD3708E77A440D29198711FEC25E7E9ECAA5F066C15918D5D"
+    },
+    {
+      "path": "eda/JLCImport.kicad_sym",
+      "sha256": "3BA704EA83F7D9006D0DC81251F2143CF46DD6770CCC2233618E80618D98828C"
+    },
+    {
+      "path": "eda/JLCImport.pretty/05B20L10P.kicad_mod",
+      "sha256": "E1EADD6365BC097DC24F6D50A729CCA0408268FA591A64DCBDF567C9881A5545"
+    },
+    {
+      "path": "eda/JLCImport.pretty/5001-FPC0520-24R1-00.kicad_mod",
+      "sha256": "243BBBE6583539B50C63137FC231BF260231993AC6CFCC2CBECEBB627B8F93FB"
+    },
+    {
+      "path": "eda/JLCImport.pretty/A05FC-8RLTAG-H10.kicad_mod",
+      "sha256": "A727B4E8F9291C69D62403910776EAF0A7128A1FE3F7D8F576A3B1339005B85A"
+    },
+    {
+      "path": "eda/JLCImport.pretty/GT-USB-7002A.kicad_mod",
+      "sha256": "1A8BE189BE105451CB6C92B4213C33B55B144949BEBA14FA9EDA46AF4BABCF68"
+    },
+    {
+      "path": "eda/JLCImport.pretty/GT-USB-7010ASV.kicad_mod",
+      "sha256": "07D80F2DFA44325422C5AF848FCD8ADFA62B5ED4072581BD40B5C9F643258CE3"
+    },
+    {
+      "path": "eda/JLCImport.pretty/HB-FPC-05LBSJ-H2010P.kicad_mod",
+      "sha256": "5241CDE436E3BDB69340375B701C0BFEA2B551550CFB413C89BC6418E7ABF1CE"
+    },
+    {
+      "path": "eda/JLCImport.pretty/HC-FPC-0_5-10P-CSH20.kicad_mod",
+      "sha256": "E833A553CC042A6C62517178855419BC6A589642F9C2E40E0614F626CBC6E67C"
+    },
+    {
+      "path": "eda/JLCImport.pretty/LW05201-10.kicad_mod",
+      "sha256": "4072044A45E279514B25F6A300225252C14529A4CD238FA046C770943511AFFB"
+    },
+    {
+      "path": "eda/JLCImport.pretty/MSK12C02-HB2_5.kicad_mod",
+      "sha256": "55059C91B7579EAFAB7C304F1C39CE102FA68E0639F12BAF7F1010C22B01B53E"
+    },
+    {
+      "path": "eda/JLCImport.pretty/PS14.kicad_mod",
+      "sha256": "5BD7A000E8E2D83B1853C2732A118FC1725ED2C5E109EBCC4B2EAF8CEA2D33FD"
+    },
+    {
+      "path": "eda/JLCImport.pretty/SMD-3225_4P_12_000MHZ_9PF.kicad_mod",
+      "sha256": "3962B3116CB3D07FA36F16E7E9F592B015A60BF3B57D73719D59A295BE0B8CB9"
+    },
+    {
+      "path": "eda/JLCImport.pretty/XL-3216HIRC-850.kicad_mod",
+      "sha256": "5AB664EB8832165460C9E79158DAD904196C9CFDA20D55FB2733E8120023E99D"
+    },
+    {
+      "path": "eda/JLCImport.pretty/XOS20012000LT00351005.kicad_mod",
+      "sha256": "CEE1C8FDD5329904935789CE4818C5FB60432D114F2DF80F0657DE51C0FA1000"
+    },
+    {
+      "path": "eda/JLCImport.pretty/logo.kicad_mod",
+      "sha256": "76AAF7701CAE63F9C7687ACB59618E35F44DF28B98B6B3377612BED87845FCC4"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/05B20L10P.step",
+      "sha256": "084361A438C7EDB2D5F1180687B94E071D2892D37274C2427C3C881D8B7DCD8E"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/05B20L10P.wrl",
+      "sha256": "EAF3D3ED9E55D584FC2CF60D99E4A7A4972F92E25C4D35E304F8B10926C709A1"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/5001-FPC0520-24R1-00.step",
+      "sha256": "C6FE04DBD6128D4FD86EA2BAE9F4E359CABC2F213EDC2EE5B41B48502CD20991"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/5001-FPC0520-24R1-00.wrl",
+      "sha256": "225249B3F7C7AD4CE5E6A649FC0ED97BEA6CC6C020658F63EAB8D0C53C012D02"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/A05FC-8RLTAG-H10.step",
+      "sha256": "C77C2F5938624FAF38C8E0D04EABD84C518022F77570D50C15025CEE849D5D48"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/A05FC-8RLTAG-H10.wrl",
+      "sha256": "F2F7E023F728FFD910B0BE75B4124461C2AD1E8F33504A91AD8F38D4E6A5170E"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/GT-USB-7002A.step",
+      "sha256": "C5200FF991B3EB17866FDDB2CB5BD0CA68B5C9BA31DD81E1A461BA00C33D7686"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/GT-USB-7002A.wrl",
+      "sha256": "259630E807FC4A3F4467B7752C6C1EBE1D0C3B68D94F68EF2D710A913C82AF83"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/GT-USB-7010ASV.step",
+      "sha256": "F262E94687C44441C3649618A0102B8FD28EEFD8B755D89FD7D40F60C977B3AF"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/GT-USB-7010ASV.wrl",
+      "sha256": "91718E97A3377C6BF2246D524F65705493ED965D6AB63EE82794F12C4E6268B2"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/LW05201-10.step",
+      "sha256": "F1211CDF9795AF398B4DB736124FDC04D0F35FDBF2E0DE5E584564F057B719C7"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/LW05201-10.wrl",
+      "sha256": "F13A00DFA5118DC1FC8F7C2200B92D934F39F279576A70201BB3E47736B462BD"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/PS14.step",
+      "sha256": "5C7A107C46B7FCD9ABD24AD1513FC629A6FA228C68E256C1A1E2A939BA2FED9E"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/PS14.wrl",
+      "sha256": "B49E25F0D967A43429D84754B6B6C760F9B560E75A127551492CD56B188F5B4B"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/SMD-3225_4P_12_000MHZ_9PF.step",
+      "sha256": "AC5E6A47FB1441D0DD9A7AD61A5D012AA5B2367D0BC008201FF2A3E539AD25AC"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/SMD-3225_4P_12_000MHZ_9PF.wrl",
+      "sha256": "409232504AFB15D52EAD241584370A3A870D9F37566FDE95584AF098635C5683"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/XL-3216HIRC-850.step",
+      "sha256": "BDEEFFA494279A5E4D81BFC143F1E1A4BEEFD7E249611E8B850A0B70512FC16E"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/JLCImport.3dshapes/XL-3216HIRC-850.wrl",
+      "sha256": "97CC68FD20A7AB6BD3708E77A440D29198711FEC25E7E9ECAA5F066C15918D5D"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/fpc_recv_pcb.kicad_dru",
+      "sha256": "47046CB9A583A6AF96D782AC5C5BA17CDDBCD39F6D53B0592B3EAE2702E4F347"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/fpc_recv_pcb.kicad_pcb",
+      "sha256": "87402DFA4236693B0101215B940B33E4900DD9666BDB973DAFF73A02C6957321"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/fpc_recv_pcb.kicad_pro",
+      "sha256": "59DC7AABAE04D0EA0DEAFF987EC48F9094899649FF6C16843FBA1EE1A9F40997"
+    },
+    {
+      "path": "eda/fpc_recv_pcb/fpc_recv_pcb.kicad_sch",
+      "sha256": "FC3BC5C4A7F0CCF253D0072AF22194D686190825CB1C8BCADA256D9BA7CF7D61"
+    },
+    {
+      "path": "eda/main_pcb.kicad_dru",
+      "sha256": "5CF85F4C03D7836809A68F3C10981302F8820821DF260AC2655BA037FAC2B741"
+    },
+    {
+      "path": "eda/main_pcb.kicad_pcb",
+      "sha256": "57245B10C579C42F0606985B082992FC1A4E295DD96EA213EB113D231DEA6908"
+    },
+    {
+      "path": "eda/main_pcb.kicad_pro",
+      "sha256": "B2657B058DF9254CFD20B11D74062DAAC527313C3E9ECDC8570812C2F1C3AE6E"
+    },
+    {
+      "path": "eda/main_pcb.kicad_sch",
+      "sha256": "1361F3A2BD59CCE56A4B0364DAB83C1956EFD4587A11248C64D6B982EEC44EE7"
+    }
+  ],
+  "python_scripts_parse_pass": 27,
+  "kicad_native_netlist_export": [
+    "main",
+    "fpc"
+  ],
+  "kicad_native_pcb_outline_export": [
+    "main",
+    "fpc"
+  ],
+  "scope": "Repository/source portability verification only; no new electrical or fabrication qualification."
+}
