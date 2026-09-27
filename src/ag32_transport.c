@@ -2,25 +2,25 @@
 
 #include "ag32_transport.h"
 
-#define AG32_CAMERA_SRAM_BASE       0x20010000u
-#define AG32_CAMERA_CHUNK_COUNT     15u
-#define AG32_CAMERA_REGION_BYTES    \
-    (AG32_CAMERA_CHUNK_COUNT * CAMERA_TRANSPORT_CHUNK_BYTES)
-#define AG32_SPI_DMA_CHANNEL         DMAC_CHANNEL0
+#define CAMERA_SRAM_BASE             0x20010000u
+#define CAMERA_CHUNK_COUNT           15u
+#define CAMERA_REGION_BYTES          \
+    (CAMERA_CHUNK_COUNT * CAMERA_TRANSPORT_CHUNK_BYTES)
+#define SPI_DMA_CHANNEL              DMAC_CHANNEL0
 
-#define AG32_CAMBUF_INTERRUPT_MASK  (GPIO_BIT1 | GPIO_BIT2 | GPIO_BIT3)
-#define AG32_FRAME_END_MASK         (GPIO_BIT0 | GPIO_BIT1 | GPIO_BIT2)
-#define AG32_C5_READY_MASK          GPIO_BIT0
-#define AG32_CONTROL_ENCODED_MAX     72u
-#define AG32_CONTROL_DECODED_MAX     \
+#define CAMBUF_INTERRUPT_MASK       (GPIO_BIT1 | GPIO_BIT2 | GPIO_BIT3)
+#define FRAME_END_MASK               (GPIO_BIT0 | GPIO_BIT1 | GPIO_BIT2)
+#define C5_READY_MASK                GPIO_BIT0
+#define CONTROL_ENCODED_MAX          72u
+#define CONTROL_DECODED_MAX          \
     (CAMERA_CONTROL_MIN_DECODED_BYTES + CAMERA_CONTROL_MAX_PAYLOAD)
 
 typedef struct {
-    uint8_t encoded[AG32_CONTROL_ENCODED_MAX];
+    uint8_t encoded[CONTROL_ENCODED_MAX];
     uint8_t encoded_bytes;
-} ag32_control_rx_t;
+} control_rx_t;
 
-static ag32_transport_status_t g_status;
+static transport_status_t g_status;
 static uint8_t g_irq_level;
 static uint8_t g_frame_end_level;
 static uint8_t g_next_chunk[CAMERA_TRANSPORT_STREAM_COUNT];
@@ -28,34 +28,34 @@ static uint8_t g_frame_id[CAMERA_TRANSPORT_STREAM_COUNT];
 static bool g_frame_end_pending[CAMERA_TRANSPORT_STREAM_COUNT];
 static bool g_capture_start_pending[CAMERA_TRANSPORT_STREAM_COUNT];
 static uint8_t g_rr_stream;
-static ag32_control_rx_t g_control_rx;
+static control_rx_t g_control_rx;
 static uint8_t g_last_control_type;
 static uint16_t g_last_control_transaction;
 static camera_control_type_t g_last_reply_type;
 static uint8_t g_last_reply[8];
 static uint16_t g_last_reply_bytes;
 
-bool AG32_C5_ReadyIsAsserted(void)
+bool C5_ReadyIsAsserted(void)
 {
-    return (GPIO_GetValue(GPIO3, AG32_C5_READY_MASK) & AG32_C5_READY_MASK) != 0u;
+    return (GPIO_GetValue(GPIO3, C5_READY_MASK) & C5_READY_MASK) != 0u;
 }
 
-static uint32_t ag32_read_le32(const uint8_t *src)
+static uint32_t read_le32(const uint8_t *src)
 {
     return camera_transport_read_le32(src);
 }
 
-static const uint8_t *ag32_chunk_address(uint8_t stream, uint8_t chunk)
+static const uint8_t *chunk_address(uint8_t stream, uint8_t chunk)
 {
-    return (const uint8_t *)(AG32_CAMERA_SRAM_BASE +
-                             (uint32_t)stream * AG32_CAMERA_REGION_BYTES +
+    return (const uint8_t *)(CAMERA_SRAM_BASE +
+                             (uint32_t)stream * CAMERA_REGION_BYTES +
                              (uint32_t)chunk * CAMERA_TRANSPORT_CHUNK_BYTES);
 }
 
-static void ag32_sample_gpio_toggles(void)
+static void sample_gpio_toggles(void)
 {
-    uint8_t levels = GPIO_GetValue(GPIO4, AG32_CAMBUF_INTERRUPT_MASK) &
-                     AG32_CAMBUF_INTERRUPT_MASK;
+    uint8_t levels = GPIO_GetValue(GPIO4, CAMBUF_INTERRUPT_MASK) &
+                     CAMBUF_INTERRUPT_MASK;
     uint8_t changed = levels ^ g_irq_level;
 
     g_irq_level = levels;
@@ -67,7 +67,7 @@ static void ag32_sample_gpio_toggles(void)
         if (!g_status.capture_active) {
             continue;
         }
-        if (g_status.pending_chunks[stream] >= AG32_CAMERA_CHUNK_COUNT) {
+        if (g_status.pending_chunks[stream] >= CAMERA_CHUNK_COUNT) {
             ++g_status.source_overruns;
             g_status.capture_active = false;
         } else {
@@ -78,8 +78,8 @@ static void ag32_sample_gpio_toggles(void)
     /* frame_endN is a toggle, not a pulse.  Latch a change until the next
      * chunk is transmitted, so a normal polling pass cannot lose the event. */
     {
-        uint8_t frame_end_levels = GPIO_GetValue(GPIO9, AG32_FRAME_END_MASK) &
-                                   AG32_FRAME_END_MASK;
+        uint8_t frame_end_levels = GPIO_GetValue(GPIO9, FRAME_END_MASK) &
+                                   FRAME_END_MASK;
         uint8_t changed_frame_end = frame_end_levels ^ g_frame_end_level;
         g_frame_end_level = frame_end_levels;
         for (uint8_t stream = 0; stream < CAMERA_TRANSPORT_STREAM_COUNT; ++stream) {
@@ -95,20 +95,20 @@ static void ag32_sample_gpio_toggles(void)
 void GPIO4_isr(void)
 {
     uint8_t active = (uint8_t)GPIO_GetMaskedIntStatus(GPIO4) &
-                     AG32_CAMBUF_INTERRUPT_MASK;
+                     CAMBUF_INTERRUPT_MASK;
     GPIO_ClearInt(GPIO4, active);
-    ag32_sample_gpio_toggles();
+    sample_gpio_toggles();
 }
 
 void GPIO9_isr(void)
 {
     uint8_t active = (uint8_t)GPIO_GetMaskedIntStatus(GPIO9) &
-                     AG32_FRAME_END_MASK;
+                     FRAME_END_MASK;
     GPIO_ClearInt(GPIO9, active);
-    ag32_sample_gpio_toggles();
+    sample_gpio_toggles();
 }
 
-static bool ag32_send_chunk(uint8_t stream, const uint8_t *payload)
+static bool send_chunk(uint8_t stream, const uint8_t *payload)
 {
     camera_transport_header_t header;
     const uint8_t *header_bytes = (const uint8_t *)&header;
@@ -137,12 +137,12 @@ static bool ag32_send_chunk(uint8_t stream, const uint8_t *payload)
         SPI_SetPhaseCtrl(SPI1, (SPI_PhaseNumberTypeDef)phase,
                          SPI_PHASE_ACTION_TX, SPI_PHASE_MODE_QUAD, 4u);
         SPI_SetPhaseData(SPI1, (SPI_PhaseNumberTypeDef)phase,
-                         ag32_read_le32(header_bytes + (phase - SPI_PHASE_2) * 4u));
+                         read_le32(header_bytes + (phase - SPI_PHASE_2) * 4u));
     }
     SPI_SetPhaseCtrl(SPI1, SPI_PHASE_7, SPI_PHASE_ACTION_TX,
                      SPI_PHASE_MODE_QUAD, CAMERA_TRANSPORT_CHUNK_BYTES);
 
-    DMAC_Config(AG32_SPI_DMA_CHANNEL, (uint32_t)payload,
+    DMAC_Config(SPI_DMA_CHANNEL, (uint32_t)payload,
                 (uint32_t)&SPI1->PHASE_DATA[SPI_PHASE_7],
                 DMAC_ADDR_INCR_ON, DMAC_ADDR_INCR_OFF,
                 DMAC_WIDTH_32_BIT, DMAC_WIDTH_32_BIT,
@@ -152,7 +152,7 @@ static bool ag32_send_chunk(uint8_t stream, const uint8_t *payload)
     SPI_Start(SPI1, SPI_CTRL_PHASE_CNT8, SPI_CTRL_DMA_ON, SPI_INTERRUPT_OFF);
     SPI_WaitForDone(SPI1);
     bool transfer_error = SPI_IsError(SPI1);
-    DMAC_HaltChannel(AG32_SPI_DMA_CHANNEL);
+    DMAC_HaltChannel(SPI_DMA_CHANNEL);
 
     /* WR_DONE closes ESP-IDF's Wrdma segment even after a reported failure. */
     SPI_FLASH_SingleCmd(SPI1, CAMERA_TRANSPORT_SPI_WRDONE_CMD);
@@ -171,7 +171,7 @@ static bool ag32_send_chunk(uint8_t stream, const uint8_t *payload)
     return true;
 }
 
-static void ag32_begin_new_epoch(void)
+static void begin_new_epoch(void)
 {
     ++g_status.capture_epoch;
     if (g_status.capture_epoch == 0u) {
@@ -185,16 +185,16 @@ static void ag32_begin_new_epoch(void)
         g_frame_end_pending[stream] = false;
         g_capture_start_pending[stream] = true;
     }
-    g_irq_level = GPIO_GetValue(GPIO4, AG32_CAMBUF_INTERRUPT_MASK) &
-                  AG32_CAMBUF_INTERRUPT_MASK;
-    g_frame_end_level = GPIO_GetValue(GPIO9, AG32_FRAME_END_MASK) &
-                        AG32_FRAME_END_MASK;
+    g_irq_level = GPIO_GetValue(GPIO4, CAMBUF_INTERRUPT_MASK) &
+                  CAMBUF_INTERRUPT_MASK;
+    g_frame_end_level = GPIO_GetValue(GPIO9, FRAME_END_MASK) &
+                        FRAME_END_MASK;
     g_rr_stream = 0u;
     g_status.capture_active = true;
 }
 
-static size_t ag32_cobs_decode(const uint8_t *encoded, size_t encoded_bytes,
-                               uint8_t *decoded, size_t decoded_capacity)
+static size_t cobs_decode(const uint8_t *encoded, size_t encoded_bytes,
+                          uint8_t *decoded, size_t decoded_capacity)
 {
     size_t read = 0u;
     size_t write = 0u;
@@ -220,8 +220,8 @@ static size_t ag32_cobs_decode(const uint8_t *encoded, size_t encoded_bytes,
     return write;
 }
 
-static size_t ag32_cobs_encode(const uint8_t *decoded, size_t decoded_bytes,
-                               uint8_t *encoded, size_t encoded_capacity)
+static size_t cobs_encode(const uint8_t *decoded, size_t decoded_bytes,
+                          uint8_t *encoded, size_t encoded_capacity)
 {
     size_t code_index = 0u;
     size_t write = 1u;
@@ -260,11 +260,11 @@ static size_t ag32_cobs_encode(const uint8_t *decoded, size_t decoded_bytes,
     return write;
 }
 
-static void ag32_send_control_reply(camera_control_type_t type, uint16_t transaction,
-                                    const uint8_t *payload, uint16_t payload_bytes)
+static void send_control_reply(camera_control_type_t type, uint16_t transaction,
+                               const uint8_t *payload, uint16_t payload_bytes)
 {
-    uint8_t decoded[AG32_CONTROL_DECODED_MAX];
-    uint8_t encoded[AG32_CONTROL_ENCODED_MAX];
+    uint8_t decoded[CONTROL_DECODED_MAX];
+    uint8_t encoded[CONTROL_ENCODED_MAX];
     size_t decoded_bytes = CAMERA_CONTROL_MIN_DECODED_BYTES + payload_bytes;
     size_t encoded_bytes;
     uint16_t crc;
@@ -281,21 +281,21 @@ static void ag32_send_control_reply(camera_control_type_t type, uint16_t transac
     }
     crc = camera_transport_crc16_ccitt(decoded, 6u + payload_bytes);
     camera_transport_write_le16(decoded + 6u + payload_bytes, crc);
-    encoded_bytes = ag32_cobs_encode(decoded, decoded_bytes, encoded, sizeof(encoded));
+    encoded_bytes = cobs_encode(decoded, decoded_bytes, encoded, sizeof(encoded));
     if (encoded_bytes != 0u) {
         UART_Send(UART1, encoded, (unsigned int)encoded_bytes);
         UART_SendCh(UART1, 0u);
     }
 }
 
-static bool ag32_is_duplicate_control(uint8_t type, uint16_t transaction)
+static bool is_duplicate_control(uint8_t type, uint16_t transaction)
 {
     return type == g_last_control_type && transaction == g_last_control_transaction;
 }
 
-static void ag32_remember_control_reply(uint8_t request_type, uint16_t transaction,
-                                        camera_control_type_t reply_type,
-                                        const uint8_t *payload, uint16_t payload_bytes)
+static void remember_control_reply(uint8_t request_type, uint16_t transaction,
+                                   camera_control_type_t reply_type,
+                                   const uint8_t *payload, uint16_t payload_bytes)
 {
     g_last_control_type = request_type;
     g_last_control_transaction = transaction;
@@ -306,7 +306,7 @@ static void ag32_remember_control_reply(uint8_t request_type, uint16_t transacti
     }
 }
 
-static void ag32_handle_control_message(const uint8_t *frame, size_t frame_bytes)
+static void handle_control_message(const uint8_t *frame, size_t frame_bytes)
 {
     uint16_t transaction;
     uint16_t payload_bytes;
@@ -331,9 +331,9 @@ static void ag32_handle_control_message(const uint8_t *frame, size_t frame_bytes
     }
 
     transaction = camera_transport_read_le16(frame + 2);
-    if (ag32_is_duplicate_control(frame[1], transaction)) {
-        ag32_send_control_reply(g_last_reply_type, transaction, g_last_reply,
-                                g_last_reply_bytes);
+    if (is_duplicate_control(frame[1], transaction)) {
+        send_control_reply(g_last_reply_type, transaction, g_last_reply,
+                           g_last_reply_bytes);
         return;
     }
     switch ((camera_control_type_t)frame[1]) {
@@ -343,48 +343,48 @@ static void ag32_handle_control_message(const uint8_t *frame, size_t frame_bytes
         camera_transport_write_le32(reply + 2, g_status.records_sent);
         reply[6] = g_status.capture_active ? 1u : 0u;
         reply[7] = g_status.pinmap_ready ? 1u : 0u;
-        ag32_send_control_reply(CAMERA_CONTROL_ACK, transaction, reply, sizeof(reply));
+        send_control_reply(CAMERA_CONTROL_ACK, transaction, reply, sizeof(reply));
         break;
     case CAMERA_CONTROL_CONFIGURE_CAPTURE:
         /* Camera geometry remains owned by the existing FPGA image. */
-        ag32_send_control_reply(CAMERA_CONTROL_ACK, transaction, NULL, 0u);
-        ag32_remember_control_reply(frame[1], transaction, CAMERA_CONTROL_ACK, NULL, 0u);
+        send_control_reply(CAMERA_CONTROL_ACK, transaction, NULL, 0u);
+        remember_control_reply(frame[1], transaction, CAMERA_CONTROL_ACK, NULL, 0u);
         break;
     case CAMERA_CONTROL_START_CAPTURE:
     case CAMERA_CONTROL_RESTART_CAPTURE:
-        ag32_begin_new_epoch();
+        begin_new_epoch();
         camera_transport_write_le16(reply, g_status.capture_epoch);
-        ag32_send_control_reply(CAMERA_CONTROL_EPOCH_STARTED, transaction, reply, 2u);
-        ag32_remember_control_reply(frame[1], transaction,
-                                    CAMERA_CONTROL_EPOCH_STARTED, reply, 2u);
+        send_control_reply(CAMERA_CONTROL_EPOCH_STARTED, transaction, reply, 2u);
+        remember_control_reply(frame[1], transaction,
+                                CAMERA_CONTROL_EPOCH_STARTED, reply, 2u);
         break;
     case CAMERA_CONTROL_STOP_CAPTURE:
         g_status.capture_active = false;
-        ag32_send_control_reply(CAMERA_CONTROL_ACK, transaction, NULL, 0u);
-        ag32_remember_control_reply(frame[1], transaction, CAMERA_CONTROL_ACK, NULL, 0u);
+        send_control_reply(CAMERA_CONTROL_ACK, transaction, NULL, 0u);
+        remember_control_reply(frame[1], transaction, CAMERA_CONTROL_ACK, NULL, 0u);
         break;
     default:
-        ag32_send_control_reply(CAMERA_CONTROL_NACK, transaction, NULL, 0u);
+        send_control_reply(CAMERA_CONTROL_NACK, transaction, NULL, 0u);
         break;
     }
 }
 
-static void ag32_poll_control_uart(void)
+static void poll_control_uart(void)
 {
     uint8_t byte;
-    uint8_t decoded[AG32_CONTROL_DECODED_MAX];
+    uint8_t decoded[CONTROL_DECODED_MAX];
     size_t decoded_bytes;
 
     while (UART_ReceiveCh(UART1, &byte, 0u) != 0u) {
         if (byte == 0u) {
             if (g_control_rx.encoded_bytes != 0u) {
-                decoded_bytes = ag32_cobs_decode(g_control_rx.encoded,
-                                                  g_control_rx.encoded_bytes,
-                                                  decoded, sizeof(decoded));
+                decoded_bytes = cobs_decode(g_control_rx.encoded,
+                                            g_control_rx.encoded_bytes,
+                                            decoded, sizeof(decoded));
                 if (decoded_bytes == 0u) {
                     ++g_status.control_format_errors;
                 } else {
-                    ag32_handle_control_message(decoded, decoded_bytes);
+                    handle_control_message(decoded, decoded_bytes);
                 }
             }
             g_control_rx.encoded_bytes = 0u;
@@ -397,7 +397,7 @@ static void ag32_poll_control_uart(void)
     }
 }
 
-void AG32_Transport_Init(void)
+void Transport_Init(void)
 {
     memset(&g_status, 0, sizeof(g_status));
     memset(g_next_chunk, 0, sizeof(g_next_chunk));
@@ -410,21 +410,21 @@ void AG32_Transport_Init(void)
     SYS_EnableAPBClock(APB_MASK_GPIO3);
     SYS_EnableAPBClock(APB_MASK_GPIO4);
     SYS_EnableAPBClock(APB_MASK_GPIO9);
-    GPIO_SetInput(GPIO3, AG32_C5_READY_MASK);
-    GPIO_IntConfig(GPIO4, AG32_CAMBUF_INTERRUPT_MASK, GPIO_INTMODE_BOTHEDGE);
-    GPIO_ClearInt(GPIO4, AG32_CAMBUF_INTERRUPT_MASK);
-    GPIO_EnableInt(GPIO4, AG32_CAMBUF_INTERRUPT_MASK);
-    GPIO_IntConfig(GPIO9, AG32_FRAME_END_MASK, GPIO_INTMODE_BOTHEDGE);
-    GPIO_ClearInt(GPIO9, AG32_FRAME_END_MASK);
-    GPIO_EnableInt(GPIO9, AG32_FRAME_END_MASK);
+    GPIO_SetInput(GPIO3, C5_READY_MASK);
+    GPIO_IntConfig(GPIO4, CAMBUF_INTERRUPT_MASK, GPIO_INTMODE_BOTHEDGE);
+    GPIO_ClearInt(GPIO4, CAMBUF_INTERRUPT_MASK);
+    GPIO_EnableInt(GPIO4, CAMBUF_INTERRUPT_MASK);
+    GPIO_IntConfig(GPIO9, FRAME_END_MASK, GPIO_INTMODE_BOTHEDGE);
+    GPIO_ClearInt(GPIO9, FRAME_END_MASK);
+    GPIO_EnableInt(GPIO9, FRAME_END_MASK);
     INT_EnableIRQ(GPIO4_IRQn, 1u);
     INT_EnableIRQ(GPIO9_IRQn, 1u);
     INT_EnableIntGlobal();
-    g_irq_level = GPIO_GetValue(GPIO4, AG32_CAMBUF_INTERRUPT_MASK) &
-                  AG32_CAMBUF_INTERRUPT_MASK;
-    g_frame_end_level = GPIO_GetValue(GPIO9, AG32_FRAME_END_MASK) &
-                        AG32_FRAME_END_MASK;
-    g_status.pinmap_ready = AG32_C5_BOARD_PINMAP_READY != 0;
+    g_irq_level = GPIO_GetValue(GPIO4, CAMBUF_INTERRUPT_MASK) &
+                  CAMBUF_INTERRUPT_MASK;
+    g_frame_end_level = GPIO_GetValue(GPIO9, FRAME_END_MASK) &
+                        FRAME_END_MASK;
+    g_status.pinmap_ready = TRANSPORT_C5_BOARD_PINMAP_READY != 0;
 
     if (g_status.pinmap_ready) {
         /* Requires the validated SPI1/QIO/UART1 mapping in board.ve. */
@@ -437,31 +437,31 @@ void AG32_Transport_Init(void)
     }
 }
 
-void AG32_Transport_Poll(void)
+void Transport_Poll(void)
 {
     uint8_t stream;
     const uint8_t *payload;
 
-    ag32_sample_gpio_toggles();
+    sample_gpio_toggles();
     if (!g_status.pinmap_ready) {
         return;
     }
-    ag32_poll_control_uart();
+    poll_control_uart();
     if (!g_status.capture_active) {
         return;
     }
-    if (!AG32_C5_ReadyIsAsserted()) {
+    if (!C5_ReadyIsAsserted()) {
         ++g_status.ready_low_polls;
         return;
     }
     for (uint8_t attempts = 0u; attempts < CAMERA_TRANSPORT_STREAM_COUNT; ++attempts) {
         stream = (uint8_t)((g_rr_stream + attempts) % CAMERA_TRANSPORT_STREAM_COUNT);
         if (g_status.pending_chunks[stream] != 0u) {
-            payload = ag32_chunk_address(stream, g_next_chunk[stream]);
-            if (ag32_send_chunk(stream, payload)) {
+            payload = chunk_address(stream, g_next_chunk[stream]);
+            if (send_chunk(stream, payload)) {
                 --g_status.pending_chunks[stream];
                 g_next_chunk[stream] = (uint8_t)((g_next_chunk[stream] + 1u) %
-                                                  AG32_CAMERA_CHUNK_COUNT);
+                                                  CAMERA_CHUNK_COUNT);
                 g_rr_stream = (uint8_t)((stream + 1u) % CAMERA_TRANSPORT_STREAM_COUNT);
             }
             return;
@@ -469,7 +469,7 @@ void AG32_Transport_Poll(void)
     }
 }
 
-const ag32_transport_status_t *AG32_Transport_GetStatus(void)
+const transport_status_t *Transport_GetStatus(void)
 {
     return &g_status;
 }

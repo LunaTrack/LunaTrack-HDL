@@ -1,5 +1,5 @@
-#ifndef FACIAL_V2_AG32_TRANSPORT_H
-#define FACIAL_V2_AG32_TRANSPORT_H
+#ifndef FACIAL_V2_TRANSPORT_H
+#define FACIAL_V2_TRANSPORT_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -12,8 +12,8 @@
  * FlashSPI1 SCK. The physical SPI1/UART1/READY package map is enabled for the
  * current board.ve configuration.
  */
-#ifndef AG32_C5_BOARD_PINMAP_READY
-#define AG32_C5_BOARD_PINMAP_READY 1
+#ifndef TRANSPORT_C5_BOARD_PINMAP_READY
+#define TRANSPORT_C5_BOARD_PINMAP_READY 1
 #endif
 
 typedef struct {
@@ -28,12 +28,12 @@ typedef struct {
     uint16_t capture_epoch;
     bool capture_active;
     bool pinmap_ready;
-} ag32_transport_status_t;
+} transport_status_t;
 
-void AG32_Transport_Init(void);
-void AG32_Transport_Poll(void);
-const ag32_transport_status_t *AG32_Transport_GetStatus(void);
+void Transport_Init(void);
+void Transport_Poll(void);
+const transport_status_t *Transport_GetStatus(void);
 
-bool AG32_C5_ReadyIsAsserted(void);
+bool C5_ReadyIsAsserted(void);
 
 #endif
