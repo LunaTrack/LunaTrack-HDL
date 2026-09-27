@@ -1,4 +1,7 @@
 {
+  "scripts": {
+    "test:protocol": "node tests/test_transport_protocol.js"
+  },
   "dependencies": {
     "sharp": "^0.34.5"
   }

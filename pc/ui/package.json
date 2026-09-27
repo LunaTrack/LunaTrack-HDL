@@ -1,0 +1,7 @@
+{
+  "name": "facial-tracker-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Pre-board TypeScript contract scaffold for the future Tauri UI"
+}

@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "crc32_ieee_ascii_123456789": "cbf43926",
+  "crc16_ccitt_false_ascii_123456789": "29b1",
+  "record_incrementing_payload": {
+    "stream_id": 2,
+    "capture_epoch": 4660,
+    "sequence": 2309737967,
+    "frame_id": 4,
+    "frame_flags": 3,
+    "payload": "byte[i] = i & 0xff for i in [0, 1399]",
+    "crc32_ieee": "73ee1b2d",
+    "record_sha256": "9e96ea07d15d3b732eb8afc0f8b9d9240872a35509f6713201f8b0ae382b8a36"
+  },
+  "uart_restart_capture": {
+    "decoded_hex": "010634120200aa55b1ab",
+    "cobs_hex_without_terminator": "06010634120205aa55b1ab"
+  },
+  "pc_c5_restart_capture": {
+    "datagram_hex": "43c501060001403020100200aa55e832",
+    "transaction_id": 270544960,
+    "attempt": 1
+  }
+}

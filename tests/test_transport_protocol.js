@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('assert');
+const crypto = require('crypto');
+const vectors = require('../protocol/v1/golden_vectors.json');
 
 const MAGIC = 0xC532;
 const VERSION = 1;
@@ -94,6 +96,10 @@ function cobsDecode(input) {
 
 assert.equal(crc32Ieee(Buffer.from('123456789')), 0xcbf43926);
 assert.equal(crc16Ccitt(Buffer.from('123456789')), 0x29b1);
+assert.equal(crc32Ieee(Buffer.from('123456789')).toString(16),
+  vectors.crc32_ieee_ascii_123456789);
+assert.equal(crc16Ccitt(Buffer.from('123456789')).toString(16),
+  vectors.crc16_ccitt_false_ascii_123456789);
 
 const payload = Buffer.from(Array.from({ length: CHUNK_BYTES }, (_, i) => i & 0xff));
 const record = buildRecord(2, 0x1234, 0x89abcdef, 4, 0x03, payload);
@@ -103,11 +109,32 @@ assert.equal(record.readUInt32LE(8), 0x89abcdef);
 assert.equal(record[14], 4);
 assert.equal(record[15], 0x03);
 assert(validateRecord(record));
+assert.equal(record.readUInt32LE(16).toString(16),
+  vectors.record_incrementing_payload.crc32_ieee);
+assert.equal(crypto.createHash('sha256').update(record).digest('hex'),
+  vectors.record_incrementing_payload.record_sha256);
 record[142] ^= 0x01;
 assert(!validateRecord(record));
 
 const control = Buffer.from([1, 6, 0x34, 0x12, 2, 0, 0xaa, 0x55, 0, 0]);
 control.writeUInt16LE(crc16Ccitt(control.subarray(0, 8)), 8);
 assert.deepEqual(cobsDecode(cobsEncode(control)), control);
+assert.equal(control.toString('hex'), vectors.uart_restart_capture.decoded_hex);
+assert.equal(cobsEncode(control).toString('hex'),
+  vectors.uart_restart_capture.cobs_hex_without_terminator);
+
+function validatePcControl(datagram) {
+  if (datagram.length < 14 || datagram.readUInt16LE(0) !== 0xc543 ||
+      datagram[2] !== 1 || (datagram[4] & ~0x03) !== 0 ||
+      datagram.readUInt16LE(10) > 48 ||
+      datagram.length !== 14 + datagram.readUInt16LE(10)) return false;
+  return datagram.readUInt16LE(datagram.length - 2) ===
+    crc16Ccitt(datagram.subarray(0, datagram.length - 2));
+}
+
+const pcControl = Buffer.from(vectors.pc_c5_restart_capture.datagram_hex, 'hex');
+assert(validatePcControl(pcControl));
+pcControl[12] ^= 0x01;
+assert(!validatePcControl(pcControl));
 
 console.log('transport protocol vectors: pass');

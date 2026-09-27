@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/facial-protocol"]
+resolver = "2"
