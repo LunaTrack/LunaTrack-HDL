@@ -1,0 +1,611 @@
+{
+  "before": {
+    "status_counts": {
+      "TIMING_FAIL": 18,
+      "PASS": 15,
+      "TOOL_ERROR": 3
+    },
+    "median_clean_mhz": 158.504,
+    "best_clean": {
+      "Name": "seed42_advanced_default",
+      "Seed": 42,
+      "Skew": "advanced",
+      "Fitting": "timing_more",
+      "Effort": "highest",
+      "HoldX": "default",
+      "Skope": "all",
+      "Tuning": "sharpest",
+      "Retry": 3,
+      "Jobs": 6,
+      "AffinityMask": "",
+      "SysclkMHz": 173.19,
+      "SetupSlackNs": 0.476,
+      "HoldSlackNs": 0.356,
+      "Status": "PASS",
+      "ExitCode": 0,
+      "ToolErrors": 0,
+      "FinalOverflow": 0,
+      "FinalConflict": 0,
+      "LogicSlices": 1476,
+      "Clocks": {
+        "PIN_HSI": 173.19,
+        "dvp1_pclk": 134.427,
+        "pll_inst|clkout0": 173.19,
+        "dvp0_pclk": 209.644,
+        "PIN_HSE": 173.19,
+        "dvp2_pclk": 174.886
+      },
+      "NetlistVerified": true,
+      "BinarySha256": "5BA320C96E550769C4BC6BBF290F91308C747FD41CEF20F84690173C3F0A47F0",
+      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_ce_rom_review_outreg_20260927\\seed42_advanced_default",
+      "worst_path": "Setup from macro_inst|main|entropy|packer|ingress1[7]_reg to macro_inst|main|entropy|packer|mailbox[1].payload|q[0]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.975",
+      "worst_family": "bitpacker_logic"
+    },
+    "best_pass": {
+      "Name": "seed42_advanced_default",
+      "Seed": 42,
+      "Skew": "advanced",
+      "Fitting": "timing_more",
+      "Effort": "highest",
+      "HoldX": "default",
+      "Skope": "all",
+      "Tuning": "sharpest",
+      "Retry": 3,
+      "Jobs": 6,
+      "AffinityMask": "",
+      "SysclkMHz": 173.19,
+      "SetupSlackNs": 0.476,
+      "HoldSlackNs": 0.356,
+      "Status": "PASS",
+      "ExitCode": 0,
+      "ToolErrors": 0,
+      "FinalOverflow": 0,
+      "FinalConflict": 0,
+      "LogicSlices": 1476,
+      "Clocks": {
+        "PIN_HSI": 173.19,
+        "dvp1_pclk": 134.427,
+        "pll_inst|clkout0": 173.19,
+        "dvp0_pclk": 209.644,
+        "PIN_HSE": 173.19,
+        "dvp2_pclk": 174.886
+      },
+      "NetlistVerified": true,
+      "BinarySha256": "5BA320C96E550769C4BC6BBF290F91308C747FD41CEF20F84690173C3F0A47F0",
+      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_ce_rom_review_outreg_20260927\\seed42_advanced_default",
+      "worst_path": "Setup from macro_inst|main|entropy|packer|ingress1[7]_reg to macro_inst|main|entropy|packer|mailbox[1].payload|q[0]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.975",
+      "worst_family": "bitpacker_logic"
+    },
+    "worst_families": {
+      "quant_ROM": 11,
+      "AHB_logic": 2,
+      "AHB_RAM": 8,
+      "other": 1,
+      "bitpacker_ROM": 4,
+      "linebuf_RAM": 3,
+      "bitpacker_logic": 2,
+      "quant_logic": 1,
+      "DPCM_logic": 1
+    },
+    "median_slices": 1478
+  },
+  "initial": {
+    "status_counts": {
+      "TIMING_FAIL": 34,
+      "PASS": 2
+    },
+    "median_clean_mhz": 149.813,
+    "best_clean": {
+      "Name": "seed777_basic_default_timing_highest",
+      "Seed": 777,
+      "Skew": "basic",
+      "Fitting": "timing",
+      "Effort": "highest",
+      "HoldX": "default",
+      "Skope": "all",
+      "Tuning": "sharpest",
+      "Retry": 3,
+      "Jobs": 6,
+      "AffinityMask": "",
+      "SysclkMHz": 168.634,
+      "SetupSlackNs": 0.32,
+      "HoldSlackNs": 0.356,
+      "Status": "PASS",
+      "ExitCode": 0,
+      "ToolErrors": 0,
+      "FinalOverflow": 0,
+      "FinalConflict": 0,
+      "LogicSlices": 1530,
+      "Clocks": {
+        "PIN_HSI": 168.634,
+        "dvp1_pclk": 134.698,
+        "pll_inst|clkout0": 168.634,
+        "dvp0_pclk": 161.865,
+        "PIN_HSE": 168.634,
+        "dvp2_pclk": 176.274
+      },
+      "NetlistVerified": true,
+      "BinarySha256": "F6C1769DE4AAA2518C350D0855D1F89A3F718144E94217B57A44A31C8294A728",
+      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_20260927\\seed777_basic_default_timing_highest",
+      "worst_path": "Setup from rv32 to clken_ctrl_X10019_Y10005_N0, clock pll_inst|clkout0, constraint 6.250, skew 1.613, data 7.435",
+      "worst_family": "other"
+    },
+    "best_pass": {
+      "Name": "seed777_basic_default_timing_highest",
+      "Seed": 777,
+      "Skew": "basic",
+      "Fitting": "timing",
+      "Effort": "highest",
+      "HoldX": "default",
+      "Skope": "all",
+      "Tuning": "sharpest",
+      "Retry": 3,
+      "Jobs": 6,
+      "AffinityMask": "",
+      "SysclkMHz": 168.634,
+      "SetupSlackNs": 0.32,
+      "HoldSlackNs": 0.356,
+      "Status": "PASS",
+      "ExitCode": 0,
+      "ToolErrors": 0,
+      "FinalOverflow": 0,
+      "FinalConflict": 0,
+      "LogicSlices": 1530,
+      "Clocks": {
+        "PIN_HSI": 168.634,
+        "dvp1_pclk": 134.698,
+        "pll_inst|clkout0": 168.634,
+        "dvp0_pclk": 161.865,
+        "PIN_HSE": 168.634,
+        "dvp2_pclk": 176.274
+      },
+      "NetlistVerified": true,
+      "BinarySha256": "F6C1769DE4AAA2518C350D0855D1F89A3F718144E94217B57A44A31C8294A728",
+      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_20260927\\seed777_basic_default_timing_highest",
+      "worst_path": "Setup from rv32 to clken_ctrl_X10019_Y10005_N0, clock pll_inst|clkout0, constraint 6.250, skew 1.613, data 7.435",
+      "worst_family": "other"
+    },
+    "worst_families": {
+      "other": 3,
+      "DPCM_logic": 23,
+      "bitpacker_ROM": 4,
+      "linebuf_RAM": 3,
+      "AHB_logic": 2,
+      "bitpacker_logic": 1
+    },
+    "median_slices": 1525.0
+  },
+  "after": {
+    "status_counts": {
+      "PASS": 24,
+      "TIMING_FAIL": 12
+    },
+    "median_clean_mhz": 164.745,
+    "best_clean": {
+      "Name": "seed777_basic_default_timing_highest",
+      "Seed": 777,
+      "Skew": "basic",
+      "Fitting": "timing",
+      "Effort": "highest",
+      "HoldX": "default",
+      "Skope": "all",
+      "Tuning": "sharpest",
+      "Retry": 3,
+      "Jobs": 6,
+      "AffinityMask": "",
+      "SysclkMHz": 184.23,
+      "SetupSlackNs": 0.822,
+      "HoldSlackNs": 0.285,
+      "Status": "PASS",
+      "ExitCode": 0,
+      "ToolErrors": 0,
+      "FinalOverflow": 0,
+      "FinalConflict": 0,
+      "LogicSlices": 1541,
+      "Clocks": {
+        "PIN_HSI": 184.23,
+        "dvp1_pclk": 219.346,
+        "pll_inst|clkout0": 184.23,
+        "dvp0_pclk": 149.209,
+        "PIN_HSE": 184.23,
+        "dvp2_pclk": 176.929
+      },
+      "NetlistVerified": true,
+      "BinarySha256": "BE31ED23BBDA6785A1A2230A6B15FB39F4E4CCCF8410BF61C39576DE35C40E7E",
+      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_fixed_a_20260927\\seed777_basic_default_timing_highest",
+      "worst_path": "Setup from macro_inst|main|linebuf.mem.0.0|inst|ram_inst to macro_inst|main|dpcm.c[2][0]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.851",
+      "worst_family": "linebuf_RAM"
+    },
+    "best_pass": {
+      "Name": "seed777_basic_default_timing_highest",
+      "Seed": 777,
+      "Skew": "basic",
+      "Fitting": "timing",
+      "Effort": "highest",
+      "HoldX": "default",
+      "Skope": "all",
+      "Tuning": "sharpest",
+      "Retry": 3,
+      "Jobs": 6,
+      "AffinityMask": "",
+      "SysclkMHz": 184.23,
+      "SetupSlackNs": 0.822,
+      "HoldSlackNs": 0.285,
+      "Status": "PASS",
+      "ExitCode": 0,
+      "ToolErrors": 0,
+      "FinalOverflow": 0,
+      "FinalConflict": 0,
+      "LogicSlices": 1541,
+      "Clocks": {
+        "PIN_HSI": 184.23,
+        "dvp1_pclk": 219.346,
+        "pll_inst|clkout0": 184.23,
+        "dvp0_pclk": 149.209,
+        "PIN_HSE": 184.23,
+        "dvp2_pclk": 176.929
+      },
+      "NetlistVerified": true,
+      "BinarySha256": "BE31ED23BBDA6785A1A2230A6B15FB39F4E4CCCF8410BF61C39576DE35C40E7E",
+      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_fixed_a_20260927\\seed777_basic_default_timing_highest",
+      "worst_path": "Setup from macro_inst|main|linebuf.mem.0.0|inst|ram_inst to macro_inst|main|dpcm.c[2][0]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.851",
+      "worst_family": "linebuf_RAM"
+    },
+    "worst_families": {
+      "linebuf_RAM": 11,
+      "other": 5,
+      "AHB_logic": 6,
+      "quant_ROM": 3,
+      "quant_candidates": 3,
+      "bitpacker_ROM": 5,
+      "bitpacker_logic": 2,
+      "DPCM_logic": 1
+    },
+    "median_slices": 1541.0
+  },
+  "matched_clean_pairs": 33,
+  "matched_median_delta_mhz": 0.8829999999999814,
+  "comparisons": [
+    {
+      "name": "seed1001_base",
+      "before_mhz": 156.863,
+      "after_mhz": 174.125,
+      "delta_mhz": 17.262
+    },
+    {
+      "name": "seed11_base",
+      "before_mhz": 164.555,
+      "after_mhz": 164.962,
+      "delta_mhz": 0.40699999999998226
+    },
+    {
+      "name": "seed123_base",
+      "before_mhz": 161.108,
+      "after_mhz": 153.681,
+      "delta_mhz": -7.4269999999999925
+    },
+    {
+      "name": "seed1_base",
+      "before_mhz": 157.332,
+      "after_mhz": 157.06,
+      "delta_mhz": -0.27199999999999136
+    },
+    {
+      "name": "seed2024_base",
+      "before_mhz": 154.083,
+      "after_mhz": 162.338,
+      "delta_mhz": 8.254999999999995
+    },
+    {
+      "name": "seed21_base",
+      "before_mhz": 158.353,
+      "after_mhz": 159.236,
+      "delta_mhz": 0.8829999999999814
+    },
+    {
+      "name": "seed2_base",
+      "before_mhz": 158.504,
+      "after_mhz": 162.417,
+      "delta_mhz": 3.913000000000011
+    },
+    {
+      "name": "seed314_base",
+      "before_mhz": 160.256,
+      "after_mhz": 160.102,
+      "delta_mhz": -0.15399999999999636
+    },
+    {
+      "name": "seed3_base",
+      "before_mhz": 163.639,
+      "after_mhz": 169.348,
+      "delta_mhz": 5.709000000000003
+    },
+    {
+      "name": "seed42_advanced_aggressive_timing_more_highest",
+      "before_mhz": 166.141,
+      "after_mhz": 165.481,
+      "delta_mhz": -0.6599999999999966
+    },
+    {
+      "name": "seed42_advanced_default",
+      "before_mhz": 173.19,
+      "after_mhz": 167.224,
+      "delta_mhz": -5.966000000000008
+    },
+    {
+      "name": "seed42_base",
+      "before_mhz": 148.854,
+      "after_mhz": 162.787,
+      "delta_mhz": 13.932999999999993
+    },
+    {
+      "name": "seed42_basic_aggressive_timing_more_highest",
+      "before_mhz": 170.561,
+      "after_mhz": 172.265,
+      "delta_mhz": 1.7039999999999793
+    },
+    {
+      "name": "seed42_basic_default_timing_more_highest",
+      "before_mhz": 171.527,
+      "after_mhz": 171.116,
+      "delta_mhz": -0.41099999999997294
+    },
+    {
+      "name": "seed512_base",
+      "before_mhz": 156.961,
+      "after_mhz": 155.715,
+      "delta_mhz": -1.2460000000000093
+    },
+    {
+      "name": "seed666_aggressive_aggressive_timing_more_high",
+      "before_mhz": 156.104,
+      "after_mhz": 171.939,
+      "delta_mhz": 15.83499999999998
+    },
+    {
+      "name": "seed666_base",
+      "before_mhz": 159.617,
+      "after_mhz": 158.529,
+      "delta_mhz": -1.0879999999999939
+    },
+    {
+      "name": "seed666_basic_default_timing_more_highest",
+      "before_mhz": 167.056,
+      "after_mhz": 171.438,
+      "delta_mhz": 4.381999999999977
+    },
+    {
+      "name": "seed666_timing_boosted",
+      "before_mhz": 172.951,
+      "after_mhz": 146.908,
+      "delta_mhz": -26.043000000000006
+    },
+    {
+      "name": "seed777_advanced_aggressive_timing_high",
+      "before_mhz": 148.236,
+      "after_mhz": 151.446,
+      "delta_mhz": 3.210000000000008
+    },
+    {
+      "name": "seed777_base",
+      "before_mhz": 154.369,
+      "after_mhz": 153.728,
+      "delta_mhz": -0.6409999999999911
+    },
+    {
+      "name": "seed777_basic_aggressive_timing_more_highest",
+      "before_mhz": 145.794,
+      "after_mhz": 167.504,
+      "delta_mhz": 21.70999999999998
+    },
+    {
+      "name": "seed777_basic_default_timing_highest",
+      "before_mhz": 157.729,
+      "after_mhz": 184.23,
+      "delta_mhz": 26.500999999999976
+    },
+    {
+      "name": "seed7_advanced_default",
+      "before_mhz": 160.051,
+      "after_mhz": 166.003,
+      "delta_mhz": 5.951999999999998
+    },
+    {
+      "name": "seed7_base",
+      "before_mhz": 158.504,
+      "after_mhz": 154.583,
+      "delta_mhz": -3.9209999999999923
+    },
+    {
+      "name": "seed84_base",
+      "before_mhz": 158.504,
+      "after_mhz": 164.772,
+      "delta_mhz": 6.268000000000001
+    },
+    {
+      "name": "seed888_base",
+      "before_mhz": 161.655,
+      "after_mhz": 155.618,
+      "delta_mhz": -6.037000000000006
+    },
+    {
+      "name": "seed888_basic_aggressive_timing_more_highest",
+      "before_mhz": 163.506,
+      "after_mhz": 181.752,
+      "delta_mhz": 18.24600000000001
+    },
+    {
+      "name": "seed888_basic_default_timing_highest",
+      "before_mhz": 156.25,
+      "after_mhz": 156.299,
+      "delta_mhz": 0.049000000000006594
+    },
+    {
+      "name": "seed888_boosted_default_timing_more_high",
+      "before_mhz": 164.069,
+      "after_mhz": 176.897,
+      "delta_mhz": 12.828000000000003
+    },
+    {
+      "name": "seed888_timing_default",
+      "before_mhz": 162.575,
+      "after_mhz": 160.102,
+      "delta_mhz": -2.4729999999999848
+    },
+    {
+      "name": "seed9_aggressive_default",
+      "before_mhz": 157.085,
+      "after_mhz": 152.323,
+      "delta_mhz": -4.7620000000000005
+    },
+    {
+      "name": "seed9_base",
+      "before_mhz": 142.41,
+      "after_mhz": 167.001,
+      "delta_mhz": 24.591000000000008
+    }
+  ],
+  "best_new_path_analysis": {
+    "best_paths_by_family": {
+      "linebuf_RAM": {
+        "header": "Setup from macro_inst|main|linebuf.mem.0.0|inst|ram_inst to macro_inst|main|dpcm.c[2][0]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.851",
+        "slack_ns": 0.822,
+        "data_path": "4.149    3.373   RF macro_inst|main|linebuf.mem.0.0|inst|ram_inst|Clk1 => macro_inst|main|linebuf.mem.0.0|inst|ram_inst|DataOutB[9] D\n        5.741    1.592   FF macro_inst|main|linebuf.mem.0.0|inst|ram_inst|DataOutB[9] =>       macro_inst|main|dpcm.c[2][0]_reg|C E"
+      },
+      "bitpacker_ROM": {
+        "header": "Setup from macro_inst|main|entropy|packer|control_rom|ram_inst to macro_inst|main|entropy|packer|s1[47]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.798",
+        "slack_ns": 0.884,
+        "data_path": "1.782    1.006   RF macro_inst|main|entropy|packer|control_rom|ram_inst|Clk1 => macro_inst|main|entropy|packer|control_rom|ram_inst|DataOutB[9] D\n        3.863    2.081   FF macro_inst|main|entropy|packer|control_rom|ram_inst|DataOutB[9] => macro_inst|main|entropy|packer|context_word_datab_9|B \n        4.397    0.534   FR macro_inst|main|entropy|packer|context_word_datab_9|B => macro_inst|main|entropy|packer|context_word_datab_9|LutOut \n        5.574    1.177   RR macro_inst|main|entropy|packer|context_word_datab_9|LutOut => macro_inst|main|entropy|packer|s1[47]_reg|C E"
+      },
+      "AHB_logic": {
+        "header": "Setup from macro_inst|main|ahb_ctrl.offset2_lo[5]_reg to macro_inst|main|ahb_ctrl.counter_decode[2].flags|q[3]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.748",
+        "slack_ns": 1.017,
+        "data_path": "1.172    0.235   RF macro_inst|main|ahb_ctrl.offset2_lo[5]_reg|Clk => macro_inst|main|ahb_ctrl.offset2_lo[5]_reg|Q D\n        3.118    1.946   FF macro_inst|main|ahb_ctrl.offset2_lo[5]_reg|Q => macro_inst|main|ahb_ctrl.offset2_lo[3]_reg_q_dataa|C \n        3.444    0.326   FF macro_inst|main|ahb_ctrl.offset2_lo[3]_reg_q_dataa|C => macro_inst|main|ahb_ctrl.offset2_lo[3]_reg_q_dataa|LutOut \n        5.280    1.836   FF macro_inst|main|ahb_ctrl.offset2_lo[3]_reg_q_dataa|LutOut => macro_inst|main|ahb_ctrl.counter_decode[2].flags|q[4]_reg|D E\n        5.388    0.108   FF macro_inst|main|ahb_ctrl.counter_decode[2].flags|q[4]_reg|D => macro_inst|main|ahb_ctrl.counter_decode[2].flags|q[4]_reg|LutOut \n        5.771    0.383   FF macro_inst|main|ahb_ctrl.counter_decode[2].flags|q[4]_reg|LutOut => macro_inst|main|ahb_ctrl.counter_decode[2].flags|q[3]_reg|D E"
+      },
+      "quant_candidates": {
+        "header": "Setup from macro_inst|main|dpcm.dpcm_quant|x_chain[1][0]_reg to macro_inst|main|dpcm.dpcm_quant|candidates[3][1]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.075",
+        "slack_ns": 1.299,
+        "data_path": "1.172    0.235   RF macro_inst|main|dpcm.dpcm_quant|x_chain[1][0]_reg|Clk => macro_inst|main|dpcm.dpcm_quant|x_chain[1][0]_reg|Q D\n        2.909    1.737   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1][0]_reg|Q => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_0_1|B \n        3.359    0.450   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_0_1|B => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_0_1|Cout \n        3.359    0.000   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_0_1|Cout => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_1_3|Cin \n        3.452    0.093   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_1_3|Cin => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_1_3|Cout \n        3.452    0.000   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_1_3|Cout => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_2_3|Cin \n        3.545    0.093   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_2_3|Cin => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_2_3|Cout \n        3.545    0.000   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_2_3|Cout => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_3_3|Cin \n        3.638    0.093   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_3_3|Cin => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_3_3|Cout \n        3.638    0.000   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_3_3|Cout => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_4_3|Cin \n        3.731    0.093   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_4_3|Cin => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_4_3|Cout \n        3.731    0.000   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_4_3|Cout => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_5_3|Cin \n        3.824    0.093   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_5_3|Cin => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_5_3|Cout \n        3.824    0.000   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_5_3|Cout => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_6_3|Cin \n        3.917    0.093   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_6_3|Cin => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_6_3|Cout \n        3.917    0.000   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_6_3|Cout => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_7_3|Cin \n        4.010    0.093   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_7_3|Cin => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_7_3|Cout \n        4.010    0.000   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_7_3|Cout => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_0_1_cout_cout_9|Cin \n        4.434    0.424   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_0_1_cout_cout_9|Cin => macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_0_1_cout_cout_9|LutOut \n        5.056    0.622   FF macro_inst|main|dpcm.dpcm_quant|x_chain[1]_dataa_0_1_cout_cout_9|LutOut => macro_inst|main|dpcm.dpcm_quant|candidates[3][1]_reg|B E"
+      },
+      "DPCM_logic": {
+        "header": "Setup from macro_inst|main|dpcm.cdc_instances[2].cdc|req_ff2_reg to clken_ctrl_X10020_Y10001_N1, clock pll_inst|clkout0, constraint 6.250, skew -0.332, data 4.427",
+        "slack_ns": 1.332,
+        "data_path": "1.172    0.235   RF macro_inst|main|dpcm.cdc_instances[2].cdc|req_ff2_reg|Clk => macro_inst|main|dpcm.cdc_instances[2].cdc|req_ff2_reg|Q D\n        2.962    1.790   FF macro_inst|main|dpcm.cdc_instances[2].cdc|req_ff2_reg|Q => macro_inst|main|dpcm.dpcm_quant|sel_chain[2][1]_reg|A \n        3.444    0.482   FF macro_inst|main|dpcm.dpcm_quant|sel_chain[2][1]_reg|A => macro_inst|main|dpcm.dpcm_quant|sel_chain[2][1]_reg|LutOut \n        5.443    1.999   FF macro_inst|main|dpcm.dpcm_quant|sel_chain[2][1]_reg|LutOut =>        clken_ctrl_X10020_Y10001_N1|ClkEn E"
+      },
+      "other": {
+        "header": "Setup from rv32 to clken_ctrl_X10004_Y10001_N0, clock pll_inst|clkout0, constraint 6.250, skew 1.613, data 6.386",
+        "slack_ns": 1.387,
+        "data_path": "2.232    3.240   RF                             rv32|sys_clk =>                 rv32|slave_ahb_hreadyout D\n        3.284    1.052   FF                 rv32|slave_ahb_hreadyout => macro_inst|main|ahb_ctrl.data_capture|q[18]_reg|D \n        3.392    0.108   FF macro_inst|main|ahb_ctrl.data_capture|q[18]_reg|D => macro_inst|main|ahb_ctrl.data_capture|q[18]_reg|LutOut \n        4.005    0.613   FF macro_inst|main|ahb_ctrl.data_capture|q[18]_reg|LutOut => macro_inst|main|ahb_ctrl.data_capture|q[17]_reg|D \n        4.109    0.104   FR macro_inst|main|ahb_ctrl.data_capture|q[17]_reg|D => macro_inst|main|ahb_ctrl.data_capture|q[17]_reg|LutOut \n        5.378    1.269   RR macro_inst|main|ahb_ctrl.data_capture|q[17]_reg|LutOut =>        clken_ctrl_X10004_Y10001_N0|ClkEn E"
+      },
+      "bitpacker_logic": {
+        "header": "Setup from macro_inst|main|entropy|packer|slot_hot[1]_reg to macro_inst|main|entropy|packer|s0[5]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.276",
+        "slack_ns": 1.476,
+        "data_path": "1.172    0.235   RF macro_inst|main|entropy|packer|slot_hot[1]_reg|Clk => macro_inst|main|entropy|packer|slot_hot[1]_reg|Q D\n        2.490    1.318   FF macro_inst|main|entropy|packer|slot_hot[1]_reg|Q => macro_inst|main|entropy|packer|flush_pending_datab_1|A \n        3.047    0.557   FR macro_inst|main|entropy|packer|flush_pending_datab_1|A => macro_inst|main|entropy|packer|flush_pending_datab_1|LutOut \n        3.969    0.922   RR macro_inst|main|entropy|packer|flush_pending_datab_1|LutOut => macro_inst|main|entropy|packer|s0[4]_reg|B E\n        4.340    0.371   RF macro_inst|main|entropy|packer|s0[4]_reg|B => macro_inst|main|entropy|packer|s0[4]_reg|LutOut \n        5.312    0.972   FF macro_inst|main|entropy|packer|s0[4]_reg|LutOut => macro_inst|main|entropy|packer|s0[5]_reg|D E"
+      },
+      "AHB_RAM": {
+        "header": "Setup from macro_inst|main|ahb_ctrl.fifo_ram|ram_inst to macro_inst|main|ahb_ctrl.read_capture|q[19]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 3.592",
+        "slack_ns": 1.548,
+        "data_path": "1.782    1.006   RF macro_inst|main|ahb_ctrl.fifo_ram|ram_inst|Clk1 => macro_inst|main|ahb_ctrl.fifo_ram|ram_inst|DataOutB[1] D\n        4.784    3.002   FF macro_inst|main|ahb_ctrl.fifo_ram|ram_inst|DataOutB[1] => macro_inst|main|ahb_ctrl.read_capture|q[19]_reg|A E"
+      },
+      "quant_ROM": {
+        "header": "Setup from macro_inst|main|dpcm.dpcm_quant|quant_rom|ram_inst to macro_inst|main|dpcm.dpcm_quant|x_recon[6]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 3.992",
+        "slack_ns": 1.593,
+        "data_path": "1.782    1.006   RR macro_inst|main|dpcm.dpcm_quant|quant_rom|ram_inst|Clk0 => macro_inst|main|dpcm.dpcm_quant|quant_rom|ram_inst|DataOutA[3] D\n        3.296    1.514   RR macro_inst|main|dpcm.dpcm_quant|quant_rom|ram_inst|DataOutA[3] => macro_inst|main|dpcm.dpcm_quant|candidates[3]_datab_6|D \n        3.389    0.093   RF macro_inst|main|dpcm.dpcm_quant|candidates[3]_datab_6|D => macro_inst|main|dpcm.dpcm_quant|candidates[3]_datab_6|LutOut \n        4.739    1.350   FF macro_inst|main|dpcm.dpcm_quant|candidates[3]_datab_6|LutOut => macro_inst|main|dpcm.dpcm_quant|x_recon[6]_reg|A E"
+      },
+      "quant_logic": {
+        "header": "Setup from macro_inst|main|dpcm.quant_input_predictor[3]_reg to macro_inst|main|dpcm.dpcm_quant|residual[8]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 3.000",
+        "slack_ns": 2.577,
+        "data_path": "1.172    0.235   RF macro_inst|main|dpcm.quant_input_predictor[3]_reg|Clk => macro_inst|main|dpcm.quant_input_predictor[3]_reg|Q D\n        2.953    1.781   FF macro_inst|main|dpcm.quant_input_predictor[3]_reg|Q => macro_inst|main|dpcm.dpcm_quant|residual[3]_reg|A E\n        3.541    0.588   FR macro_inst|main|dpcm.dpcm_quant|residual[3]_reg|A => macro_inst|main|dpcm.dpcm_quant|residual[3]_reg|Cout \n        3.541    0.000   RR macro_inst|main|dpcm.dpcm_quant|residual[3]_reg|Cout => macro_inst|main|dpcm.dpcm_quant|residual[4]_reg|Cin E\n        3.640    0.099   RR macro_inst|main|dpcm.dpcm_quant|residual[4]_reg|Cin => macro_inst|main|dpcm.dpcm_quant|residual[4]_reg|Cout \n        3.640    0.000   RR macro_inst|main|dpcm.dpcm_quant|residual[4]_reg|Cout => macro_inst|main|dpcm.dpcm_quant|residual[5]_reg|Cin E\n        3.739    0.099   RR macro_inst|main|dpcm.dpcm_quant|residual[5]_reg|Cin => macro_inst|main|dpcm.dpcm_quant|residual[5]_reg|Cout \n        3.739    0.000   RR macro_inst|main|dpcm.dpcm_quant|residual[5]_reg|Cout => macro_inst|main|dpcm.dpcm_quant|residual[6]_reg|Cin E\n        3.838    0.099   RR macro_inst|main|dpcm.dpcm_quant|residual[6]_reg|Cin => macro_inst|main|dpcm.dpcm_quant|residual[6]_reg|Cout \n        3.838    0.000   RR macro_inst|main|dpcm.dpcm_quant|residual[6]_reg|Cout => macro_inst|main|dpcm.dpcm_quant|residual[7]_reg|Cin E\n        3.937    0.099   RR macro_inst|main|dpcm.dpcm_quant|residual[7]_reg|Cin => macro_inst|main|dpcm.dpcm_quant|residual[7]_reg|Cout \n        3.937    0.000   RR macro_inst|main|dpcm.dpcm_quant|residual[7]_reg|Cout => macro_inst|main|dpcm.dpcm_quant|residual[8]_reg|Cin E"
+      }
+    },
+    "worst_real_control_pin_path": {
+      "header": "Setup from macro_inst|main|dpcm.cdc_instances[2].cdc|req_ff2_reg to clken_ctrl_X10020_Y10001_N1, clock pll_inst|clkout0, constraint 6.250, skew -0.332, data 4.427",
+      "slack_ns": 1.332,
+      "data_path": "1.172    0.235   RF macro_inst|main|dpcm.cdc_instances[2].cdc|req_ff2_reg|Clk => macro_inst|main|dpcm.cdc_instances[2].cdc|req_ff2_reg|Q D\n        2.962    1.790   FF macro_inst|main|dpcm.cdc_instances[2].cdc|req_ff2_reg|Q => macro_inst|main|dpcm.dpcm_quant|sel_chain[2][1]_reg|A \n        3.444    0.482   FF macro_inst|main|dpcm.dpcm_quant|sel_chain[2][1]_reg|A => macro_inst|main|dpcm.dpcm_quant|sel_chain[2][1]_reg|LutOut \n        5.443    1.999   FF macro_inst|main|dpcm.dpcm_quant|sel_chain[2][1]_reg|LutOut =>        clken_ctrl_X10020_Y10001_N1|ClkEn E"
+    },
+    "ram_clock_to_out_arcs_ns": {
+      "linebuf_RAM": [
+        3.373
+      ],
+      "bitpacker_ROM": [
+        1.006
+      ],
+      "AHB_RAM": [
+        1.006
+      ],
+      "quant_ROM": [
+        1.006
+      ]
+    },
+    "user_coverage_percent": 97.9
+  },
+  "best_before_path_analysis": {
+    "best_paths_by_family": {
+      "bitpacker_logic": {
+        "header": "Setup from macro_inst|main|entropy|packer|ingress1[7]_reg to macro_inst|main|entropy|packer|mailbox[1].payload|q[0]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.975",
+        "slack_ns": 0.476,
+        "data_path": "1.172    0.235   RF macro_inst|main|entropy|packer|ingress1[7]_reg|Clk => macro_inst|main|entropy|packer|ingress1[7]_reg|Q D\n        3.008    1.836   FF macro_inst|main|entropy|packer|ingress1[7]_reg|Q => macro_inst|main|entropy|packer|ingress1[5]_reg|B \n        3.452    0.444   FF macro_inst|main|entropy|packer|ingress1[5]_reg|B => macro_inst|main|entropy|packer|ingress1[5]_reg|LutOut \n        4.530    1.078   FF macro_inst|main|entropy|packer|ingress1[5]_reg|LutOut => macro_inst|main|entropy|packer|mailbox[2].payload|q[0]_reg|D E\n        4.638    0.108   FF macro_inst|main|entropy|packer|mailbox[2].payload|q[0]_reg|D => macro_inst|main|entropy|packer|mailbox[2].payload|q[0]_reg|LutOut \n        6.312    1.674   FF macro_inst|main|entropy|packer|mailbox[2].payload|q[0]_reg|LutOut => macro_inst|main|entropy|packer|mailbox[1].payload|q[0]_reg|D E"
+      },
+      "quant_logic": {
+        "header": "Setup from macro_inst|main|dpcm.dpcm_quant|reconstruction[9]_reg to macro_inst|main|line_write.d[7]_reg, clock pll_inst|clkout0, constraint 6.250, skew -1.334, data 3.644",
+        "slack_ns": 0.596,
+        "data_path": "2.453    0.235   RF macro_inst|main|dpcm.dpcm_quant|reconstruction[9]_reg|Clk => macro_inst|main|dpcm.dpcm_quant|reconstruction[9]_reg|Q D\n        3.383    0.930   FF macro_inst|main|dpcm.dpcm_quant|reconstruction[9]_reg|Q =>       macro_inst|main|dpcm.a[0][7]_reg|B E\n        3.917    0.534   FR       macro_inst|main|dpcm.a[0][7]_reg|B =>  macro_inst|main|dpcm.a[0][7]_reg|LutOut \n        5.862    1.945   RR  macro_inst|main|dpcm.a[0][7]_reg|LutOut =>    macro_inst|main|line_write.d[7]_reg|C E"
+      },
+      "quant_ROM": {
+        "header": "Setup from macro_inst|main|dpcm.dpcm_quant|quant_rom|ram_inst to macro_inst|main|dpcm.dpcm_quant|res_q[2]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 5.089",
+        "slack_ns": 0.691,
+        "data_path": "4.016    3.240   RF macro_inst|main|dpcm.dpcm_quant|quant_rom|ram_inst|Clk0 => macro_inst|main|dpcm.dpcm_quant|quant_rom|ram_inst|DataOutA[5] D\n        6.097    2.081   FF macro_inst|main|dpcm.dpcm_quant|quant_rom|ram_inst|DataOutA[5] => macro_inst|main|dpcm.dpcm_quant|res_q[2]_reg|D E"
+      },
+      "bitpacker_ROM": {
+        "header": "Setup from macro_inst|main|entropy|packer|control_rom|ram_inst to macro_inst|main|entropy|packer|s1[36]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.883",
+        "slack_ns": 0.799,
+        "data_path": "1.782    1.006   RF macro_inst|main|entropy|packer|control_rom|ram_inst|Clk0 => macro_inst|main|entropy|packer|control_rom|ram_inst|DataOutA[13] D\n        4.640    2.858   FF macro_inst|main|entropy|packer|control_rom|ram_inst|DataOutA[13] => macro_inst|main|entropy|packer|control_rom|DataOutA_dataa_12_5|D \n        4.744    0.104   FR macro_inst|main|entropy|packer|control_rom|DataOutA_dataa_12_5|D => macro_inst|main|entropy|packer|control_rom|DataOutA_dataa_12_5|LutOut \n        5.659    0.915   RR macro_inst|main|entropy|packer|control_rom|DataOutA_dataa_12_5|LutOut => macro_inst|main|entropy|packer|s1[36]_reg|C E"
+      },
+      "linebuf_RAM": {
+        "header": "Setup from macro_inst|main|linebuf.mem.0.0|inst|ram_inst to macro_inst|main|dpcm.c[1][6]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.998",
+        "slack_ns": 0.808,
+        "data_path": "4.149    3.373   RF macro_inst|main|linebuf.mem.0.0|inst|ram_inst|Clk1 => macro_inst|main|linebuf.mem.0.0|inst|ram_inst|DataOutB[15] D\n        5.980    1.831   FF macro_inst|main|linebuf.mem.0.0|inst|ram_inst|DataOutB[15] =>       macro_inst|main|dpcm.c[1][6]_reg|D E"
+      },
+      "AHB_RAM": {
+        "header": "Setup from macro_inst|main|ahb_ctrl.fifo_mem.0.0|inst|ram_inst to macro_inst|main|ahb_ctrl.ram_snapshot[26]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.902",
+        "slack_ns": 0.902,
+        "data_path": "4.016    3.240   RF macro_inst|main|ahb_ctrl.fifo_mem.0.0|inst|ram_inst|Clk1 => macro_inst|main|ahb_ctrl.fifo_mem.0.0|inst|ram_inst|DataOutB[8] D\n        5.886    1.870   FF macro_inst|main|ahb_ctrl.fifo_mem.0.0|inst|ram_inst|DataOutB[8] => macro_inst|main|ahb_ctrl.ram_snapshot[26]_reg|D E"
+      },
+      "AHB_logic": {
+        "header": "Setup from rv32 to macro_inst|main|ahb_ctrl.read_pending_reg, clock pll_inst|clkout0, constraint 6.250, skew 1.892, data 6.294",
+        "slack_ns": 0.982,
+        "data_path": "2.232    3.240   RR                             rv32|sys_clk =>                 rv32|slave_ahb_hreadyout D\n        3.237    1.005   RR                 rv32|slave_ahb_hreadyout => macro_inst|main|ahb_ctrl.data_capture|q[17]_reg|D \n        3.338    0.101   RR macro_inst|main|ahb_ctrl.data_capture|q[17]_reg|D => macro_inst|main|ahb_ctrl.data_capture|q[17]_reg|LutOut \n        3.971    0.633   RR macro_inst|main|ahb_ctrl.data_capture|q[17]_reg|LutOut => macro_inst|main|ahb_ctrl.held_valid|q_reg|C E\n        4.255    0.284   RF macro_inst|main|ahb_ctrl.held_valid|q_reg|C => macro_inst|main|ahb_ctrl.held_valid|q_reg|LutOut \n        5.350    1.095   FF macro_inst|main|ahb_ctrl.held_valid|q_reg|LutOut => macro_inst|main|ahb_ctrl.read_pending_reg|A E"
+      },
+      "DPCM_logic": {
+        "header": "Setup from macro_inst|main|dpcm.med_predictor|sample[2]_reg to macro_inst|main|dpcm.med_predictor|s0[3]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.795",
+        "slack_ns": 1.06,
+        "data_path": "1.172    0.235   RF macro_inst|main|dpcm.med_predictor|sample[2]_reg|Clk => macro_inst|main|dpcm.med_predictor|sample[2]_reg|Q D\n        2.860    1.688   FF macro_inst|main|dpcm.med_predictor|sample[2]_reg|Q => macro_inst|main|dpcm.med_predictor|sample_datab_2_1|A \n        3.448    0.588   FR macro_inst|main|dpcm.med_predictor|sample_datab_2_1|A => macro_inst|main|dpcm.med_predictor|sample_datab_2_1|Cout \n        3.448    0.000   RR macro_inst|main|dpcm.med_predictor|sample_datab_2_1|Cout => macro_inst|main|dpcm.med_predictor|sample_datab_3_1|Cin \n        3.547    0.099   RR macro_inst|main|dpcm.med_predictor|sample_datab_3_1|Cin => macro_inst|main|dpcm.med_predictor|sample_datab_3_1|Cout \n        3.547    0.000   RR macro_inst|main|dpcm.med_predictor|sample_datab_3_1|Cout => macro_inst|main|dpcm.med_predictor|sample_datab_4_1|Cin \n        3.646    0.099   RR macro_inst|main|dpcm.med_predictor|sample_datab_4_1|Cin => macro_inst|main|dpcm.med_predictor|sample_datab_4_1|Cout \n        3.646    0.000   RR macro_inst|main|dpcm.med_predictor|sample_datab_4_1|Cout => macro_inst|main|dpcm.med_predictor|sample_datab_5_1|Cin \n        3.745    0.099   RR macro_inst|main|dpcm.med_predictor|sample_datab_5_1|Cin => macro_inst|main|dpcm.med_predictor|sample_datab_5_1|Cout \n        3.745    0.000   RR macro_inst|main|dpcm.med_predictor|sample_datab_5_1|Cout => macro_inst|main|dpcm.med_predictor|sample_datab_6_1|Cin \n        3.844    0.099   RR macro_inst|main|dpcm.med_predictor|sample_datab_6_1|Cin => macro_inst|main|dpcm.med_predictor|sample_datab_6_1|Cout \n        3.844    0.000   RR macro_inst|main|dpcm.med_predictor|sample_datab_6_1|Cout => macro_inst|main|dpcm.med_predictor|sample_datab_7_1|Cin \n        3.943    0.099   RR macro_inst|main|dpcm.med_predictor|sample_datab_7_1|Cin => macro_inst|main|dpcm.med_predictor|sample_datab_7_1|Cout \n        3.943    0.000   RR macro_inst|main|dpcm.med_predictor|sample_datab_7_1|Cout => macro_inst|main|dpcm.med_predictor|sample_datab_8_1|Cin \n        4.042    0.099   RR macro_inst|main|dpcm.med_predictor|sample_datab_8_1|Cin => macro_inst|main|dpcm.med_predictor|sample_datab_8_1|Cout \n        4.042    0.000   RR macro_inst|main|dpcm.med_predictor|sample_datab_8_1|Cout => macro_inst|main|dpcm.med_predictor|sample_datab_9_1|Cin \n        4.141    0.099   RR macro_inst|main|dpcm.med_predictor|sample_datab_9_1|Cin => macro_inst|main|dpcm.med_predictor|sample_datab_9_1|Cout \n        4.141    0.000   RR macro_inst|main|dpcm.med_predictor|sample_datab_9_1|Cout => macro_inst|main|dpcm.med_predictor|sample_datab_2_1_cout_cin_8|Cin \n        4.519    0.378   RR macro_inst|main|dpcm.med_predictor|sample_datab_2_1_cout_cin_8|Cin => macro_inst|main|dpcm.med_predictor|sample_datab_2_1_cout_cin_8|LutOut \n        5.732    1.213   RR macro_inst|main|dpcm.med_predictor|sample_datab_2_1_cout_cin_8|LutOut => macro_inst|main|dpcm.med_predictor|s0[3]_reg|D E"
+      },
+      "other": {
+        "header": "Setup from macro_inst|main|entropy|rice|zigzag[2]_reg to macro_inst|main|entropy|rice|codeword[15]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.807",
+        "slack_ns": 1.091,
+        "data_path": "1.172    0.235   RF macro_inst|main|entropy|rice|zigzag[2]_reg|Clk => macro_inst|main|entropy|rice|zigzag[2]_reg|Q D\n        2.427    1.255   FF macro_inst|main|entropy|rice|zigzag[2]_reg|Q => macro_inst|main|ahb_ctrl.ram_snapshot[2]_reg|B \n        2.877    0.450   FF macro_inst|main|ahb_ctrl.ram_snapshot[2]_reg|B => macro_inst|main|ahb_ctrl.ram_snapshot[2]_reg|Cout \n        2.877    0.000   FF macro_inst|main|ahb_ctrl.ram_snapshot[2]_reg|Cout => macro_inst|main|ahb_ctrl.ram_snapshot[32]_reg|Cin \n        2.970    0.093   FF macro_inst|main|ahb_ctrl.ram_snapshot[32]_reg|Cin => macro_inst|main|ahb_ctrl.ram_snapshot[32]_reg|Cout \n        2.970    0.000   FF macro_inst|main|ahb_ctrl.ram_snapshot[32]_reg|Cout => macro_inst|main|ahb_ctrl.ram_snapshot[34]_reg|Cin \n        3.063    0.093   FF macro_inst|main|ahb_ctrl.ram_snapshot[34]_reg|Cin => macro_inst|main|ahb_ctrl.ram_snapshot[34]_reg|Cout \n        3.063    0.000   FF macro_inst|main|ahb_ctrl.ram_snapshot[34]_reg|Cout => macro_inst|main|ahb_ctrl.ram_snapshot[11]_reg|Cin \n        3.156    0.093   FF macro_inst|main|ahb_ctrl.ram_snapshot[11]_reg|Cin => macro_inst|main|ahb_ctrl.ram_snapshot[11]_reg|Cout \n        3.156    0.000   FF macro_inst|main|ahb_ctrl.ram_snapshot[11]_reg|Cout => macro_inst|main|dpcm.dpcm_quant|sel_chain[1][0]_reg|Cin \n        3.249    0.093   FF macro_inst|main|dpcm.dpcm_quant|sel_chain[1][0]_reg|Cin => macro_inst|main|dpcm.dpcm_quant|sel_chain[1][0]_reg|Cout \n        3.249    0.000   FF macro_inst|main|dpcm.dpcm_quant|sel_chain[1][0]_reg|Cout => macro_inst|main|entropy|packer|ingress0[5]_reg|Cin \n        3.673    0.424   FF macro_inst|main|entropy|packer|ingress0[5]_reg|Cin => macro_inst|main|entropy|packer|ingress0[5]_reg|LutOut \n        5.873    2.200   FF macro_inst|main|entropy|packer|ingress0[5]_reg|LutOut =>         syncreset_ctrl_X10010_Y10004|Din \n        5.903    0.030   FF         syncreset_ctrl_X10010_Y10004|Din =>        syncreset_ctrl_X10010_Y10004|Dout \n        5.903    0.000   FF        syncreset_ctrl_X10010_Y10004|Dout => macro_inst|main|entropy|rice|codeword[15]_reg|SyncReset E"
+      }
+    },
+    "worst_real_control_pin_path": {
+      "header": "Setup from macro_inst|main|entropy|packer|s2[2]_reg to clken_ctrl_X10011_Y10004_N0, clock pll_inst|clkout0, constraint 6.250, skew -0.332, data 4.386",
+      "slack_ns": 1.014,
+      "data_path": "1.172    0.235   RF macro_inst|main|entropy|packer|s2[2]_reg|Clk => macro_inst|main|entropy|packer|s2[2]_reg|Q D\n        2.923    1.751   FF macro_inst|main|entropy|packer|s2[2]_reg|Q => macro_inst|main|entropy|packer|packed_out[0]_reg|D \n        3.031    0.108   FF macro_inst|main|entropy|packer|packed_out[0]_reg|D => macro_inst|main|entropy|packer|packed_out[0]_reg|LutOut \n        5.761    2.730   FF macro_inst|main|entropy|packer|packed_out[0]_reg|LutOut =>        clken_ctrl_X10011_Y10004_N0|ClkEn E"
+    },
+    "ram_clock_to_out_arcs_ns": {
+      "quant_ROM": [
+        3.24
+      ],
+      "bitpacker_ROM": [
+        1.006
+      ],
+      "linebuf_RAM": [
+        3.373
+      ],
+      "AHB_RAM": [
+        3.24
+      ]
+    },
+    "user_coverage_percent": 97.8
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "full_regression_pass": true,
+  "main_phases": [
+    0,
+    1,
+    2
+  ],
+  "frames_per_camera_per_phase": 2,
+  "words": [
+    20146,
+    19814,
+    19886
+  ],
+  "linebuf_writeback_clocks": 10,
+  "regression_sha256": "1B48C25A25D3E2EFE719CDDD13930234D1BA69E450C6C76EC37D36F715812EDF",
+  "firmware_release_build_pass": true,
+  "qualified_flat_equivalence": {
+    "qualified_sv2v_output_identical": true,
+    "normalized_flat_sha256": "C40D6D9275F9E0CE998854DB0CA5118415B08A050BC77B1E66688C318D025E1D",
+    "current_source_hashes": {
+      "common.sv": "4E43F324964B560082E8D9846A66389DFD35B0EA3EDE82F621252AB5A603E841",
+      "sdp8x1024.sv": "7E4BD5F64975971642F1A3968D8738C2D170F1D36E685145994C3D42A6063BF3",
+      "dvp.sv": "30571614E8926208084DBD99B0A4720695AC3BC3DA1065FBC5E05AB35942278A",
+      "spatial_dpcm.sv": "0FA85134B2988A24745EFEA2FF3D5E15121C82324626C8A77D4EBB575314894F",
+      "rice.sv": "F7E585B86058442D9505D8DB1BD994A64846E32C63AD50EF67E16B0AF39DF5EC",
+      "bitpacker.sv": "7DFED98232B3555CDBEA4F3B1D325C82E1FD96122A3F9CE93F2C3D0304658924",
+      "ahb_mem16_pipeline.sv": "F4B69E9C3EA29451F5E8ACBFBBF603D14527E62CCF19E2C53DFF1D1E5C499222",
+      "main.sv": "1A4285DDF09485D285573895946F0ECE381244B73FFFD89EDE11E9CC88B503E0"
+    },
+    "change": "Trailing whitespace and line endings only; no clock, BRAM or physical design change."
+  }
+}
