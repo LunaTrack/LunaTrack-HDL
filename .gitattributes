@@ -1,0 +1,10 @@
+# Imported 3D assets are required dependencies; preserve bytes and suppress huge text diffs.
+eda/**/*.step -text -diff
+eda/**/*.wrl -text -diff
+
+# Markdown hard breaks and preserved native-rule comments may end in spaces.
+*.md whitespace=-blank-at-eol
+eda/**/*.kicad_dru whitespace=-blank-at-eol
+
+# Keep KiCad native source bytes intact across Windows checkouts.
+eda/**/*.kicad_* -text whitespace=cr-at-eol,-blank-at-eol

@@ -50,3 +50,23 @@ pinmap_backup_*.json
 c5/sdkconfig
 c5/sdkconfig.old
 c5/managed_components/
+
+# KiCad local state, automatic backups and generated manufacturing exports
+eda/**/.history/
+eda/**/.history_trim/
+eda/**/*-backups/
+eda/**/gbr/
+eda/**/*.kicad_prl
+eda/**/*.bak
+eda/**/*.lck
+eda/**/~*
+eda/**/*.pdf
+eda/**/bom.csv
+eda/merged_bom.csv
+
+# Analysis intermediates; retain review text, scripts and latest closure metrics
+eda/analysis/**
+!eda/analysis/**/
+!eda/analysis/**/*.md
+!eda/analysis/**/*.py
+!eda/analysis/routing_fpc_closure_20260926/**/*.json

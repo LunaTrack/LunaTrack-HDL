@@ -1,0 +1,1246 @@
+[
+  {
+    "file": "fpc_recv_pcb-B_Cu.gbl",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 307,
+    "new_objects": 307,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-B_Mask.gbs",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 55,
+    "new_objects": 55,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-B_Paste.gbp",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 52,
+    "new_objects": 52,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-B_Silkscreen.gbo",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 331,
+    "new_objects": 331,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-Edge_Cuts.gm1",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 4,
+    "new_objects": 4,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-F_Cu.gtl",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 192,
+    "new_objects": 192,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-F_Mask.gts",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 30,
+    "new_objects": 30,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-F_Paste.gtp",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 30,
+    "new_objects": 30,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-F_Silkscreen.gto",
+    "matches": false,
+    "aperture_macros_match": true,
+    "old_objects": 102,
+    "new_objects": 92,
+    "removed": [
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            56089291,
+            -47451299,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            56089291,
+            -47508702,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56073033,
+            -47533033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48613033,
+            -54993033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48588701,
+            -55009291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48531299,
+            -55009291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -54968701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -54911299,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48506967,
+            -54886967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            55966967,
+            -47426967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            55991298,
+            -47410709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56048701,
+            -47410709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56089291,
+            -47451299,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ],
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            56629291,
+            -54411299,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            56629291,
+            -54468701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56613033,
+            -54493033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56284502,
+            -54821564,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56260170,
+            -54837822,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56202768,
+            -54837822,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56162178,
+            -54797232,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56162178,
+            -54739830,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56178436,
+            -54715498,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56506967,
+            -54386967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56531299,
+            -54370709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56588701,
+            -54370709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56629291,
+            -54411299,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ],
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            56629291,
+            -48411298,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            56629291,
+            -48468701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56613033,
+            -48493033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            50398032,
+            -54708034,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            50373700,
+            -54724292,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            50316298,
+            -54724292,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            50275708,
+            -54683702,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            50275708,
+            -54626300,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            50291966,
+            -54601968,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56506967,
+            -48386967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56531299,
+            -48370709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56588702,
+            -48370709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56629291,
+            -48411298,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ],
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            56629291,
+            -49911299,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            56629291,
+            -49968702,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56613033,
+            -49993033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51898032,
+            -54708034,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51873700,
+            -54724292,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51816298,
+            -54724292,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51775708,
+            -54683702,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51775708,
+            -54626300,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51791966,
+            -54601968,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56506967,
+            -49886967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56531298,
+            -49870709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56588701,
+            -49870709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56629291,
+            -49911299,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ],
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            56629291,
+            -51411299,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            56629291,
+            -51468701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56613033,
+            -51493033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            53398032,
+            -54708034,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            53373700,
+            -54724292,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            53316298,
+            -54724292,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            53275708,
+            -54683702,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            53275708,
+            -54626300,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            53291966,
+            -54601968,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56506967,
+            -51386967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56531299,
+            -51370709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56588701,
+            -51370709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56629291,
+            -51411299,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ],
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            56629291,
+            -52911298,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            56629291,
+            -52968701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56613033,
+            -52993033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54898032,
+            -54708034,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54873700,
+            -54724292,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54816298,
+            -54724292,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54775708,
+            -54683702,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54775708,
+            -54626300,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54791966,
+            -54601968,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56506967,
+            -52886967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56531299,
+            -52870709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56588702,
+            -52870709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            56629291,
+            -52911298,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ],
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            54589291,
+            -47451298,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            54589291,
+            -47508701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54573033,
+            -47533033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48613033,
+            -53493033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48588701,
+            -53509291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48531299,
+            -53509291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -53468701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -53411299,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48506967,
+            -53386967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54466967,
+            -47426967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54491299,
+            -47410709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54548702,
+            -47410709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            54589291,
+            -47451298,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ],
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            53089290,
+            -47451299,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            53089290,
+            -47508702,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            53073033,
+            -47533033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48613033,
+            -51993033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48588701,
+            -52009291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48531299,
+            -52009291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -51968701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -51911299,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48506967,
+            -51886967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            52966967,
+            -47426967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            52991298,
+            -47410710,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            53048701,
+            -47410710,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            53089290,
+            -47451299,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ],
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            51589291,
+            -47451299,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            51589291,
+            -47508702,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51573033,
+            -47533033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48613033,
+            -50493033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48588701,
+            -50509291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48531299,
+            -50509291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -50468701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -50411299,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48506967,
+            -50386967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51466967,
+            -47426967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51491298,
+            -47410709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51548701,
+            -47410709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            51589291,
+            -47451299,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ],
+      [
+        "region",
+        "D",
+        [
+          [
+            "G01",
+            50089291,
+            -47451298,
+            null,
+            null,
+            "2"
+          ],
+          [
+            "G01",
+            50089291,
+            -47508701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            50073033,
+            -47533033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48613033,
+            -48993033,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48588701,
+            -49009291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48531299,
+            -49009291,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -48968701,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48490709,
+            -48911299,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            48506967,
+            -48886967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            49966967,
+            -47426967,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            49991299,
+            -47410709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            50048702,
+            -47410709,
+            null,
+            null,
+            "1"
+          ],
+          [
+            "G01",
+            50089291,
+            -47451298,
+            null,
+            null,
+            "1"
+          ]
+        ]
+      ]
+    ],
+    "added": [],
+    "removed_count": 10,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-In1_Cu.g1",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 29,
+    "new_objects": 29,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  },
+  {
+    "file": "fpc_recv_pcb-In2_Cu.g2",
+    "matches": true,
+    "aperture_macros_match": true,
+    "old_objects": 29,
+    "new_objects": 29,
+    "removed": [],
+    "added": [],
+    "removed_count": 0,
+    "added_count": 0,
+    "unsupported_old": [],
+    "unsupported_new": []
+  }
+]

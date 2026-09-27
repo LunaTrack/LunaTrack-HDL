@@ -1,0 +1,94 @@
+{
+  "main": {
+    "saved_gerbers_all_match": false,
+    "physical_gerbers_all_match": true,
+    "front_silk_difference": {
+      "removed": 10,
+      "added": 0,
+      "all_within_source_hatch_rectangle": true
+    },
+    "drills_all_match": true,
+    "zip_complete_current": true,
+    "drc": {
+      "error:copper_edge_clearance": 4,
+      "warning:silk_edge_clearance": 4,
+      "warning:text_height": 16,
+      "warning:text_thickness": 1
+    },
+    "parity": [
+      {
+        "description": "Value (U3) doesn't match symbol value (~)",
+        "items": [
+          {
+            "description": "Footprint U3",
+            "pos": {
+              "x": 27.178,
+              "y": 155.448
+            },
+            "uuid": "ba3fb51e-3dc1-4823-b230-7b9f5ba135ec"
+          }
+        ],
+        "severity": "warning",
+        "type": "footprint_symbol_mismatch"
+      }
+    ],
+    "unconnected": [],
+    "pad_consistency": {
+      "checked": 593,
+      "mismatches": [],
+      "missing": []
+    },
+    "offboard": [],
+    "c1_lcsc": "C19103847",
+    "changed_net_length_summaries": []
+  },
+  "fpc": {
+    "saved_gerbers_all_match": false,
+    "physical_gerbers_all_match": true,
+    "front_silk_difference": {
+      "removed": 10,
+      "added": 0,
+      "all_within_source_hatch_rectangle": true
+    },
+    "drills_all_match": true,
+    "zip_complete_current": true,
+    "drc": {
+      "warning:silk_overlap": 21,
+      "warning:silk_over_copper": 1
+    },
+    "parity": [],
+    "unconnected": [],
+    "pad_consistency": {
+      "checked": 84,
+      "mismatches": [],
+      "missing": []
+    },
+    "offboard": [
+      "U1",
+      "U2",
+      "U3",
+      "U4"
+    ],
+    "c1_lcsc": "C380328",
+    "changed_net_length_summaries": [
+      "Net-(FPC3-Pad9)",
+      "GND",
+      "Net-(FPC3-Pad11)",
+      "/D6",
+      "/D1"
+    ],
+    "d1_reference": [
+      {
+        "layer": "B.Cu",
+        "gnd_pct": 89.05,
+        "max_segment_gap_mm": 0.3742
+      },
+      {
+        "layer": "F.Cu",
+        "gnd_pct": 63.46,
+        "max_segment_gap_mm": 0.8686
+      }
+    ]
+  },
+  "sources_unchanged": true
+}

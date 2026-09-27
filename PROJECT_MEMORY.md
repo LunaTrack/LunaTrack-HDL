@@ -2,11 +2,13 @@
 
 ## Repository integration and source cleanup — 2026-09-27
 
-PC/C5/protocol and AG32 transport/XCLK/assertion changes are committed separately on main, then synchronized into experimental/serialized_pipeline before the shared RTL commit. EDA sources and hardware documents will be committed on a branch from the integrated main and merged back; generated EDA artifacts remain local and ignored.
+PC/C5/protocol and AG32 transport/XCLK/assertion changes are committed separately on main, then synchronized into experimental/serialized_pipeline before the shared RTL commit. EDA sources and hardware documents are maintained on a branch from the integrated main and merged back; generated EDA artifacts remain local and ignored.
 
 Compact timing evidence is tracked under docs/verification/serialized_pipeline_20260927. The commit cleanup removes trailing whitespace/normalizes line endings in spatial_dpcm.sv; complete sv2v output is byte-identical after newline normalization to the qualified mapping input (rtl_equivalence.json). The retained fit results remain evidence for the unchanged design; no new physical optimization, fit, bitstream promotion or flashing is part of this integration.
 
 The existing main entry point intentionally leaves Transport_Init/Transport_Poll disabled; integration preserves that user-authored state. Portable C5/PC tests and an AG32 SDK build do not establish hardware transport bring-up.
+
+Integration validation: the full shared RTL regression passed all three MAIN phase modes (two frames/camera), retaining the 10-clock linebuffer read/write limit. Node, portable C5 C, and Rust protocol tests passed; AG32 debug and release builds passed. EDA source/library/model bytes are preserved, the two FPC library tables use relative paths, and both schematic and PCB native-parser checks pass. See eda/VERSION_CONTROL.md and eda/version_control_checks.json for the source/generated-artifact boundary. Worktree retirement and final original-checkout reconciliation are recorded locally under logic/build/clever_pipeline_20260927/integration_20260927.
 
 ## Active shared RTL pipeline - 2026-09-26
 
