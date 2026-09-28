@@ -11,7 +11,7 @@
 
 **Disposition: finish the electrical and layout items below before ordering. Keep six layers; a four-layer redesign is not warranted by this review.** The board is internally connected and the checked main IC mappings have no identified pin-swap defect. It is not yet a qualified fabrication/assembly release. The most important work is eye-driver shutdown, capacitor qualification, camera voltage domains, reference-plane continuity, and recovery access.
 
-This report supersedes the interim chat summary. No schematic, PCB, project settings, or RTL were edited. Generated files are review evidence only. The reviewed working tree is dirty; commit `87ad43c150c01370ce544a23bcb7761063c5d074` alone does not identify this design. Source SHA-256 hashes are in [final_checks.json](final_checks.json).
+This report supersedes the interim chat summary. No schematic, PCB, project settings, or RTL were edited. Generated files are review evidence only. The reviewed working tree is dirty; commit `87ad43c150c01370ce544a23bcb7761063c5d074` alone does not identify this design. Source SHA-256 hashes are in local archived `final_checks.json`.
 
 ## Accepted design context
 
@@ -59,7 +59,7 @@ With **assumed**, not measured, values of 5.25 V, 0.20 V and four 1.20 V LED dro
 
 LN2115 has 20/22.5/25 V minimum/typical/maximum OVP thresholds. An unplugged eye assembly can drive the output to OVP even though normal four-LED voltage is much lower. A 6.3 V or 10 V capacitor chosen merely because the normal string is low voltage is inappropriate at that node. A 35/50 V class is a starting point for voltage margin, not a selected replacement; effective capacitance and package feasibility still need vendor curves. Nominal 10.1 µF does not demonstrate >10 µF after tolerances and bias.
 
-Source: [LN2115 manufacturer sheet, pp3 and 5](https://wmsc.lcsc.com/wmsc/upload/file/pdf/v2/lcsc/2204251600_NATLINEAR-LN2115B025MR-G_C3007994.pdf). Calculations: [final_checks.py](final_checks.py). Detailed scope: [power_review.md](power_review.md).
+Source: [LN2115 manufacturer sheet, pp3 and 5](https://wmsc.lcsc.com/wmsc/upload/file/pdf/v2/lcsc/2204251600_NATLINEAR-LN2115B025MR-G_C3007994.pdf). Calculations are in local archived `final_checks.py`. Detailed scope: [power_review.md](power_review.md).
 
 ## Six-layer layout and signal review
 
@@ -74,7 +74,7 @@ Source: [LN2115 manufacturer sheet, pp3 and 5](https://wmsc.lcsc.com/wmsc/upload
 
 Outer signals have nearby ground at the recorded 0.10 mm dielectric spacing. The internal L4 routes are much closer to split L3 power than to L5 ground. L5 still contributes a return path: these signals are not electrically disconnected. The problem is reference changes and current detours. Adding GND vias alone does not remove a split power reference under a long internal segment.
 
-![Native signal routes over nearby power copper](return_paths.png)
+Native signal routes over nearby power copper are shown in local archived `return_paths.png`.
 
 The native measurements show a QIO SCK transition at (79.3777,154.0764) mm with the nearest GND via 8.342 mm away. This is nearest-via geometry, not a computed return-loop inductance. PCLK0 crossings also warrant cleanup. Avoid adding length-matching serpentines merely to equalize three independent camera clocks; prioritize reference continuity, clock/data timing and the actual cable.
 

@@ -51,7 +51,7 @@ Illustrative charge scale, not a regulator simulation: supplying 10 mA from 44 �
 
 ## CE PWM is not a fully specified combined-switch dimming interface
 
-The cached [LN2115 manufacturer sheet, p5](../full_review_20260912/sources/LN2115B025MR-G.pdf) describes CE PWM using VFB = duty × 250 mV, supports up to 100 kHz in its described application, and calls for output capacitance greater than 10 µF. It does not characterize this added external series switch, its timing relative to CE, or loop-state behavior across short pulses. The reference curves use 10 µF, not this unqualified 44 µF implementation.
+The cached local `LN2115B025MR-G.pdf` manufacturer sheet, p5, describes CE PWM using VFB = duty × 250 mV, supports up to 100 kHz in its described application, and calls for output capacitance greater than 10 µF. It does not characterize this added external series switch, its timing relative to CE, or loop-state behavior across short pulses. The reference curves use 10 µF, not this unqualified 44 µF implementation.
 
 Do not automatically assume either perfect 10 mA rectangular pulses or a duty-squared brightness law. At some frequencies the converter/reference and feedback respond to average quantities; at slower operation restart/settling can dominate. The available sheet does not give enough loop detail to settle that analytically. Requested frequency and minimum duty were asked in this session but not yet supplied when this report was written.
 

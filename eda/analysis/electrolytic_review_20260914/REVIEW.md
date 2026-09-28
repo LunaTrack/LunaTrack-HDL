@@ -56,7 +56,7 @@ SCK, IO0 and CSN. The CSN route partly follows the resulting slot.
 
 Representative affected locations: SCK near (86.2,149.1), IO0 near
 (82.6,149.3), CSN near (81.3,149.3) mm. See
-[annotated crossing](qio_crossing.png), `qio_underlying_tracks.json` and `geometry.json`.
+ local `qio_crossing.png`, `qio_underlying_tracks.json` and `geometry.json` from the analysis archive.
 
 Reroute this LED power connection away from the QIO reference corridor, preferably
 using an outer-layer path if available. Restore continuous In2.Cu GND below the

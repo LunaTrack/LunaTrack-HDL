@@ -16,7 +16,7 @@ No source PCB, schematic, project, design-rule, library, Gerber, or FPGA file wa
 
 | ID | Severity / confidence | Finding and action | Evidence |
 |---|---|---|---|
-| FPC-R01 | Warning; deterministic geometry, impact inferred | `/D1` on B.Cu follows the bottom edge for 4.487648 mm outside the filled In2 GND plane. Move this segment inward, preferably about 0.3–0.5 mm if surrounding clearance permits. | `fpc/routing_geometry.json`; `fpc/D1_reference_gap.png`; native refill |
+ | FPC-R01 | Warning; deterministic geometry, impact inferred | `/D1` on B.Cu follows the bottom edge for 4.487648 mm outside the filled In2 GND plane. Move this segment inward, preferably about 0.3–0.5 mm if surrounding clearance permits. | `fpc/routing_geometry.json`; local `fpc/D1_reference_gap.png`; native refill |
 | FPC-M01 | Release correction; deterministic comparison | Existing `eda/fpc_recv_pcb/gbr/` differs from a fresh export of the saved receiver PCB on all four copper layers and several manufacturing layers. Regenerate all Gerbers/drills together after final edits. | `fpc/gerber_semantic_comparison.json`; review-only `fpc/gerbers_current/` |
 | FPC-D01 | Metadata cleanup; native-file verified | Receiver C1 PCB LCSC field still says C7501158 while schematic/BOM selects C380328. C1's nominal value remains 1 uF; the physical package/net mapping matches. Refresh the field to avoid sourcing a 100 nF part from stale PCB metadata. | `fpc/drc.json` schematic parity; `fpc/schematic.json`; receiver `bom.csv` |
 | FPC-C01 | Assembly check; drawing-supported inference | Use the intended opposite-face B-type cables and verify main power pin 4 reaches receiver pin 7, and main pin 10 reaches receiver pin 1. These are the required reversed maps. | `CABLE_PINMAP.md`; `cable_mapping.json`; manufacturer connector drawings |
@@ -29,7 +29,7 @@ Moving the track inward preserves the existing plane-edge rule and avoids introd
 
 Other small red gaps around signal vias in the images mainly arise from the receiver's 0.5 mm zone-to-signal clearance. Those antipads are distinct from this long edge segment. `/D1` currently has 46.27% centerline GND coverage on its 12.68 mm B.Cu portion; most of the concerning loss comes from this bottom-edge run. That percentage is diagnostic geometry, not an SI pass/fail score.
 
-![Receiver D1 over In2 GND](fpc/D1_reference_gap.png)
+Receiver D1 over In2 GND is shown in local archived `fpc/D1_reference_gap.png`.
 
 ## Current source and native checks
 
