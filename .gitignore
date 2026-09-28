@@ -64,12 +64,14 @@ eda/**/*.pdf
 eda/**/bom.csv
 eda/merged_bom.csv
 
-# Analysis intermediates; retain review text, scripts and latest closure metrics
+# Local EDA analysis snapshots; retain review Markdown only
 eda/analysis/**
 !eda/analysis/**/
 !eda/analysis/**/*.md
-!eda/analysis/**/*.py
-!eda/analysis/routing_fpc_closure_20260926/**/*.json
+
+# Local analysis archives and their manifests; archive tools remain tracked
+eda/archive/*.tar.xz
+eda/archive/*.tar.xz.manifest.json
 
 # Directory exclusions must follow the analysis-directory allow rules.
 eda/**/.history/

@@ -1,7 +1,7 @@
 # EDA version control
 
-Track the native main/FPC projects, rules, local symbols/footprints/3D models, library tables, design decisions, review Markdown, analysis scripts and latest closure JSON. FPC libraries resolve through ${KIPRJMOD}/.. so a worktree needs no absolute checkout path.
+Track the native main/FPC projects, rules, local symbols/footprints/3D models, library tables, design decisions and review Markdown. FPC libraries resolve through ${KIPRJMOD}/.. so a worktree needs no absolute checkout path.
 
 History trees (including nested Git copies), automatic backups, personal KiCad settings, Gerber/drill exports, schematic PDFs and generated BOM CSVs remain local and ignored. Generate the two BOM CSV inputs before using merge_boms.py; the script is tracked. Do not delete the ignored artifacts as part of staging.
 
-Analysis files omitted from Git are listed with sizes and SHA-256 in analysis_artifacts.json. Review links to those artifacts require the retained local data or regeneration; a clone includes summaries and latest closure metrics, not every historical source snapshot. The existing routing/fabrication verdict is historical evidence, not a new electrical or fabrication review.
+Analysis inputs, scripts, generated results, datasheets and source snapshots are local working data. They are packed with `archive/pack_analysis.ps1` into a timestamped XZ/LZMA2 archive and restored with `archive/unpack_analysis.ps1`; the latter selects the newest archive when no path is supplied and asks for confirmation before extraction. Archive files and manifests remain ignored. Review Markdown is the only content from `analysis/` intentionally tracked, so a clone contains the conclusions but not the private or bulky evidence inputs. The existing routing/fabrication verdict is historical evidence, not a new electrical or fabrication review.
