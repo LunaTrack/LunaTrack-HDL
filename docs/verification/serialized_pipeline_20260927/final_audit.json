@@ -56,7 +56,7 @@
     },
     "NetlistVerified": true,
     "BinarySha256": "BE31ED23BBDA6785A1A2230A6B15FB39F4E4CCCF8410BF61C39576DE35C40E7E",
-    "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_fixed_a_20260927\\seed777_basic_default_timing_highest"
+    "ResultDirectory": "logic/build/timing_batch_clever_pipeline_fixed_a_20260927\\seed777_basic_default_timing_highest"
   },
   "source_hashes": {
     "ahb_mem16_pipeline.sv": "F4B69E9C3EA29451F5E8ACBFBBF603D14527E62CCF19E2C53DFF1D1E5C499222",

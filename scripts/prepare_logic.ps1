@@ -1,6 +1,9 @@
+param([string]$PioPath = '')
 $ErrorActionPreference = 'Stop'
 $workspaceDir = Split-Path -Parent $PSScriptRoot
-$pio = 'C:\Users\user\.platformio\penv\Scripts\pio.exe'
+. (Join-Path $PSScriptRoot 'resolve_tool.ps1')
+$PioPath = Resolve-ExternalToolPath -Path $PioPath -EnvironmentVariable 'PLATFORMIO_PIO' -CommandNames @('pio.exe', 'pio') -DisplayName 'PlatformIO pio'
+$pio = $PioPath
 & $pio run -e debug -t prelogic --project-dir $workspaceDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

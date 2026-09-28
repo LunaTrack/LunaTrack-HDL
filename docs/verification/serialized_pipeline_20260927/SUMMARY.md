@@ -28,7 +28,7 @@
 - SYSCLK Fmax 184.230 MHz, setup +0.822 ns, hold +0.285 ns.
 - 1541/2112 physical slices (72.96%). 모든 PCLK14 MHz 제약 통과. BUSCLK는 제거되어 보고서에 없다.
 - native exit0, tool errors0, final routing overflow/conflict0/0. 저장된 PASS 바이너리와 최종 netlist hash를 검증했다.
-- Binary: D:\_esp32\facial_v2_hdl\logic\build\timing_batch_clever_pipeline_fixed_a_20260927\seed777_basic_default_timing_highest/board.bin
+- Binary: `logic/build/timing_batch_clever_pipeline_fixed_a_20260927/seed777_basic_default_timing_highest/board.bin`
 - SHA256: BE31ED23BBDA6785A1A2230A6B15FB39F4E4CCCF8410BF61C39576DE35C40E7E
 - VQM SHA256: D8B740A56A64DB48E104236355A19144465535A5D6D3B286361E57354C044CD1
 - User timing coverage: 97.9%. Qualification은 이 제약 coverage 안에서의 판정이다.
