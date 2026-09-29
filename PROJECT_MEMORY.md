@@ -66,6 +66,15 @@ no production RTL changes are made. Use `scripts/run_headless_test.ps1`,
 `scripts/fit_headless_logic.ps1` for this image. The MCU production debug and
 release builds, plus the direct-component `bench` environment, all pass.
 
+`scripts/promote_timing_binary.ps1` supports both the original timing-batch
+mode and standalone fit mode. For the headless image, first run
+`scripts/promote_timing_binary.ps1 -FitDirectory logic/build/headless_test_fit -ValidateOnly`; this checks `fit_config.json`, the AGM run summary,
+`alta_db/fmax.rpt`, SYSCLK Fmax >=160 MHz, nonnegative SYSCLK setup/hold slack,
+and `board.bin` while skipping camera PCLK qualification. Add `-Force` only
+when the qualified test image is intentionally being copied to the production
+`logic/` artifacts. The validation was run without changing the production
+`logic/board.bin` hash.
+
 ## Active shared RTL pipeline - 2026-09-26
 
 This section supersedes the older per-camera RTL architecture below; older timing results remain historical.
@@ -357,7 +366,7 @@ AGM behavior discovered:
 - `scripts/fit_seed.ps1 -Seed N [-ResultTag tag] [-Retry N]`: isolated deterministic seed trial written under `logic/build/seed_N[_tag]/`; it defaults to retry 1 and forwards the result directory using Tcl-safe path separators.
 - `scripts/fit_seed_affinity.cmd seed result_dir retry affinity_mask`: Windows affinity-controlled fit wrapper; the affinity mask defaults to `1` if omitted.
 - `scripts/fit_timing_batch.ps1`: controlled stochastic timing search based on `logic/af_batch.tcl`; launches explicit seed/setting configurations concurrently, defaults to three jobs with no affinity restriction, isolates each result, and writes a CSV summary.
-- `scripts/promote_timing_binary.ps1`: validates batch `fmax.rpt` files, selects the passing candidate with the strongest worst-clock margin, and copies `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` into `logic/`; writes ignored provenance to `logic/board.bin.source.json`.
+- `scripts/promote_timing_binary.ps1`: validates timing-batch candidates or a standalone fit (`-FitDirectory`), selects/checks SYSCLK timing, and copies `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` into `logic/`; `-ValidateOnly` performs the checks without mutation and the script writes ignored provenance to `logic/board.bin.source.json` after promotion.
 - `scripts/simulate.ps1`: simulation wrapper.
 - `scripts/run_regression.ps1`: full functional regression.
 - `scripts/build_and_test.ps1`: prepare -> map -> fit -> simulation.
