@@ -30,6 +30,42 @@ planned feature-to-main integration unless the user explicitly requests it;
 the merge commit keeps the feature boundary visible for later review and
 recovery.
 
+## Headless AG32 bring-up image — 2026-09-29
+
+Branch `feature/headless-test` adds a test-only FPGA image and a separate AG32
+bench firmware for the period before cameras, C5 and the interconnect PCB are
+available. The test wrapper reuses the generated production `logic/board.v`
+pin/MCU wiring but replaces only the `facial_v2` implementation. It bypasses
+DVP/DPCM/Rice/bit-packing, synchronizes a GPIO-driven `cam_stabilized` input,
+generates three deterministic 1,400-byte streams using small LFSRs, and
+writes them through the existing AHB SRAM pipeline. GPIO4/GPIO9 toggles expose
+chunk/frame events to the MCU; the bench reads marker words from the normal
+SRAM window.
+
+The test image exposes one read-only XCLK diagnostic register through the
+AG32-selected `0x60000000` mem_ahb window. Its response captures registered
+HRDATA and holds HREADYOUT high, following the supplied AG32 no-wait example.
+Because this image has exactly one diagnostic register and the AG32 decoder
+has already selected the FPGA window, it intentionally performs no local
+address comparison. This test-only assumption must not be copied into a
+multi-register production peripheral.
+
+Headless verification on 2026-09-29: host simulation passed XCLK period read,
+cam_stabilized gating, three streams, sixteen chunks per stream, SRAM marker
+checks and one frame event per stream. Prepare and mapping passed. Seed 777,
+retry 1 fit completed with 490 LUTs, 438 registers and one block RAM; final
+post-route SYSCLK Fmax was 178.763 MHz with setup +0.656 ns and hold +0.615 ns.
+The decompressed `logic/build/headless_test_fit/alta_db/setup.rpt.gz` shows the
+worst path inside `xclk_monitor`, not on the MCU AHB diagnostic path. The
+generated test `board.bin` and batch remain under the ignored headless output
+directory; production `logic/board.bin` was not promoted or flashed.
+
+The production RTL regression is not part of headless-only verification when
+no production RTL changes are made. Use `scripts/run_headless_test.ps1`,
+`scripts/prepare_headless_logic.ps1`, `scripts/map_headless_logic.ps1` and
+`scripts/fit_headless_logic.ps1` for this image. The MCU production debug and
+release builds, plus the direct-component `bench` environment, all pass.
+
 ## Active shared RTL pipeline - 2026-09-26
 
 This section supersedes the older per-camera RTL architecture below; older timing results remain historical.
