@@ -6,6 +6,8 @@
 #include <system.h>
 #include <util.h>
 
+#include "assertions/assertion_handler.hpp"
+
 namespace ft::clock {
 namespace {
 
@@ -76,17 +78,37 @@ public:
     PllAccessGuard() = default;
 
     void open() {
+        // IMPORTANT: MUST switch to HSI clock before doing anything with FCB.
+        // FCB deactivation will kill the PLL and it will make debugger panic
+        SYS_SwitchHSIClock();
+
         PERIPHERAL_ENABLE(FCB, 0);
         FCB_DeActivate();
-        SYS_SwitchHSIClock();
+        
+        int safety_ctr = 0;
+
+        while (FCB_IsActive()) {
+            if (safety_ctr++ > 5000) PANIC("FCB Deactivation not successful");
+        }
+
         active_ = true;
     }
 
     ~PllAccessGuard() {
         if (!active_) return;
+        // IMPORTANT: MUST call FCB_Activate before enabling PLL
+        // FPGA is owns PLL and it controls and initializes PLL. If FCB is deactivated, PLL will never lock.
         FCB_Activate();
-        PERIPHERAL_DISABLE(FCB, 0);
+
+        int safety_ctr = 0;
+
+        while (!FCB_IsActive()) {
+            if (safety_ctr++ > 5000) PANIC("FCB Activation not successful");
+        }
+
+        // Now we can safely switch to HSE.
         SYS_SwitchPLLClock(board_hse_source());
+        PERIPHERAL_DISABLE(FCB, 0);
     }
 
 private:
@@ -161,6 +183,7 @@ XclkStatus configure_clkout4(std::uint32_t xclk_mhz) {
         (unsigned long long) divider,
         actual_xclk_mhz
     );
+
     return XclkStatus::OK;
 }
 
