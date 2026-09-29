@@ -35,13 +35,15 @@ param(
 
     [Parameter(Mandatory = $true)][string]$RegressionLog,
 
-    [string]$AgmToolPath = 'C:\Users\user\Desktop\AGM_MCU\pio\AgRV_pio\packages\tool-agrv_logic\bin\af_cmd.bat'
+    [string]$AgmToolPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 $workspaceDir = Split-Path -Parent $PSScriptRoot
 $logicDir = Join-Path $workspaceDir 'logic'
+. (Join-Path $PSScriptRoot 'resolve_tool.ps1')
+$AgmToolPath = Resolve-ExternalToolPath -Path $AgmToolPath -EnvironmentVariable 'AGM_TOOL_PATH' -CommandNames @('af_cmd.bat', 'af_cmd') -DisplayName 'AGM af_cmd'
 
 if ($BatchTag -and $BatchTag -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Invalid BatchTag' }
 
@@ -52,10 +54,6 @@ if ($BatchTag -eq '') {
 $resultRoot = Join-Path $workspaceDir ("logic/build/timing_batch_{0}" -f $BatchTag)
 if (Test-Path -LiteralPath $resultRoot) {
     throw "Batch result directory already exists: $resultRoot. Choose another -BatchTag."
-}
-
-if (-not (Test-Path -LiteralPath $AgmToolPath)) {
-    throw "AGM tool was not found: $AgmToolPath"
 }
 
 # Native AGM fitting forces FITTER to 'full'.  The useful exposed variations

@@ -37,7 +37,7 @@
       },
       "NetlistVerified": true,
       "BinarySha256": "5BA320C96E550769C4BC6BBF290F91308C747FD41CEF20F84690173C3F0A47F0",
-      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_ce_rom_review_outreg_20260927\\seed42_advanced_default",
+      "ResultDirectory": "logic/build/timing_batch_ce_rom_review_outreg_20260927\\seed42_advanced_default",
       "worst_path": "Setup from macro_inst|main|entropy|packer|ingress1[7]_reg to macro_inst|main|entropy|packer|mailbox[1].payload|q[0]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.975",
       "worst_family": "bitpacker_logic"
     },
@@ -72,7 +72,7 @@
       },
       "NetlistVerified": true,
       "BinarySha256": "5BA320C96E550769C4BC6BBF290F91308C747FD41CEF20F84690173C3F0A47F0",
-      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_ce_rom_review_outreg_20260927\\seed42_advanced_default",
+      "ResultDirectory": "logic/build/timing_batch_ce_rom_review_outreg_20260927\\seed42_advanced_default",
       "worst_path": "Setup from macro_inst|main|entropy|packer|ingress1[7]_reg to macro_inst|main|entropy|packer|mailbox[1].payload|q[0]_reg, clock pll_inst|clkout0, constraint 6.250, skew -0.053, data 4.975",
       "worst_family": "bitpacker_logic"
     },
@@ -126,7 +126,7 @@
       },
       "NetlistVerified": true,
       "BinarySha256": "F6C1769DE4AAA2518C350D0855D1F89A3F718144E94217B57A44A31C8294A728",
-      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_20260927\\seed777_basic_default_timing_highest",
+      "ResultDirectory": "logic/build/timing_batch_clever_pipeline_20260927\\seed777_basic_default_timing_highest",
       "worst_path": "Setup from rv32 to clken_ctrl_X10019_Y10005_N0, clock pll_inst|clkout0, constraint 6.250, skew 1.613, data 7.435",
       "worst_family": "other"
     },
@@ -161,7 +161,7 @@
       },
       "NetlistVerified": true,
       "BinarySha256": "F6C1769DE4AAA2518C350D0855D1F89A3F718144E94217B57A44A31C8294A728",
-      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_20260927\\seed777_basic_default_timing_highest",
+      "ResultDirectory": "logic/build/timing_batch_clever_pipeline_20260927\\seed777_basic_default_timing_highest",
       "worst_path": "Setup from rv32 to clken_ctrl_X10019_Y10005_N0, clock pll_inst|clkout0, constraint 6.250, skew 1.613, data 7.435",
       "worst_family": "other"
     },
@@ -212,7 +212,7 @@
       },
       "NetlistVerified": true,
       "BinarySha256": "BE31ED23BBDA6785A1A2230A6B15FB39F4E4CCCF8410BF61C39576DE35C40E7E",
-      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_fixed_a_20260927\\seed777_basic_default_timing_highest",
+      "ResultDirectory": "logic/build/timing_batch_clever_pipeline_fixed_a_20260927\\seed777_basic_default_timing_highest",
       "worst_path": "Setup from macro_inst|main|linebuf.mem.0.0|inst|ram_inst to macro_inst|main|dpcm.c[2][0]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.851",
       "worst_family": "linebuf_RAM"
     },
@@ -247,7 +247,7 @@
       },
       "NetlistVerified": true,
       "BinarySha256": "BE31ED23BBDA6785A1A2230A6B15FB39F4E4CCCF8410BF61C39576DE35C40E7E",
-      "ResultDirectory": "D:\\_esp32\\facial_v2_hdl\\logic\\build\\timing_batch_clever_pipeline_fixed_a_20260927\\seed777_basic_default_timing_highest",
+      "ResultDirectory": "logic/build/timing_batch_clever_pipeline_fixed_a_20260927\\seed777_basic_default_timing_highest",
       "worst_path": "Setup from macro_inst|main|linebuf.mem.0.0|inst|ram_inst to macro_inst|main|dpcm.c[2][0]_reg, clock pll_inst|clkout0, constraint 6.250, skew 0.108, data 4.851",
       "worst_family": "linebuf_RAM"
     },

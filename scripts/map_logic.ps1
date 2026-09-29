@@ -1,13 +1,16 @@
 param(
     [string]$OutputDir = '',
-    [string]$RtlDirectory = ''
+    [string]$RtlDirectory = '',
+    [string]$YosysPath = ''
 )
 $ErrorActionPreference = 'Stop'
 $workspaceDir = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'resolve_tool.ps1')
 $rtlDir = if ($RtlDirectory) { [IO.Path]::GetFullPath($RtlDirectory) } else { Join-Path $workspaceDir 'logic/rtl' }
 $logicDir = Join-Path $workspaceDir 'logic'
 $sv2v = Join-Path $workspaceDir 'tools/sv2v.exe'
-$yosys = 'C:\Users\user\Desktop\AGM_MCU\pio\AgRV_pio\packages\tool-agrv_logic\map\bin\yosys.exe'
+$YosysPath = Resolve-ExternalToolPath -Path $YosysPath -EnvironmentVariable 'YOSYS_PATH' -CommandNames @('yosys.exe', 'yosys') -DisplayName 'Yosys'
+$yosys = $YosysPath
 $utf8 = New-Object Text.UTF8Encoding($false)
 if (!$OutputDir) { $OutputDir = $logicDir }
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)

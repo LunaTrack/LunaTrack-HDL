@@ -10,9 +10,21 @@ set "RESULT_DIR=%~2"
 set "RETRY=%~3"
 set "AFFINITY=%~4"
 if "%AFFINITY%"=="" set "AFFINITY=1"
+set "AGM_TOOL=%AGM_TOOL_PATH%"
+if "%AGM_TOOL%"=="" set "AGM_TOOL=af_cmd.bat"
+if /I "%AGM_TOOL%"=="af_cmd.bat" (
+  where af_cmd.bat >nul 2>&1
+  if errorlevel 1 (
+    echo Set AGM_TOOL_PATH or add af_cmd.bat to PATH. 1>&2
+    exit /b 2
+  )
+) else if not exist "%AGM_TOOL%" (
+  echo AGM_TOOL_PATH does not point to an existing af_cmd executable. 1>&2
+  exit /b 2
+)
 
 pushd "%~dp0..\logic"
-start "" /wait /b /affinity %AFFINITY% C:\Users\user\Desktop\AGM_MCU\pio\AgRV_pio\packages\tool-agrv_logic\bin\af_cmd.bat ^
+start "" /wait /b /affinity %AFFINITY% "%AGM_TOOL%" ^
   -B --batch --mode NATIVE ^
   -X "set SEED %SEED%" ^
   -X "set RESULT_DIR %RESULT_DIR%" ^
