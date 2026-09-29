@@ -127,16 +127,20 @@ bool ProtocolCodec::validate_record(
     std::size_t record_bytes
 ) {
     if (record_bytes < k_transport_header_bytes) return false;
-    if (read_le16(record + 0U) != k_transport_magic ||
+    if (
+        read_le16(record + 0U) != k_transport_magic ||
         record[2] != k_transport_version ||
         record[3] >= k_transport_stream_count ||
-        (record[15] & (std::uint8_t) ~k_chunk_flags_valid) != 0U) {
+        (record[15] & (std::uint8_t) ~k_chunk_flags_valid) != 0U
+    ) {
         return false;
     }
 
     const std::uint16_t payload_bytes = read_le16(record + 12U);
-    if (payload_bytes != k_transport_chunk_bytes ||
-        record_bytes != k_transport_header_bytes + payload_bytes) {
+    if (
+        payload_bytes != k_transport_chunk_bytes ||
+        record_bytes != k_transport_header_bytes + payload_bytes
+    ) {
         return false;
     }
 
