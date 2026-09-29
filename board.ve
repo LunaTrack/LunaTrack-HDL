@@ -3,7 +3,7 @@ SYSCLK 160
 
 HSECLK 12
 
-# Camera XCLK output. The runtime divider remains controlled by src/example.c.
+# Camera XCLK output. The runtime divider remains controlled by src/main.cpp.
 # Only dvp0_xclk is bonded to the package; the PCB clock buffer fans out to
 # the three camera XCLK inputs.
 PLL_CLKOUT4 dvp0_xclk

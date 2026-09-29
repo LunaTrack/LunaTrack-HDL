@@ -32,7 +32,7 @@ boards are connected.
   as the input to a PCB clock buffer.  `dvp1_xclk` and `dvp2_xclk` are left
   unassigned in the FPGA package map; the external buffer fans the clock out
   to all three cameras.  There is no RTL XCLK fanout, and the runtime divider
-  control remains in `src/example.c`.
+  control remains in `src/main.cpp`.
 - Place the XCLK buffer close to PIN_88, use a short source trace into the
   buffer, and fan out its three outputs with a continuous ground reference and
   approximately matched lengths. Add footprints for output damping if the
