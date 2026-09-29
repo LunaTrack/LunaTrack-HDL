@@ -21,6 +21,15 @@ exceptions and RTTI disabled; SDK C sources remain framework-owned.
 
 Integration validation: the full shared RTL regression passed all three MAIN phase modes (two frames/camera), retaining the 10-clock linebuffer read/write limit. Node, portable C5 C, and Rust protocol tests passed; AG32 debug and release builds passed. EDA source/library/model bytes are preserved, the two FPC library tables use relative paths, and both schematic and PCB native-parser checks pass. See eda/VERSION_CONTROL.md and eda/version_control_checks.json for the source/generated-artifact boundary. Worktree retirement and final original-checkout reconciliation are recorded locally under logic/build/clever_pipeline_20260927/integration_20260927.
 
+### Repository merge policy
+
+Preserve feature branch topology in project history. Prefer an explicit
+non-fast-forward merge (`git merge --no-ff`) when integrating a feature branch
+into `main`, even when a fast-forward is possible. Do not use `--ff-only` for
+planned feature-to-main integration unless the user explicitly requests it;
+the merge commit keeps the feature boundary visible for later review and
+recovery.
+
 ## Active shared RTL pipeline - 2026-09-26
 
 This section supersedes the older per-camera RTL architecture below; older timing results remain historical.
