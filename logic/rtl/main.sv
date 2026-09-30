@@ -111,6 +111,6 @@ module MAIN(
     logic [2:0] cambuf_ints, cam_frame_end_ints;
     assign {cambuf_int2_in, cambuf_int1_in, cambuf_int0_in} = cambuf_ints;
     assign {cam_frame_end2_in, cam_frame_end1_in, cam_frame_end0_in} = cam_frame_end_ints;
-    AHB_MEM16_PIPELINE ahb_ctrl(.nRST(resetn), .SYSCLK(sys_clock), .word_in(packed_word),
+    AHB_MEM32_PIPELINE ahb_ctrl(.nRST(resetn), .SYSCLK(sys_clock), .word_in(packed_word),
         .ahb(ahb), .interrupts_out(cambuf_ints), .frame_end_out(cam_frame_end_ints));
 endmodule

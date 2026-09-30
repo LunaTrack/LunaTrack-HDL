@@ -106,7 +106,8 @@ module TB_MAIN_PIPELINE;
     logic pending=0,hold_previous=0;
     logic [31:0] saved_addr,saved_data;
     logic [1:0] saved_trans;
-    integer data_cam,off;
+    logic [2:0] saved_size;
+    integer data_cam,data_index,off,data_size;
     res_t observed_res;
     packed16_t observed_word;
     assign observed_res=dut.residual;
@@ -196,19 +197,38 @@ module TB_MAIN_PIPELINE;
             residues[observed_res.sel]=residues[observed_res.sel]+1;
         end
         if(observed_word.valid) produced=produced+1;
-        if(hold_previous && (haddr!==saved_addr || hwdata!==saved_data || htrans!==saved_trans)) $fatal(1,"MAIN stall hold");
-        hold_previous=!ready && hsel;saved_addr=haddr;saved_data=hwdata;saved_trans=htrans;
+        if(hold_previous && (haddr!==saved_addr || hwdata!==saved_data || htrans!==saved_trans ||
+                             hsize!==saved_size)) $fatal(1,"MAIN stall hold");
+        hold_previous=!ready && hsel;saved_addr=haddr;saved_data=hwdata;saved_trans=htrans;saved_size=hsize;
         if(ready) begin
             if(pending) begin
-                if(hwdata[15:0]!==golden_word[data_cam*16384+received[data_cam]%counts[data_cam]])
-                    $fatal(1,"packed output cam=%0d idx=%0d actual=%h expected=%h",data_cam,received[data_cam],hwdata[15:0],golden_word[data_cam*16384+received[data_cam]%counts[data_cam]]);
-                if(hwdata[31:16]!==hwdata[15:0]) $fatal(1,"halfword lanes");
-                received[data_cam]=received[data_cam]+1;completed=completed+1;
+                if(data_index!=received[data_cam]%10500)
+                    $fatal(1,"packed address sequence cam=%0d idx=%0d expected=%0d",data_cam,data_index,received[data_cam]%10500);
+                if(data_size==2) begin
+                    if(hwdata!=={golden_word[data_cam*16384+(received[data_cam]+1)%counts[data_cam]],
+                                 golden_word[data_cam*16384+received[data_cam]%counts[data_cam]]})
+                        $fatal(1,"32-bit packed output cam=%0d idx=%0d actual=%h",data_cam,received[data_cam],hwdata);
+                    received[data_cam]=received[data_cam]+2;completed=completed+2;
+                end else begin
+                    if(off[0]==0) begin
+                        if(hwdata[15:0]!==golden_word[data_cam*16384+received[data_cam]%counts[data_cam]])
+                            $fatal(1,"low halfword output cam=%0d idx=%0d actual=%h",data_cam,received[data_cam],hwdata[15:0]);
+                    end else begin
+                        if(hwdata[31:16]!==golden_word[data_cam*16384+received[data_cam]%counts[data_cam]])
+                            $fatal(1,"high halfword output cam=%0d idx=%0d actual=%h",data_cam,received[data_cam],hwdata[31:16]);
+                    end
+                    received[data_cam]=received[data_cam]+1;completed=completed+1;
+                end
             end
             pending=htrans[1];
             if(pending) begin
                 off=(haddr-32'h20010000)>>1;data_cam=off/10500;
-                if(data_cam>2 || off!=data_cam*10500+(received[data_cam]%10500)) $fatal(1,"MAIN address sequence");
+                data_index=off-data_cam*10500;
+                if(data_cam>2 || data_index!=(received[data_cam]%10500)) $fatal(1,"MAIN address sequence");
+                if((hsize!==1 && hsize!==2) || hburst!==0 || !hwrite || !hsel)
+                    $fatal(1,"MAIN AHB controls");
+                if(hsize===2 && off[0]!=0) $fatal(1,"MAIN unaligned 32-bit address");
+                data_size=hsize===2 ? 2 : 1;
             end
         end
         if(produced-completed>max_occupancy) max_occupancy=produced-completed;

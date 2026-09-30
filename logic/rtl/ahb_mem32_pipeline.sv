@@ -1,0 +1,470 @@
+interface ahb_master_if;
+    logic hsel;
+    logic hready;
+    logic hreadyout;
+    logic [1:0] htrans;
+    logic [2:0] hsize;
+    logic [2:0] hburst;
+    logic hwrite;
+    logic [31:0] haddr;
+    logic [31:0] hwdata;
+    logic hresp;
+    logic [31:0] hrdata;
+endinterface
+
+// Three tagged streams share one 256 x 36 simple-dual-port M9K. The camera
+// producer cannot stall; exceeding the shared FIFO capacity remains UB.
+//
+// Consecutive halfwords are grouped per stream before entering the FIFO. The
+// drain side deliberately uses registered boundaries between the M9K output,
+// stream decode, address reservation, and AHB transaction. HREADYOUT only
+// controls the final AHB state machine and never feeds RAM or counter control.
+module AHB_MEM32_PIPELINE #(
+    parameter integer CHUNK_BYTES = 1400,
+    parameter integer CHUNK_COUNT = 15
+)(
+    input logic nRST,
+    input logic SYSCLK,
+    input packed16_t word_in,
+    ahb_master_if ahb,
+    output logic [2:0] interrupts_out,
+    output logic [2:0] frame_end_out
+);
+    localparam integer CHUNK_HALFWORDS = CHUNK_BYTES / 2;
+    localparam integer CHANNEL_HALFWORDS = CHUNK_HALFWORDS * CHUNK_COUNT;
+
+    localparam logic [14:0] BASE0 = CHANNEL_HALFWORDS * 0;
+    localparam logic [14:0] LAST0 = CHANNEL_HALFWORDS * 1 - 1;
+    localparam logic [14:0] BASE1 = CHANNEL_HALFWORDS * 1;
+    localparam logic [14:0] LAST1 = CHANNEL_HALFWORDS * 2 - 1;
+    localparam logic [14:0] BASE2 = CHANNEL_HALFWORDS * 2;
+    localparam logic [14:0] LAST2 = CHANNEL_HALFWORDS * 3 - 1;
+
+    localparam logic [1:0] BUS_IDLE = 2'd0;
+    localparam logic [1:0] BUS_ADDRESS = 2'd1;
+    localparam logic [1:0] BUS_DATA = 2'd2;
+
+    typedef struct packed {
+        u16 low;
+        u16 high;
+        u2 sel;
+        boolean frame_end;
+        boolean single;
+    } fifo_group_t;
+
+    typedef struct packed {
+        logic [14:0] offset;
+        u16 low;
+        u16 high;
+        u2 sel;
+        boolean frame_end;
+        boolean single;
+        boolean chunk_end;
+    } command_t;
+
+    fifo_group_t group_word;
+    fifo_group_t enqueue_word;
+    fifo_group_t ram_snapshot;
+    fifo_group_t fetch_word;
+    fifo_group_t dispatch_word;
+    command_t command_word;
+    command_t bus_word;
+    wire [35:0] ram_output;
+
+    logic [15:0] pending_data0;
+    logic [15:0] pending_data1;
+    logic [15:0] pending_data2;
+    logic pending_frame_end0;
+    logic pending_frame_end1;
+    logic pending_frame_end2;
+    logic pending_valid0;
+    logic pending_valid1;
+    logic pending_valid2;
+    logic input_offset_parity0;
+    logic input_offset_parity1;
+    logic input_offset_parity2;
+    logic [15:0] selected_pending_data;
+    logic selected_pending_frame_end;
+    logic selected_pending_valid;
+    logic selected_input_offset_parity;
+    logic group_valid;
+    logic group_single;
+
+    logic [8:0] wr_ptr;
+    logic [8:0] rd_ptr;
+    logic enqueue_valid;
+    logic read_wait0;
+    logic read_wait1;
+    logic read_delivery;
+    logic fetch_valid;
+    logic dispatch_valid;
+    logic command_valid;
+    logic [2:0] dispatch_onehot;
+    logic [1:0] bus_state;
+
+    wire fetch_to_dispatch = fetch_valid && !dispatch_valid;
+    wire dispatch_to_command = dispatch_valid && !command_valid;
+    wire command_to_bus = command_valid && bus_state == BUS_IDLE;
+    wire fetch_space = !fetch_valid || fetch_to_dispatch;
+    wire read_busy = read_wait0 || read_wait1 || read_delivery;
+    wire read_issue = !read_busy && fetch_space && rd_ptr != wr_ptr;
+
+    wire reserve0 = dispatch_to_command && dispatch_onehot[0];
+    wire reserve1 = dispatch_to_command && dispatch_onehot[1];
+    wire reserve2 = dispatch_to_command && dispatch_onehot[2];
+    wire [1:0] dispatch_width = dispatch_word.single ? 2'd1 : 2'd2;
+
+    logic [14:0] address_offset0;
+    logic [14:0] address_offset1;
+    logic [14:0] address_offset2;
+    logic [9:0] chunk_remaining0;
+    logic [9:0] chunk_remaining1;
+    logic [9:0] chunk_remaining2;
+    wire chunk_end0 = dispatch_word.single ?
+                      chunk_remaining0 == 10'd1 : chunk_remaining0 == 10'd2;
+    wire chunk_end1 = dispatch_word.single ?
+                      chunk_remaining1 == 10'd1 : chunk_remaining1 == 10'd2;
+    wire chunk_end2 = dispatch_word.single ?
+                      chunk_remaining2 == 10'd1 : chunk_remaining2 == 10'd2;
+
+    alta_ram9k #(
+        .DATA_WIDTH_A(36), .ADDR_WIDTH_A(8), .BYTE_WIDTH_A(4),
+        .DATA_WIDTH_B(36), .ADDR_WIDTH_B(8), .BYTE_WIDTH_B(4),
+        .CLKMODE("read_write"), .OPERATION_MODE("simple_dual_port"),
+        .PACKEDMODE("no"), .PORTA_OUTREG("yes"), .PORTB_OUTREG("yes")
+    ) fifo_ram (
+        .Clk0(SYSCLK), .ClkEn0(1'b1), .AsyncReset0(1'b0),
+        .AddressA(wr_ptr[7:0]), .AddressStallA(1'b0),
+        .ReA(1'b0), .WeA(nRST && enqueue_valid),
+        .ByteEnA(4'b1111), .DataInA(enqueue_word), .DataOutA(),
+        .Clk1(SYSCLK), .ClkEn1(1'b1), .AsyncReset1(1'b0),
+        .AddressB(rd_ptr[7:0]), .AddressStallB(1'b0),
+        .ReB(read_issue), .WeB(1'b0), .ByteEnB(4'b0000), .DataInB(36'b0),
+        .DataOutB(ram_output)
+    );
+    assign ram_snapshot = fifo_group_t'(ram_output);
+
+    // Pair words independently because the serialized producer interleaves
+    // camera tags. A lone word is emitted when required for alignment or at a
+    // frame boundary; otherwise it waits for the next word of the same stream.
+    always_comb begin
+        group_valid = 1'b0;
+        group_single = 1'b0;
+        group_word = '0;
+        selected_pending_data = '0;
+        selected_pending_frame_end = 1'b0;
+        selected_pending_valid = 1'b0;
+        selected_input_offset_parity = 1'b0;
+        case (word_in.sel)
+            2'd0: begin
+                selected_pending_data = pending_data0;
+                selected_pending_frame_end = pending_frame_end0;
+                selected_pending_valid = pending_valid0;
+                selected_input_offset_parity = input_offset_parity0;
+            end
+            2'd1: begin
+                selected_pending_data = pending_data1;
+                selected_pending_frame_end = pending_frame_end1;
+                selected_pending_valid = pending_valid1;
+                selected_input_offset_parity = input_offset_parity1;
+            end
+            2'd2: begin
+                selected_pending_data = pending_data2;
+                selected_pending_frame_end = pending_frame_end2;
+                selected_pending_valid = pending_valid2;
+                selected_input_offset_parity = input_offset_parity2;
+            end
+            default: ;
+        endcase
+
+        if (word_in.valid && word_in.sel < 2'd3) begin
+            if (selected_pending_valid) begin
+                group_valid = 1'b1;
+                group_word = {
+                    selected_pending_data,
+                    word_in.d,
+                    word_in.sel,
+                    selected_pending_frame_end | word_in.frame_end,
+                    1'b0
+                };
+            end else if (selected_input_offset_parity || word_in.frame_end) begin
+                group_valid = 1'b1;
+                group_single = 1'b1;
+                group_word = {
+                    word_in.d,
+                    16'd0,
+                    word_in.sel,
+                    word_in.frame_end,
+                    1'b1
+                };
+            end
+        end
+    end
+
+    always_ff @(posedge SYSCLK or negedge nRST) begin
+        if (!nRST) begin
+            enqueue_valid <= 1'b0;
+            pending_valid0 <= 1'b0;
+            pending_valid1 <= 1'b0;
+            pending_valid2 <= 1'b0;
+            input_offset_parity0 <= 1'b0;
+            input_offset_parity1 <= 1'b0;
+            input_offset_parity2 <= 1'b0;
+        end else begin
+            enqueue_valid <= group_valid;
+            enqueue_word <= group_word;
+
+            if (word_in.valid && word_in.sel < 2'd3) begin
+                case (word_in.sel)
+                    2'd0: begin
+                        input_offset_parity0 <= ~input_offset_parity0;
+                        pending_valid0 <= !(pending_valid0 || group_single);
+                        if (!pending_valid0 && !group_single) begin
+                            pending_data0 <= word_in.d;
+                            pending_frame_end0 <= word_in.frame_end;
+                        end
+                    end
+                    2'd1: begin
+                        input_offset_parity1 <= ~input_offset_parity1;
+                        pending_valid1 <= !(pending_valid1 || group_single);
+                        if (!pending_valid1 && !group_single) begin
+                            pending_data1 <= word_in.d;
+                            pending_frame_end1 <= word_in.frame_end;
+                        end
+                    end
+                    2'd2: begin
+                        input_offset_parity2 <= ~input_offset_parity2;
+                        pending_valid2 <= !(pending_valid2 || group_single);
+                        if (!pending_valid2 && !group_single) begin
+                            pending_data2 <= word_in.d;
+                            pending_frame_end2 <= word_in.frame_end;
+                        end
+                    end
+                    default: ;
+                endcase
+            end
+        end
+    end
+
+    // The M9K output register has two clocks of latency in the AGM model. A
+    // third ownership FF captures that stable output before any tag decode.
+    always_ff @(posedge SYSCLK or negedge nRST) begin
+        if (!nRST) begin
+            read_wait0 <= 1'b0;
+            read_wait1 <= 1'b0;
+            read_delivery <= 1'b0;
+            fetch_valid <= 1'b0;
+            dispatch_valid <= 1'b0;
+            command_valid <= 1'b0;
+        end else begin
+            read_wait0 <= read_issue;
+            read_wait1 <= read_wait0;
+            read_delivery <= read_wait1;
+
+            fetch_valid <= (fetch_valid && !fetch_to_dispatch) || read_delivery;
+            if (read_delivery)
+                fetch_word <= ram_snapshot;
+
+            if (fetch_to_dispatch) begin
+                dispatch_word <= fetch_word;
+                case (fetch_word.sel)
+                    2'd0: dispatch_onehot <= 3'b001;
+                    2'd1: dispatch_onehot <= 3'b010;
+                    2'd2: dispatch_onehot <= 3'b100;
+                    default: dispatch_onehot <= 3'b000;
+                endcase
+            end
+            dispatch_valid <= (dispatch_valid && !dispatch_to_command) ||
+                              fetch_to_dispatch;
+
+            command_valid <= (command_valid && !command_to_bus) ||
+                             dispatch_to_command;
+            if (dispatch_to_command) begin
+                command_word.low <= dispatch_word.low;
+                command_word.high <= dispatch_word.high;
+                command_word.sel <= dispatch_word.sel;
+                command_word.frame_end <= dispatch_word.frame_end;
+                command_word.single <= dispatch_word.single;
+                case (dispatch_onehot)
+                    3'b001: begin
+                        command_word.offset <= address_offset0;
+                        command_word.chunk_end <= chunk_end0;
+                    end
+                    3'b010: begin
+                        command_word.offset <= address_offset1;
+                        command_word.chunk_end <= chunk_end1;
+                    end
+                    3'b100: begin
+                        command_word.offset <= address_offset2;
+                        command_word.chunk_end <= chunk_end2;
+                    end
+                    default: begin
+                        command_word.offset <= 15'd0;
+                        command_word.chunk_end <= 1'b0;
+                    end
+                endcase
+            end
+        end
+    end
+
+    LOAD_REGISTER #(.WIDTH(9)) write_pointer(
+        .clk(SYSCLK),
+        .nrst(nRST),
+        .load(enqueue_valid),
+        .d(wr_ptr + 9'd1),
+        .q(wr_ptr)
+    );
+    LOAD_REGISTER #(.WIDTH(9)) read_pointer(
+        .clk(SYSCLK),
+        .nrst(nRST),
+        .load(read_issue),
+        .d(rd_ptr + 9'd1),
+        .q(rd_ptr)
+    );
+
+    function automatic logic [14:0] next_offset(
+        input logic [14:0] current,
+        input logic [14:0] base,
+        input logic [14:0] last,
+        input logic [1:0] width
+    );
+        if (width == 2'd2) begin
+            if (current == last - 15'd1)
+                next_offset = base;
+            else
+                next_offset = current + 15'd2;
+        end else begin
+            if (current == last)
+                next_offset = base;
+            else
+                next_offset = current + 15'd1;
+        end
+    endfunction
+
+    // Reservation consumes only registered dispatch metadata. Each stream has
+    // a local enable, so address and chunk arithmetic do not share a tag mux.
+    always_ff @(posedge SYSCLK or negedge nRST) begin
+        if (!nRST) begin
+            address_offset0 <= BASE0;
+            address_offset1 <= BASE1;
+            address_offset2 <= BASE2;
+            chunk_remaining0 <= CHUNK_HALFWORDS;
+            chunk_remaining1 <= CHUNK_HALFWORDS;
+            chunk_remaining2 <= CHUNK_HALFWORDS;
+        end else begin
+            if (reserve0) begin
+                address_offset0 <= next_offset(
+                    address_offset0,
+                    BASE0,
+                    LAST0,
+                    dispatch_width
+                );
+                chunk_remaining0 <= chunk_end0 ?
+                                    CHUNK_HALFWORDS :
+                                    chunk_remaining0 - dispatch_width;
+            end
+            if (reserve1) begin
+                address_offset1 <= next_offset(
+                    address_offset1,
+                    BASE1,
+                    LAST1,
+                    dispatch_width
+                );
+                chunk_remaining1 <= chunk_end1 ?
+                                    CHUNK_HALFWORDS :
+                                    chunk_remaining1 - dispatch_width;
+            end
+            if (reserve2) begin
+                address_offset2 <= next_offset(
+                    address_offset2,
+                    BASE2,
+                    LAST2,
+                    dispatch_width
+                );
+                chunk_remaining2 <= chunk_end2 ?
+                                    CHUNK_HALFWORDS :
+                                    chunk_remaining2 - dispatch_width;
+            end
+        end
+    end
+
+    // A non-overlapped address/data state machine intentionally inserts a
+    // clean registered boundary. With an unstalled slave it completes one
+    // grouped write every three to four clocks, still exceeding the maximum
+    // aggregate producer rate at 160 MHz.
+    always_ff @(posedge SYSCLK or negedge nRST) begin
+        if (!nRST) begin
+            bus_state <= BUS_IDLE;
+            interrupts_out <= 3'b000;
+            frame_end_out <= 3'b000;
+        end else begin
+            case (bus_state)
+                BUS_IDLE: begin
+                    if (command_valid) begin
+                        bus_word <= command_word;
+                        bus_state <= BUS_ADDRESS;
+                    end
+                end
+                BUS_ADDRESS: begin
+                    if (ahb.hreadyout)
+                        bus_state <= BUS_DATA;
+                end
+                BUS_DATA: begin
+                    if (ahb.hreadyout) begin
+                        bus_state <= BUS_IDLE;
+                        case (bus_word.sel)
+                            2'd0: begin
+                                if (bus_word.frame_end)
+                                    frame_end_out[0] <= ~frame_end_out[0];
+                                if (bus_word.chunk_end)
+                                    interrupts_out[0] <= ~interrupts_out[0];
+                            end
+                            2'd1: begin
+                                if (bus_word.frame_end)
+                                    frame_end_out[1] <= ~frame_end_out[1];
+                                if (bus_word.chunk_end)
+                                    interrupts_out[1] <= ~interrupts_out[1];
+                            end
+                            2'd2: begin
+                                if (bus_word.frame_end)
+                                    frame_end_out[2] <= ~frame_end_out[2];
+                                if (bus_word.chunk_end)
+                                    interrupts_out[2] <= ~interrupts_out[2];
+                            end
+                            default: ;
+                        endcase
+                    end
+                end
+                default: bus_state <= BUS_IDLE;
+            endcase
+        end
+    end
+
+    assign ahb.hready = ahb.hreadyout;
+    assign ahb.hsel = bus_state != BUS_IDLE;
+    assign ahb.htrans = bus_state == BUS_ADDRESS ? 2'b10 : 2'b00;
+    assign ahb.hsize = bus_word.single ? 3'b001 : 3'b010;
+    assign ahb.hburst = 3'b000;
+    assign ahb.hwrite = 1'b1;
+    assign ahb.haddr = {16'h2001, bus_word.offset, 1'b0};
+    assign ahb.hwdata = bus_word.single ?
+                        (bus_word.offset[0] ? {bus_word.low, 16'd0} :
+                                              {16'd0, bus_word.low}) :
+                        {bus_word.high, bus_word.low};
+
+`ifdef PIPELINE3_SIM_CHECKS
+    always @(posedge SYSCLK) if (nRST) begin
+        if (word_in.valid)
+            assert (word_in.sel < 3)
+                else $fatal(1, "AHB invalid camera tag");
+        if (enqueue_valid)
+            assert ((wr_ptr - rd_ptr) < 9'd256 || read_issue)
+                else $fatal(1, "AHB shared FIFO overrun");
+        assert (!(read_delivery && fetch_valid && !fetch_to_dispatch))
+            else $fatal(1, "AHB fetch stage overwrite");
+        if (dispatch_valid)
+            assert ($onehot(dispatch_onehot))
+                else $fatal(1, "AHB dispatch tag is not one-hot");
+    end
+`endif
+endmodule

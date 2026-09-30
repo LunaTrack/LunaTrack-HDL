@@ -1,7 +1,7 @@
 # 공유 이미지 codec — NEAR=2
 
 현재 `MAIN`의 이미지 경로는 SYSCLK 160 MHz에서 DPCM3_PIPELINE,
-ENTROPY3_PIPELINE, AHB_MEM16_PIPELINE을 사용한다. 상수의 소스는
+ENTROPY3_PIPELINE, AHB_MEM32_PIPELINE을 사용한다. 상수의 소스는
 `logic/rtl/common.sv`이고, 독립 scalar reference는
 `logic/sim/export_pipeline_fixtures.py`다. 이전 per-camera codec과
 `codec_reference.js`의 저장된 fixtures는 legacy entropy-format 검사 용도다.
@@ -62,7 +62,9 @@ NEAR=2 도입 전 shift quantizer와 golden payload는 다르지만, 현재 후�
   등록된 quantizer 결과와 tag/X가 RAM 입력을 직접 구동하므로 추가 WRBACK FF는 없다.
   MED 샘플링과 A-context commit이 같은 에지면 최신 등록 복원값을 bypass한다.
 - AHB의256x36 M9K는 두 물리적18비트 절반의 output FF를 사용한다.
-  외부35비트 snapshot FF를 대체하며 읽기 지연과 한 word/두 clock 처리는 유지한다.
+  외부 grouped-record snapshot FF를 대체한다. 카메라별로 두 halfword를
+  하나의 32-bit AHB write로 묶고, odd-aligned tail은 halfword write로
+  보낸다. 읽기 지연과 completion-time event 처리는 유지한다.
 - 전체 M9K는 line buffer, AHB FIFO, bitpacker ROM, quantizer ROM의 네 개다.
 - 카메라 조건은 동일한 PCLK<=14 MHz와 카메라별 최소11 SYSCLK 간격이다.
   이11클록은 CDC capture 간격이다. Arbiter 뒤의 RAM 읽기는9클록 간격까지

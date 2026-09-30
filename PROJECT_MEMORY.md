@@ -30,6 +30,61 @@ planned feature-to-main integration unless the user explicitly requests it;
 the merge commit keeps the feature boundary visible for later review and
 recovery.
 
+### 32-bit grouped AHB send — 2026-09-30
+
+The shared AHB writer is now `AHB_MEM32_PIPELINE` in
+`logic/rtl/ahb_mem32_pipeline.sv`. It groups two consecutive halfwords from
+each camera into one 32-bit SRAM write while retaining a halfword write for an
+odd-aligned tail or a frame-ending word. The FIFO remains one 256 x 36 M9K;
+the grouped record stores two payload halfwords plus camera, frame-end and
+single-word metadata. The drain path is now explicitly registered as M9K
+output -> fetch -> one-hot stream decode -> address/chunk reservation command
+-> AHB transaction. `HREADYOUT` only controls the final `ADDRESS`/`DATA` bus
+state machine and does not feed RAM ownership or per-camera counters.
+Completion-time chunk/frame toggles, ring wrapping, AHB stalls and reset
+behavior remain unchanged. The intentionally non-overlapped bus transaction
+and registered RAM ownership sustain one grouped write every three or four
+unstalled SYSCLKs; at 160 MHz the four-clock case is 80 Mhalfword/s versus the
+42 Mhalfword/s aggregate producer bound.
+
+The direct AHB regression and aligned/staggered MAIN regression pass with the
+grouped writer. `scripts/test_ag32_ahb.ps1` additionally runs the writer
+against the AG32 SDK `alta_rv32_top.v` model's AHB slave/SRAM behavior,
+including its 10-cycle slave latency and halfword lane masks. Because Icarus
+does not parse the model's unrelated semaphore/dynamic-array CPU/DMA host
+tasks, the script extracts the self-contained AHB slave/SRAM prefix into an
+ignored compatibility snapshot; the latency, HREADY handshake and SRAM write
+logic remain sourced from the SDK model. The complete active regression passes
+MED, quantization, entropy fixtures, direct AHB, the AG32 model, and all three
+160/14 MHz MAIN phase alignments with exact 20146/19814/19886 words for two
+frames per camera. The direct AHB stress reached 221/256 FIFO occupancy under
+its long forced stall; integrated MAIN reached six halfwords.
+
+The original grouped writer's 36-configuration timing batch remains useful as
+historical failure evidence: zero timing-qualified fits, with a best result of
+105.563 MHz and an AHB RAM-to-address-counter critical path. The timing-first
+rewrite was prepared, mapped and fitted with two explicit seeds on 2026-09-30:
+seed 1101 reached 149.723 MHz with -0.429 ns setup slack, while seed 1102
+reached 160.359 MHz with +0.014 ns setup slack and no routing errors. Seed
+1102 packed 1706 logic cells, 1167 LUTs, 1203 registers and all four M9Ks. Its
+worst setup path is now inside the entropy bitpacker, from `slot_hot[2]` to
+`context_address_stage`; the highest-ranked AHB path has +0.177 ns slack and
+registered bus output/state paths have at least +1.266 ns slack. Full reports
+are under `logic/build/seed_1101_arch_rewrite_1101/` and
+`logic/build/seed_1102_arch_rewrite_1102/`. The seed-1102 fit generated local
+`board.bin` and `board_batch.bin` artifacts, but neither was promoted or
+flashed. The post-rewrite 36-configuration batch was then run with six
+concurrent jobs and retry 3 using the frozen mapped netlist and the passing
+`regression_ahb32_low_risk.log` provenance. It produced PASS3, TIMING_FAIL21
+and TOOL_ERROR12. The strongest candidate is
+`logic/build/timing_batch_ahb32_rewrite_20260930_retry/seed888_basic_aggressive_timing_more_highest/`:
+SYSCLK 162.048 MHz, setup +0.079 ns, hold +0.285 ns, zero final routing
+overflow/conflict, 1698 logic slices and all reported camera PCLK limits met.
+Other clean PASS candidates are `seed123_base` at 160.772 MHz and `seed1_base`
+at 160.102 MHz. The batch binaries remain isolated under `logic/build/`; no
+candidate was promoted or flashed. The batch CSV is
+`logic/build/timing_batch_ahb32_rewrite_20260930_retry/batch_summary.csv`.
+
 ## Active shared RTL pipeline - 2026-09-26
 
 This section supersedes the older per-camera RTL architecture below; older timing results remain historical.

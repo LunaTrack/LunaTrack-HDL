@@ -2,7 +2,11 @@
 # Invoke from any directory:
 #   powershell -ExecutionPolicy Bypass -File scripts/run_regression.ps1
 
-param([int[]]$MainClockMHz = @(160), [string]$OutputDir = '')
+param(
+    [int[]]$MainClockMHz = @(160),
+    [string]$OutputDir = '',
+    [string]$AltaRv32ModelPath = ''
+)
 $ErrorActionPreference = 'Stop'
 $workspaceDir = Split-Path -Parent $PSScriptRoot
 $srcDir = Join-Path $workspaceDir 'logic/rtl'
@@ -89,7 +93,7 @@ try {
     )
     $flat = Invoke-Sv2vFlat -Name 'tb_ahb_pipeline' -Arguments @(
         '-DPIPELINE3_SIM_CHECKS', '--top=TB_AHB_PIPELINE', 'common.sv', $model,
-        'ahb_mem16_pipeline.sv', (Join-Path $simDir 'tb_ahb_pipeline.sv')
+        'ahb_mem32_pipeline.sv', (Join-Path $simDir 'tb_ahb_pipeline.sv')
     )
     $vvp = Join-Path $outDir 'tb_ahb_pipeline.vvp'
     Remove-Generated @('tb_ahb_pipeline.vvp')
@@ -97,10 +101,21 @@ try {
         '-g2012', '-s', 'TB_AHB_PIPELINE', '-o', $vvp, $flat
     )
     Invoke-NativeRequired -Name 'vvp tagged AHB' -FilePath 'vvp' -Arguments @($vvp)
+    $ag32OutputDir = Join-Path $outDir 'ag32_ahb'
+    Write-Host '[AG32] alta_rv32_top AHB slave model'
+    if ($AltaRv32ModelPath) {
+        & (Join-Path $PSScriptRoot 'test_ag32_ahb.ps1') `
+            -OutputDir $ag32OutputDir -AltaRv32ModelPath $AltaRv32ModelPath
+    } else {
+        & (Join-Path $PSScriptRoot 'test_ag32_ahb.ps1') -OutputDir $ag32OutputDir
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "AG32 AHB model test failed with exit code $LASTEXITCODE"
+    }
     $flat = Invoke-Sv2vFlat -Name 'tb_main_pipeline' -Arguments @(
         '-DPIPELINE3_SIM_CHECKS', '-DENTROPY3_SIM_CHECKS',
         '--top=TB_MAIN_PIPELINE', 'common.sv', $model, 'sdp8x1024.sv', 'dvp.sv',
-        'spatial_dpcm.sv', 'rice.sv', 'bitpacker.sv', 'ahb_mem16_pipeline.sv', 'main.sv',
+        'spatial_dpcm.sv', 'rice.sv', 'bitpacker.sv', 'ahb_mem32_pipeline.sv', 'main.sv',
         (Join-Path $simDir 'tb_main_pipeline.sv')
     )
     foreach ($mhz in $MainClockMHz) {
