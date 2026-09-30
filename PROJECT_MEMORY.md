@@ -119,10 +119,10 @@ This section supersedes the forced-MUX_REGISTER timing status below. Current RTL
 
 This section supersedes the compatibility-port/legacy-module and timing status below. The diverse36 batch is complete and three current-RTL 160 MHz candidates pass; repeated-fit robustness is not established.
 
-- Removed BUSCLK from board.ve, MAIN, facial_v2 wrapper and camera asynchronous clock groups. Vendor Prepare always emits bus_clock/bus_clk, so scripts/prepare_logic.ps1 reproducibly removes the unused generated interface. PLL primitive output3 remains an unused physical port. Active SYSCLK stays160 MHz and camera PCLK constraints stay14 MHz; camera XCLK remains PLL output4.
+- Removed BUSCLK from board.ve, MAIN, facial_v2 wrapper and camera asynchronous clock groups. Vendor Prepare always emits bus_clock/bus_clk, so scripts/prepare_logic.sh reproducibly removes the unused generated interface. PLL primitive output3 remains an unused physical port. Active SYSCLK stays160 MHz and camera PCLK constraints stay14 MHz; camera XCLK remains PLL output4.
 - Archived pre-cleanup files under logic/build/sysclk_cleanup_20260927/before, then removed five retired RTL files and ten dedicated legacy testbenches. Removed inactive per-camera prefixes from spatial_dpcm.sv, rice.sv and bitpacker.sv, QUANT_STRENGTH and PIPELINE3_ACTIVE build guards. Active regression no longer runs retired CDC/AHB/BRAM tests; entropy fixture references remain for format coverage.
-- Full scripts/run_regression.ps1 -MuxRegisters passes: MED497054, quant65536 pairs, Rice27384/packed57292, AHB11000 words/camera wrap/stall/reset/cadence, and actual MAIN aligned/staggered160/14 with two frames/camera, exact20146/19814/19886 words. Physical linebuf read/write10 clocks, limit11; CDC minimum spacing11, last live use8/10, CDC/write13/15. Prepare and map pass at1240 LUT/1204 FF/4 M9K. ROM INIT and constant-enable inspection passes. Frozen VQM SHA256 ACA0109BF69E698C54CD8EA11070BE1920D848B99CF193605E38BCB62A3EBFDA.
-- Initially ran a reduced eight-setting batch with three concurrent fits/retry3. User explicitly rejected reducing the existing matrix. Restored the original24 configuration rows verbatim, AffinityMask and execution queue, added12 skew/hold/fitting/effort alternatives, defaults36 total/six concurrent/retry3. All fits use private copies of one frozen netlist/configuration and require SYSCLK>=160, all PCLK>=14, nonnegative setup/hold, no tool errors and final routing0/0. Missing inactive BUSCLK is no longer a failure. scripts/promote_timing_binary.ps1 uses this qualification plus the binary hash; it has not been executed.
+- Historical pre-removal run `scripts/run_regression.ps1 -MuxRegisters` passed MED497054, quant65536 pairs, Rice27384/packed57292, AHB11000 words/camera wrap/stall/reset/cadence, and actual MAIN aligned/staggered160/14 with two frames/camera, exact20146/19814/19886 words. The `-MuxRegisters` option and forced-mux branch are no longer part of the active script or RTL.
+- Initially ran a reduced eight-setting batch with three concurrent fits/retry3. User explicitly rejected reducing the existing matrix. Restored the original24 configuration rows verbatim, AffinityMask and execution queue, added12 skew/hold/fitting/effort alternatives, defaults36 total/six concurrent/retry3. All fits use private copies of one frozen netlist/configuration and require SYSCLK>=160, all PCLK>=14, nonnegative setup/hold, no tool errors and final routing0/0. Missing inactive BUSCLK is no longer a failure. scripts/promote_timing_binary.sh uses this qualification plus the binary hash; it has not been executed.
 - Reduced batch results: one clean PASS seed42/basic160.026 MHz/setup+0.001 ns/hold+0.359 ns, three clean TIMING_FAIL and four TOOL_ERROR. The margin is extremely small. Reports: logic/build/timing_batch_sysclk_cleanup_20260927. Diverse36 batch: logic/build/timing_batch_sysclk_diverse36_20260927; progress log and summary under logic/build/sysclk_cleanup_20260927/{batch36.log,SUMMARY.md}. Root logic/board.bin remains SHA256303A2F095DFC4F2E1B387D8DB0D7A3940002364CBDF3282898BAAF65989A3A71; no promotion/flashing.
 - Diverse36 completed: PASS3 / clean TIMING_FAIL21 / TOOL_ERROR12. Best seed777/basic/aggressive HOLDX/timing_more/highest is163.800 MHz, setup+0.145 / hold+0.576 ns,1824/2112 slices (86.36%). Other passes: seed42/basic/aggressive162.999,+0.115/+0.540; original-row seed7/advanced/default161.031,+0.040/+0.285. All pass images have native exit0, zero errors/warnings, final routing0/0, all camera PCLK constraints pass and user coverage98.1%. The earlier same-settings seed42/basic run160.026 versus162.999 demonstrates variation in physical fitting of one fixed netlist, not af-map variation.
 - Best current image: logic/build/timing_batch_sysclk_diverse36_20260927/seed777_basic_aggressive_timing_more_highest/board.bin, SHA256A1C6CD6E382CCB9B45D0A0E217D154FE2A0749DEFBEA1A551BE318AF6DBFFE9D. Best SYSCLK path is bitpacker control M9K -> s0[29] FF+0.145 ns; quant ROM -> reconstruction[9]+0.463; linebuf M9K -> C-context+0.532; AHB M9K -> ram_snapshot+0.578. ROM clocks/enables remain constant; clock-tree clken_ctrl names alone do not imply gated FF data enables. Full evidence: batch_summary.csv and each candidate's final alta_db/fmax.rpt, setup/hold reports and console.log; consolidated Korean SUMMARY.md and runs36.json in logic/build/sysclk_cleanup_20260927. Passing saved images have narrow margin, and no hardware validation has been performed.
@@ -209,7 +209,7 @@ This section supersedes the one-ROM implementation and timing results below. Cur
 - AHB preserves SRAM base 0x20010000, three 10500-halfword rings, 1400-byte chunk interrupt toggles and final-word frame toggles on completed data phases. Address/data stages hold through HREADYOUT stalls; unstalled service sustains one word per two SYSCLK clocks.
 - Camera contract: SYSCLK >=160 MHz, equal camera PCLK <=14 MHz, at least 11 clocks between each camera's pixel updates. Producer overrun remains UB. FIFO capacity is now 256 words pooled across cameras. Explicit PIPELINE3_SIM_CHECKS and ENTROPY3_SIM_CHECKS enable diagnostics only in simulation.
 - The new quantizer is floor((X - predictor)/4), with reconstruction clamp(predictor + 4*q) and SQ_SIZE=7. Independent current goldens contain 10383 / 10120 / 10189 words/frame; historical legacy references differ and remain entropy-format fixtures only.
-- scripts/run_regression.ps1 checks actual MAIN with aligned and staggered 14 MHz camera clocks at 160 MHz SYSCLK, two full frames per camera, all residuals and AHB words against independent goldens, plus MED, entropy, AHB wrap/stall and retained low-level compatibility gates. Latest run passed; new AHB stress includes an 800-clock stall burst and maximum outstanding count 217.
+- scripts/regression.sh checks actual MAIN with aligned and staggered 14 MHz camera clocks at 160 MHz SYSCLK, two full frames per camera, all residuals and AHB words against independent goldens, plus MED, entropy, AHB wrap/stall and retained low-level compatibility gates. Latest run passed; new AHB stress includes an 800-clock stall burst and maximum outstanding count 217.
 - Fresh complete-board comparison: legacy 1790 LUT cells / 1193 registers / 4 M9Ks; shared pipeline 1094 LUT cells / 799 registers / 2 M9Ks. Source/tool manifests and reports are in logic/build/mapping_pipeline3_20260926/{baseline,pipeline}/ and COMPARISON.md. This includes the whole codec refactor, rather than just AHB changes.
 - Mapping uses -DPIPELINE3_ACTIVE to exclude retired codec definitions and writes UTF-8 explicitly. af_map.tcl lowers flattened RAM-wrapper processes before memory_map so context arrays are counted. Packed payload FFs are separate from resettable valid FFs to avoid nonconstant asynchronous-load expansion.
 - Prepare LOGIC, mapping and functional regression passed. The first mapping handoff omitted fitting at the user's request.
@@ -297,7 +297,7 @@ The Icarus-compatible RAM model in `logic/sim/alta_ram9k_icarus.sv` was adapted 
 Run:
 
 ```powershell
-./scripts/run_regression.ps1
+./scripts/regression.sh
 ```
 
 Generated simulation products go only to `logic/build/sim/`; `logic/sim/` contains source files only.
@@ -365,22 +365,19 @@ AGM behavior discovered:
 - Explicit seeds, retry 0, isolated result directories, and fixed affinity are useful for documenting comparisons, but they do not guarantee deterministic AGM placement/routing. Repeated current-topology runs with the same seed and affinity produced materially different timing and routing outcomes.
 - The old two-pass seed-9/affinity-`0xF` reproducibility result is historical and must not be applied to the modified final topology.
 - `logic/af_batch.tcl` uses `JOBS` to launch independent complete fits in parallel and randomly selects values from its configuration lists. This is useful for stochastic timing search, but it is not a deterministic replay mechanism.
-- `fit_seed_affinity.cmd` accepts `seed result_dir retry affinity_mask`; it uses `start /affinity` and preserves the AGM license/PATH setup by invoking the existing `af_cmd.bat`.
+- Historical note: `fit_seed_affinity.cmd` used `start /affinity` for an attempted deterministic-fit workflow. It was removed after fixed CPU affinity failed to establish deterministic AGM results.
 - All generated timing results now live under the fully ignored `logic/build/` tree. The controlled batch driver records its manifest, per-fit configuration, logs, reports, and summary there.
 
 ## Build and utility scripts
 
-- `scripts/prepare_logic.ps1`: PlatformIO Prepare LOGIC; regenerates PLL/top-level board files after editing `board.ve`.
-- `scripts/map_logic.ps1`: generates `logic/build/gen.v` with `tools/sv2v.exe`, then runs AGM/Yosys mapping through `scripts/map_design.tcl`.
-- `scripts/fit_logic.ps1 -Seed N`: main deterministic fit; default seed is 666 and retry is 1.
-- `scripts/fit_seed.ps1 -Seed N [-ResultTag tag] [-Retry N]`: isolated deterministic seed trial written under `logic/build/seed_N[_tag]/`; it defaults to retry 1 and forwards the result directory using Tcl-safe path separators.
-- `scripts/fit_seed_affinity.cmd seed result_dir retry affinity_mask`: Windows affinity-controlled fit wrapper; the affinity mask defaults to `1` if omitted.
-- `scripts/fit_timing_batch.ps1`: controlled stochastic timing search based on `logic/af_batch.tcl`; launches explicit seed/setting configurations concurrently, defaults to three jobs with no affinity restriction, isolates each result, and writes a CSV summary.
-- `scripts/promote_timing_binary.ps1`: validates batch `fmax.rpt` files, selects the passing candidate with the strongest worst-clock margin, and copies `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` into `logic/`; writes ignored provenance to `logic/board.bin.source.json`.
-- `scripts/simulate.ps1`: simulation wrapper.
-- `scripts/run_regression.ps1`: full functional regression.
-- `scripts/build_and_test.ps1`: prepare -> map -> fit -> simulation.
-- `scripts/fit_seed_666.cmd` and `fit_seed_888.cmd`: Windows CMD seed wrappers, both using retry 1.
+- `scripts/prepare_logic.sh`: PlatformIO Prepare LOGIC; regenerates PLL/top-level board files after editing `board.ve` and reapplies the project-owned generated-file cleanup.
+- `scripts/map_logic.sh`: generates `logic/build/gen.v` with `tools/sv2v.exe`, then runs AGM/Yosys mapping through `scripts/map_design.tcl`.
+- `scripts/fit_logic.sh --seed N [--result-tag tag] [--retry N]`: isolated explicit-seed trial written under `logic/build/seed_N[_tag]/`; it forwards the result directory using Tcl-safe path separators. Fixed CPU affinity is intentionally unsupported because it did not establish deterministic AGM results.
+- `scripts/fit_batch.sh`: controlled stochastic timing search; launches the explicit 36 seed/setting configurations concurrently, defaults to six jobs and retry 3, isolates each result, and writes a CSV summary. The active shell interface intentionally omits fixed CPU affinity because it did not establish deterministic AGM results.
+- `scripts/promote_logic.sh`: validates batch `fmax.rpt` files, selects the passing candidate with the strongest SYSCLK margin while checking all camera PCLK constraints, and copies `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` into `logic/`; writes ignored provenance to `logic/board.bin.source.json`.
+- `scripts/regression.sh`: full functional regression, including the AG32 SDK AHB model test.
+- `scripts/build_and_test.sh`: regression -> Prepare LOGIC -> map -> timing batch.
+- The shell entry points are the only supported script interface. The obsolete `fit_seed_affinity.cmd`, `fit_seed_666.cmd`, and `fit_seed_888.cmd` wrappers were removed; `fit_logic.sh` is the single seed-fit interface.
 
 PlatformIO may need permission to write its `platforms.lock` file under the configured PlatformIO home. A sandboxed agent must run Prepare LOGIC with appropriate external permission; this is an environment restriction, not a project failure.
 
@@ -390,7 +387,8 @@ PlatformIO may need permission to write its `platforms.lock` file under the conf
 logic/rtl/        synthesizable SystemVerilog
 logic/sim/        testbench/model/reference source files only
 logic/build/      generated sv2v, simulation, and isolated seed products
-scripts/          build, map, fit, and regression entry points
+scripts/          build, map, fit, regression, and test entry points
+scripts/test/     shell test entry points used by the regression
 tools/            sv2v executable and pin-map HTML
 testdata/         source images, PGM/HEX data, and golden streams
 ```
@@ -446,9 +444,9 @@ Approved legacy cleanup already performed:
   `board.ve` for application mapping, and native schematic notes for intent.
 
 - The current branch is `main` with intentional uncommitted work; do not use `git reset`, `git checkout --`, or otherwise discard it.
-- Continue timing search with `scripts/fit_timing_batch.ps1` when more margin is needed. Treat AGM results as stochastic; promote only a complete candidate whose own `fmax.rpt` meets both clock constraints, then run the full regression before deployment.
+- Continue timing search with `scripts/fit_timing_batch.sh` when more margin is needed. Treat AGM results as stochastic; promote only a complete candidate whose own `fmax.rpt` meets SYSCLK and all camera PCLK constraints, then run the full regression before deployment.
 - Keep generated AGM outputs, board products, simulation captures, and local dependencies untracked. If a generated artifact is needed for handoff, record its source/configuration and timing report rather than bypassing `.gitignore`.
-- The Windows PowerShell version of `scripts/run_regression.ps1` has a known reliability issue: `>` can make `sv2v` output UTF-16LE, causing Icarus compile failures while stale `.vvp` files may still print old PASS lines. Fix or bypass that encoding/exit-status issue before treating a fresh regression result as valid.
+- The retained Windows PowerShell version of `scripts/run_regression.ps1` historically had a `>`/UTF-16LE and stale-`.vvp` reliability hazard. The active `scripts/run_regression.sh` writes native `sv2v` output as raw UTF-8-compatible bytes and removes generated outputs before recompilation; preserve explicit exit-status checks in future script changes.
 - The recurring SYSCLK critical paths have moved among AHB channel-offset rollover logic and FIFO pointer/full/empty/M9K control. Further RTL optimization should target the reported path for a fixed mapped netlist rather than assuming one permanent bottleneck.
 - Some comments in `bitpacker.sv` still mention the old 96 MHz clock. Treat `board.ve` and this memory as authoritative; clean those comments during the next RTL documentation pass.
 - External transport to ESP32-C5 is implemented on the AG32 side as described below. ESP32-C5 firmware and final PCB clock-buffer routing remain separate bring-up work.
