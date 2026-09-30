@@ -19,7 +19,7 @@ Pre-board work must not claim that C5 SPI Slave HD, Wi-Fi forwarding, or end-to-
   library vectors.
 - `cargo test --manifest-path pc/Cargo.toml` validates the Rust receiver
   core, including continuity faults that require `RESTART_CAPTURE`.
-- `./scripts/run_regression.ps1` remains the AG32 FPGA/codec regression.
+- `./scripts/regression.sh` remains the AG32 FPGA/codec regression.
 
 ## Current FPGA build
 
@@ -44,13 +44,15 @@ to nine clocks at RAM reads. Regression checks the actual context dependency,
 two outstanding adjacent-column accesses, and aligned/staggered/near-wrap
 camera phases rather than requiring every write to precede the next read.
 
-Run `scripts/run_regression.ps1` before preparing and mapping
-with `scripts/prepare_logic.ps1` and `scripts/map_logic.ps1`. Save the passing
-regression output and supply it with `scripts/fit_timing_batch.ps1 -RegressionLog <log-path>`.
+Run `scripts/regression.sh` before preparing and mapping with
+`scripts/prepare_logic.sh` and `scripts/map_logic.sh`. Save the passing
+regression output and supply it with `scripts/fit_batch.sh --regression-log <log-path>`.
 The batch keeps the original 24-setting matrix and adds 12 skew, hold,
 fitting and effort alternatives. It defaults to 36 explicit-seed fits,
 six concurrent processes and retry 3, each with a private frozen netlist
-and database. `-Count`, `-Jobs` and `-AffinityMask` remain available.
+and database. `-Count` and `-Jobs` remain available. The active shell batch
+  intentionally does not expose fixed CPU affinity because it did not establish
+  deterministic AGM results.
 Results include per-candidate `summary.json`, final timing
 reports and `batch_summary.csv`. A passing candidate needs SYSCLK >=160 MHz,
 all camera clocks >=14 MHz, nonnegative setup/hold and no tool/routing errors.
