@@ -23,7 +23,7 @@ if ($OutputDir -ne $logicDir) {
 $head = (& git -C $workspaceDir rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source revision' }
 $names = @('common.sv','sdp8x1024.sv','dvp.sv','spatial_dpcm.sv',
-    'rice.sv','bitpacker.sv','ahb_mem16_pipeline.sv','main.sv')
+    'rice.sv','bitpacker.sv','ahb_mem32_pipeline.sv','main.sv')
 $defines = @()
 $sources = @($names | ForEach-Object { Join-Path $rtlDir $_ })
 Push-Location $OutputDir
