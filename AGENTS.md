@@ -10,7 +10,7 @@ For the MCU C++ migration, `docs/CPP_STYLE_GUIDE.md` is the canonical source for
 
 The MSYS2 UCRT64 `bin` directory is on `PATH`. Invoke ordinary tools directly by command name so they resolve from the configured UCRT64 environment. Do not wrap every command in a shell invocation.
 
-Use `bash -lc` only for exceptional cases that require MSYS2/POSIX shell semantics, such as running a `.sh` script, using shell built-ins or POSIX pipelines, or invoking a tool that is available only inside the MSYS2 shell. When using `bash -lc`, use MSYS-style paths such as `/d/_esp32/facial_v2_hdl`; use native Windows paths for ordinary commands and Windows-native tools.
+Use `bash -lc` only for exceptional cases that require MSYS2/POSIX shell semantics, such as running a `.sh` script, using shell built-ins or POSIX pipelines, or invoking a tool that is available only inside the MSYS2 shell. When using `bash -lc`, use MSYS-style paths such as `/c/path/to/files`; use native Windows paths for ordinary commands and Windows-native tools.
 
 ## Git integration
 
@@ -19,3 +19,44 @@ non-fast-forward merge (`git merge --no-ff`) even when fast-forwarding is
 possible. Do not use `--ff-only` for planned feature-to-main integration;
 preserving the merge commit keeps the branch boundary visible for review and
 recovery.
+
+## Codex model and subagent orchestration
+
+When the active agent is a Codex model capable of creating subagents, including
+GPT-6.1 Sol, it should generally act as an orchestrator and make active use of
+subagents for repository work instead of performing all coding itself. Delegate
+well-scoped investigation, implementation, review, testing, or documentation
+tasks when parallel work or independent verification will improve the result.
+The main agent may still code or modify files directly when the task is complex,
+when tight coordination is required, when delegation would add overhead, or
+when the change is too small or coupled to split safely.
+
+Conserve quota through appropriate delegation, not by avoiding subagents. Give
+workers detailed English directives, explicit boundaries, file ownership and
+verification requirements. Use GPT-5.6 Luna or Terra for most work:
+
+- Bounded automation, prescribed checks, evidence collection, log triage and
+  mechanical edits: Luna/Terra with Low/Light or Medium effort.
+- Ordinary implementation and focused investigation: Luna/Terra with effort
+  matched to ambiguity and risk, typically Medium or High.
+- Substantial coding with a clear design and interface contract: prefer Luna
+  with Extra High (`xhigh`) or Max effort before escalating the model.
+
+A large overall refactor alone is not a reason to assign every worker a
+frontier model. Split off cheap, well-defined work while the orchestrator owns
+the integration; preserve independent verification where it adds value.
+
+The orchestrator should own architecture, integration and acceptance reasoning.
+Escalate genuinely complex planning, investigation or verification to GPT-6
+Sol, normally with Low/Light or Medium effort; use High occasionally when
+warranted. Within that complex category, use GPT-6.1 Sol for the especially
+difficult architecture, orchestration or critical logical-verification tasks.
+Both Sol models have slow throughput and high quota cost compared with Luna/
+Terra; GPT-6.1 Sol is particularly expensive, while GPT-6 Sol is somewhat less
+so. Account for both latency and quota, not intelligence alone. Routine
+automation and implementation should not default to either Sol model.
+
+Select supported effort names explicitly and do not silently fall back to a
+more expensive model if the preferred one is unavailable. Keep internal
+coordination and subagent directives in English; match the user's language for
+progress updates and handoff.

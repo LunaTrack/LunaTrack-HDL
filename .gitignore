@@ -1,6 +1,7 @@
 .pio
 .vscode/*
 !.vscode/extensions.json
+!.vscode/settings.json
 
 # Node dependencies and local tooling
 node_modules/
