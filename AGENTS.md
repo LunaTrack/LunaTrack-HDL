@@ -19,3 +19,24 @@ non-fast-forward merge (`git merge --no-ff`) even when fast-forwarding is
 possible. Do not use `--ff-only` for planned feature-to-main integration;
 preserving the merge commit keeps the branch boundary visible for review and
 recovery.
+
+## Codex model and subagent orchestration
+
+When the active agent is a Codex model capable of creating subagents, including
+GPT-6.1 Sol, it should generally act as an orchestrator and make active use of
+subagents for repository work instead of performing all coding itself. Delegate
+well-scoped investigation, implementation, review, testing, or documentation
+tasks when parallel work or independent verification will improve the result.
+The main agent may still code or modify files directly when the task is complex,
+when tight coordination is required, when delegation would add overhead, or
+when the change is too small or coupled to split safely.
+
+Choose each subagent's model and reasoning effort according to the task's
+complexity, risk, and expected duration. For most ordinary coding tasks,
+prefer GPT-5.6 Luna with High or higher reasoning effort. Medium or lower
+reasoning effort is acceptable for very simple, mechanical, or low-risk work.
+For unusually demanding tasks where a longer runtime is acceptable because the
+work is technically complex, GPT-6 Sol or GPT-6.1 Sol may be used. Stronger
+models and higher reasoning efforts generally consume more quota, so reserve
+them for work that is likely to benefit from their additional capability and
+avoid using them by default for routine changes.
