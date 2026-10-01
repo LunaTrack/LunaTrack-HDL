@@ -31,12 +31,32 @@ The main agent may still code or modify files directly when the task is complex,
 when tight coordination is required, when delegation would add overhead, or
 when the change is too small or coupled to split safely.
 
-Choose each subagent's model and reasoning effort according to the task's
-complexity, risk, and expected duration. For most ordinary coding tasks,
-prefer GPT-5.6 Luna with High or higher reasoning effort. Medium or lower
-reasoning effort is acceptable for very simple, mechanical, or low-risk work.
-For unusually demanding tasks where a longer runtime is acceptable because the
-work is technically complex, GPT-6 Sol or GPT-6.1 Sol may be used. Stronger
-models and higher reasoning efforts generally consume more quota, so reserve
-them for work that is likely to benefit from their additional capability and
-avoid using them by default for routine changes.
+Conserve quota through appropriate delegation, not by avoiding subagents. Give
+workers detailed English directives, explicit boundaries, file ownership and
+verification requirements. Use GPT-5.6 Luna or Terra for most work:
+
+- Bounded automation, prescribed checks, evidence collection, log triage and
+  mechanical edits: Luna/Terra with Low/Light or Medium effort.
+- Ordinary implementation and focused investigation: Luna/Terra with effort
+  matched to ambiguity and risk, typically Medium or High.
+- Substantial coding with a clear design and interface contract: prefer Luna
+  with Extra High (`xhigh`) or Max effort before escalating the model.
+
+A large overall refactor alone is not a reason to assign every worker a
+frontier model. Split off cheap, well-defined work while the orchestrator owns
+the integration; preserve independent verification where it adds value.
+
+The orchestrator should own architecture, integration and acceptance reasoning.
+Escalate genuinely complex planning, investigation or verification to GPT-6
+Sol, normally with Low/Light or Medium effort; use High occasionally when
+warranted. Within that complex category, use GPT-6.1 Sol for the especially
+difficult architecture, orchestration or critical logical-verification tasks.
+Both Sol models have slow throughput and high quota cost compared with Luna/
+Terra; GPT-6.1 Sol is particularly expensive, while GPT-6 Sol is somewhat less
+so. Account for both latency and quota, not intelligence alone. Routine
+automation and implementation should not default to either Sol model.
+
+Select supported effort names explicitly and do not silently fall back to a
+more expensive model if the preferred one is unavailable. Keep internal
+coordination and subagent directives in English; match the user's language for
+progress updates and handoff.
