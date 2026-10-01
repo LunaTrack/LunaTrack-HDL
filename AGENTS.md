@@ -36,11 +36,15 @@ workers detailed English directives, explicit boundaries, file ownership and
 verification requirements. Use GPT-5.6 Luna or Terra for most work:
 
 - Bounded automation, prescribed checks, evidence collection, log triage and
-  mechanical edits: Luna/Terra with Low/Light or Medium effort.
+  mechanical edits: Luna/Terra with Medium effort.
 - Ordinary implementation and focused investigation: Luna/Terra with effort
-  matched to ambiguity and risk, typically Medium or High.
+  matched to ambiguity and risk, typically High or Extra High (`xhigh`).
 - Substantial coding with a clear design and interface contract: prefer Luna
-  with Extra High (`xhigh`) or Max effort before escalating the model.
+  with Extra High (`xhigh`) or Max effort before escalating the model. 
+  Clear and detailed directives will achieve reasonable code quality with Luna.
+  But, If genuinely high intensity code work, GPT-6 Sol or GPT-5.6 Sol
+  can be used with Medium to High effort. But keep in in mind that GPT-6
+  models are noticably slower than other models.
 
 A large overall refactor alone is not a reason to assign every worker a
 frontier model. Split off cheap, well-defined work while the orchestrator owns
