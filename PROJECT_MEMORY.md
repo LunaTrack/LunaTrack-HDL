@@ -1,5 +1,52 @@
 # Facial V2 FPGA Project Memory
 
+## Verilator/C++ regression migration — 2026-10-01
+
+The current default `scripts/regression.sh` delegates to
+`scripts/lib/verilator_runner.py`: six C++20 functional benches plus supported
+AGM RAM validation run with Verilator, followed by the short Icarus X/reset/Z
+and vendor-derived RAM comparison. SystemC is not used. Simulation source,
+wrappers and independent references live in `logic/sim/verilator`; generated
+models, binaries, fixtures, logs and instrumentation remain under `logic/build`.
+This supersedes older Icarus-default commands/results below. The six large SV
+benches and four dedicated legacy shell runners were retired after acceptance;
+retrieve them from baseline commit `80b0a821cccfd6ef16d4fbbaf1b46cc38ede59eb`.
+The Icarus RAM reference, existing fixture exporters and golden data are retained.
+
+Full native/four-state suites passed seeds 1, 42 and 777, all three MAIN phase
+sets at 160/14 MHz and two frames/camera. Each MAIN phase retains 100352
+residuals/camera, exact 20146/19814/19886 halfwords, ownership/dependency checks
+and complete drain. MED checks 458752 directed vectors; quantizer checks all
+65536 pairs. SDK slave/SRAM latency 10 remains sourced from the original SDK
+prefix; a mechanically generated sensitivity-list workaround for Verilator
+5.050 is documented and source/snapshot hashes are recorded. No SDK source or
+synthesizable project RTL was changed. All SRAM words, including untouched
+lanes, are compared. Generated-copy bypass/RAM-latency/payload negative controls
+passed by failing their intended monitors; FST and coverage smoke tests passed.
+
+Three-run warm execution medians: MAIN phases 550.86 s -> 3.50 s; paired suite
+637.46 s -> 4.41 s. These exclude native-only RAM/focused Icarus and compilation.
+The initial native complete invocation was 101.734 s; the legacy full baseline
+was 693.944 s. After entrypoint retirement/switch, all three seeds passed again;
+three complete warm seed-1 invocations had a 12.046 s median, including focused
+Icarus. See `docs/verification/verilator_migration_20261001.md` for
+measurement details, limitations and generated evidence locations.
+
+Use `scripts/regression.sh --seed N`, `--suite verilator|icarus|all`, `--test NAME`,
+`--main-clock-mhz N`, `--trace`, `--coverage`, and existing output/SDK-path options.
+An explicit MAIN clock runs only requested settings. Subsets and SDK skip are
+diagnostic: only complete successful `all` runs emit `REGRESSION PASS:`.
+Reuse the output directory across seeds/clocks/phases to reuse CMake/Ninja models.
+Windows runner pins UCRT64 compiler/runtime paths without changing global PATH;
+MSYS2 bash is used only for shell entrypoints. FST requires UCRT64 LZ4/zlib;
+LZ4 1.10.0-1 was installed on this host. Operational and check-mapping docs are
+`docs/VERILATOR_SIMULATION.md` and `docs/VERILATOR_COVERAGE.md`.
+
+No RTL, clock constraint, physical BRAM, MCU production or board-binary changes
+were made. No map/fit/promotion/flashing occurred; future physical changes still
+require the normal project gates. Historical fit evidence below is not renewed
+physical qualification by this simulation migration.
+
 ## Repository integration and source cleanup — 2026-09-27
 
 PC/C5/protocol and AG32 transport/XCLK/assertion changes are committed separately on main, then synchronized into experimental/serialized_pipeline before the shared RTL commit. EDA sources and hardware documents are maintained on a branch from the integrated main and merged back; generated EDA artifacts remain local and ignored.
@@ -276,7 +323,7 @@ M9K4: cam0 + cam1 output FIFOs
 
 This avoids sharing one physical M9K between BUSCLK DPCM traffic and SYSCLK AHB traffic.
 
-The Icarus-compatible RAM model in `logic/sim/alta_ram9k_icarus.sv` was adapted from AGM's `alta_sim.v`. Use it for default M9K/AHB regression tests.
+The Icarus-compatible RAM model in `logic/sim/alta_ram9k_icarus.sv` was adapted from AGM's `alta_sim.v`. It is retained as the focused four-state comparison reference; default native M9K/AHB tests use the restricted model in `logic/sim/verilator/alta_ram9k_verilator.sv`.
 
 ## AHB design details
 
@@ -388,7 +435,7 @@ logic/rtl/        synthesizable SystemVerilog
 logic/sim/        testbench/model/reference source files only
 logic/build/      generated sv2v, simulation, and isolated seed products
 scripts/          build, map, fit, regression, and test entry points
-scripts/test/     shell test entry points used by the regression
+scripts/test/     focused four-state entrypoint, negative controls and benchmark helpers
 tools/            sv2v executable and pin-map HTML
 testdata/         source images, PGM/HEX data, and golden streams
 ```
