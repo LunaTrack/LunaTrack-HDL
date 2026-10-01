@@ -57,3 +57,13 @@ Results include per-candidate `summary.json`, final timing
 reports and `batch_summary.csv`. A passing candidate needs SYSCLK >=160 MHz,
 all camera clocks >=14 MHz, nonnegative setup/hold and no tool/routing errors.
 The batch preserves `logic/board.bin`; image selection is a separate step.
+
+Use `scripts/promote_logic.sh --batch-directory logic/build/<batch>` to select
+a qualified batch candidate, or `--fit-directory logic/build/<fit>` to qualify
+one standalone fit. Add `--validate-only` to check the candidate without copying
+artifacts; replacing existing production artifacts requires `--force`.
+For a headless standalone image, explicitly add `--headless`; its
+`fit_config.json` must confirm production binary isolation before camera PCLK
+qualification is omitted.
+`--headless --force` intentionally installs the qualified test image into
+`logic/`; use `--headless --validate-only` when only checking a headless result.

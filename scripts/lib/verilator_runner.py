@@ -5,11 +5,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import time
 import uuid
+
+from tool_discovery import configure_ucrt, discover_bash, discover_tool
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -73,7 +74,8 @@ def source_manifest():
     paths = list((ROOT / 'logic/rtl').glob('*.sv'))
     paths += [p for p in (ROOT / 'logic/sim/verilator').iterdir()
               if p.is_file() and (p.suffix in ('.sv', '.cpp', '.hpp', '.vlt') or p.name == 'CMakeLists.txt')]
-    paths += [ROOT / 'logic/sim/tb_four_state.sv', Path(__file__), ROOT / 'scripts/regression.sh',
+    paths += [ROOT / 'logic/sim/tb_four_state.sv', Path(__file__),
+              ROOT / 'scripts/lib/tool_discovery.py', ROOT / 'scripts/regression.sh',
               ROOT / 'scripts/test/test_four_state.sh', ROOT / 'scripts/lib/sim_common.sh',
               ROOT / 'logic/sim/alta_ram9k_icarus.sv',
               ROOT / 'logic/sim/export_pipeline_fixtures.py',
@@ -108,22 +110,19 @@ def main():
     if not out.is_relative_to((ROOT / 'logic/build').resolve()):
         parser.error('output directory must stay under logic/build')
     out.mkdir(parents=True, exist_ok=True)
-    ucrt = Path(os.environ.get('UCRT64_BIN', 'C:/msys64/ucrt64/bin'))
-    if ucrt.is_dir():
-        os.environ['PATH'] = str(ucrt) + os.pathsep + os.environ['PATH']
     start = time.perf_counter()
     mode = ('trace' if args.trace else 'normal') + ('_coverage' if args.coverage else '')
     report_path = out / f'result_{args.suite}_{args.test or "all"}_{mode}_seed{args.seed}.json'
     # A failed invocation must not leave a stale successful qualification report.
     report = {'seed': args.seed, 'times': {}, 'tests': [], 'qualified': False,
               'status': 'running', 'arguments': vars(args), 'python': sys.executable, 'logs': {},
-              'runtime_bin': str(ucrt), 'invocation_id': str(uuid.uuid4()),
+              'runtime_bin': None, 'invocation_id': str(uuid.uuid4()),
               'started_at': datetime.now(timezone.utc).isoformat()}
     report_path.write_text(json.dumps(report, indent=2))
     (out / 'verilator_result.json').write_text(json.dumps(report, indent=2))
     try:
-        if os.name == 'nt' and args.suite != 'icarus' and not ucrt.is_dir():
-            raise RuntimeError('UCRT64 runtime directory missing; set UCRT64_BIN explicitly')
+        ucrt = configure_ucrt(os.environ, required=os.name == 'nt' and args.suite != 'icarus')
+        report['runtime_bin'] = str(ucrt) if ucrt else None
         report['input_sha256'] = source_manifest()
         execute(args, out, ucrt, report)
     except Exception as error:
@@ -143,12 +142,8 @@ def execute(args, out, ucrt, report):
     for name in ['cmake', 'ninja', 'g++', 'verilator_bin']:
         if args.suite == 'icarus':
             continue
-        tool = shutil.which(name)
-        if args.suite != 'icarus' and not tool:
-            raise RuntimeError(f'{name} missing from configured toolchain')
+        tool = discover_tool(name, os.environ, ucrt)
         report[name] = tool
-        if os.name == 'nt' and name in ('g++', 'verilator_bin') and Path(tool).parent.resolve() != ucrt.resolve():
-            raise RuntimeError(f'{name} resolved outside configured UCRT64: {tool}')
         if tool:
             report[name + '_version'] = subprocess.check_output(
                 [tool, '--version'], text=True, timeout=30).splitlines()[0]
@@ -194,7 +189,7 @@ def execute(args, out, ucrt, report):
                    f'-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE={build}', '-DCMAKE_CXX_FLAGS=',
                    f'-DSIM_SDK_MODEL={sdk}', f'-DSIM_TRACE={"ON" if args.trace else "OFF"}',
                    f'-DSIM_COVERAGE={"ON" if args.coverage else "OFF"}']
-        if ucrt.is_dir():
+        if ucrt:
             command.append(f'-Dverilator_DIR={ucrt.parent / "share/verilator"}')
         report['times']['configure'] = run(command)
         cache = {}
@@ -239,9 +234,7 @@ def execute(args, out, ucrt, report):
                     report['logs'][label] = str(log)
                     report['tests'].append(label)
     if args.suite != 'verilator':
-        bash = os.environ.get('MSYS2_BASH') or ('C:/msys64/usr/bin/bash.exe' if os.name == 'nt' else shutil.which('bash'))
-        if not bash:
-            raise RuntimeError('bash not found; set MSYS2_BASH')
+        bash = discover_bash(os.environ, ucrt)
         shell_env = dict(os.environ)
         shell_env['PATH'] = str(Path(bash).parent) + os.pathsep + shell_env['PATH']
         log = out / 'logs' / f'four_state_seed{args.seed}.log'

@@ -53,25 +53,6 @@ done
 
 map_path="$workspace_dir/logic/af_map.tcl"
 script_require_file "$map_path"
-"$python_bin" - "$map_path" <<'PY'
-import re
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-text = path.read_text(encoding="utf-8")
-anchor = re.compile(r"(?m)^    flatten -separator \|\r?\n(?=\r?\n#map_ffram:)")
-replacement = (
-    "    flatten -separator |\n"
-    "    # RAM wrappers introduce processes after the earlier proc pass. Lower them\n"
-    "    # before memory_map, otherwise the remaining context arrays are skipped.\n"
-    "    yosys proc\n"
-)
-if anchor.search(text):
-    text = anchor.sub(replacement, text, count=1)
-elif not re.search(r"(?s)flatten -separator \|\s*(?:#[^\r\n]*\s*)*yosys proc\s*#map_ffram:", text):
-    raise SystemExit("generated af_map.tcl has an unexpected RAM-wrapper mapping sequence")
-path.write_text(text, encoding="utf-8", newline="")
-PY
+"$python_bin" "$script_dir/lib/prepare_logic_map.py" "$map_path"
 
 printf 'PREPARE LOGIC PASS\n'

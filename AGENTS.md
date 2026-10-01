@@ -60,3 +60,24 @@ Select supported effort names explicitly and do not silently fall back to a
 more expensive model if the preferred one is unavailable. Keep internal
 coordination and subagent directives in English; match the user's language for
 progress updates and handoff.
+
+## Mandatory subagent availability and portability rules
+
+The following rules are mandatory and must be followed without exception:
+
+- `collaboration.spawn_agent` may support GPT-5.6 Luna and GPT-5.6 Terra even
+  when the OpenAI scheme does not explicitly list those models as supported.
+  Do not infer that Luna or Terra is unsupported merely because it is absent
+  from that explicit listing. Use GPT-5.6 Luna or GPT-5.6 Terra when they are
+  the appropriate choice.
+- If the model selected for a spawn operation is unavailable, STOP THE TASK
+  IMMEDIATELY and report the unavailability to the user. Do not substitute a
+  different model, silently fall back, retry with another model, or continue
+  the requested work with an alternative agent.
+- Project-included code MUST NOT contain absolute filesystem paths. Always use
+  relative paths, repository-root-relative paths, configuration values, or
+  another portable path-resolution mechanism in code that another person may
+  execute. Absolute paths are permitted only in scripts used directly and
+  locally by the current developer, and must not be copied into reusable
+  project code, committed configuration, tests, build logic, or documentation
+  intended for other developers.
