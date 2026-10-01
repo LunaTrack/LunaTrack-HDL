@@ -1,3 +1,5 @@
+* text=auto eol=lf
+
 # Imported 3D assets are required dependencies; preserve bytes and suppress huge text diffs.
 eda/**/*.step -text -diff
 eda/**/*.wrl -text -diff

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+
+# Shared helpers for the MSYS2 shell entry points.  This file intentionally
+# contains no project-specific test logic; it only handles paths, diagnostics,
+# and Windows-native tool invocation.
+
+if [[ -n "${FACIAL_SCRIPT_COMMON_LOADED:-}" ]]; then
+    return 0
+fi
+FACIAL_SCRIPT_COMMON_LOADED=1
+
+script_die() {
+    printf 'ERROR: %s\n' "$*" >&2
+    return 1
+}
+
+script_log() {
+    printf '[script] %s\n' "$*"
+}
+
+script_unix_path() {
+    local path=$1
+    if [[ "$path" =~ ^[A-Za-z]:[\\/] ]]; then
+        if command -v cygpath >/dev/null 2>&1; then
+            cygpath -u "$path"
+        else
+            printf '%s\n' "$path"
+        fi
+    else
+        printf '%s\n' "$path"
+    fi
+}
+
+script_windows_path() {
+    local path=$1
+    if [[ "$path" =~ ^[A-Za-z]:[\\/] || "$path" =~ ^[A-Za-z]:$ ]]; then
+        printf '%s\n' "${path//\\//}"
+    elif [[ "$path" == /* ]] && command -v cygpath >/dev/null 2>&1; then
+        cygpath -w "$path"
+    else
+        printf '%s\n' "$path"
+    fi
+}
+
+script_resolve_program() {
+    local label=$1
+    local candidate=$2
+    local normalized
+
+    if [[ -n "$candidate" && ( "$candidate" == */* || "$candidate" == *\\* ) ]]; then
+        normalized=$(script_unix_path "$candidate")
+        [[ -f "$normalized" ]] || script_die "$label was not found: $candidate"
+        printf '%s\n' "$normalized"
+        return 0
+    fi
+
+    if [[ -n "$candidate" ]]; then
+        local found=''
+        if found=$(command -v "$candidate" 2>/dev/null); then
+            printf '%s\n' "$found"
+            return 0
+        fi
+    fi
+    script_die "$label was not found on PATH: $candidate"
+}
+
+script_resolve_external_tool() {
+    local explicit=$1
+    local environment_name=$2
+    local label=$3
+    shift 3
+
+    local candidate=$explicit
+    local environment_value=''
+    if [[ -n "$environment_name" ]]; then
+        environment_value=${!environment_name:-}
+    fi
+    [[ -n "$candidate" ]] || candidate=$environment_value
+
+    local name
+    if [[ -z "$candidate" ]]; then
+        for name in "$@"; do
+            if command -v "$name" >/dev/null 2>&1; then
+                command -v "$name"
+                return 0
+            fi
+        done
+    fi
+
+    if [[ -n "$candidate" && ( "$candidate" == */* || "$candidate" == *\\* ) ]]; then
+        candidate=$(script_unix_path "$candidate")
+        [[ -f "$candidate" ]] || script_die "$label was not found: $candidate"
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+
+    if [[ -n "$candidate" ]] && command -v "$candidate" >/dev/null 2>&1; then
+        command -v "$candidate"
+        return 0
+    fi
+
+    script_die "$label was not found. Set ${environment_name:-the explicit path} or add one of [$*] to PATH."
+}
+
+script_run_agm() {
+    local tool=$1
+    shift
+    local windows_tool
+    windows_tool=$(script_windows_path "$tool")
+
+    # af_cmd is normally a batch file.  Always use cmd/call for batch tools so
+    # the same entry point works from MSYS2 and from a native Windows prompt.
+    if [[ "$windows_tool" =~ \.(bat|cmd)$ ]]; then
+        cmd.exe /d /c call "$windows_tool" "$@"
+    else
+        "$tool" "$@"
+    fi
+}
+
+script_require_file() {
+    local path=$1
+    [[ -f "$path" ]] || script_die "required file was not found: $path"
+}
+
+script_sha256() {
+    sha256sum "$1" | awk '{print toupper($1)}'
+}
