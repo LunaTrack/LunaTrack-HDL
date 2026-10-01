@@ -21,6 +21,9 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts/lib'))
+from tool_discovery import configure_ucrt, discover_tool
+
 BUILD_ROOT = ROOT / "logic/build"
 SIM_DIR = ROOT / "logic/sim/verilator"
 RTL_DIR = ROOT / "logic/rtl"
@@ -277,13 +280,10 @@ class Verification:
         self.logs = directory / "logs"
         self.logs.mkdir()
         self.environment = os.environ.copy()
-        self.ucrt = Path(self.environment.get("UCRT64_BIN", "C:/msys64/ucrt64/bin"))
-        if self.ucrt.is_dir():
-            self.environment["PATH"] = str(self.ucrt) + os.pathsep + self.environment.get("PATH", "")
+        self.ucrt = configure_ucrt(self.environment, required=os.name == 'nt')
         self.tools = {}
         for name in ("cmake", "ninja", "g++", "verilator_bin"):
-            self.tools[name] = shutil.which(name, path=self.environment.get("PATH"))
-            require(self.tools[name], f"{name} missing from configured UCRT64 toolchain")
+            self.tools[name] = discover_tool(name, self.environment, self.ucrt)
         self.report = {
             "passed": False, "seed": args.seed, "directory": str(directory),
             "tools": self.tools, "commands": [], "baseline": {}, "negative_controls": {},
@@ -325,7 +325,7 @@ class Verification:
             # optional sc_time_stamp symbol assumed by the legacy fallback.
             "-DCMAKE_CXX_FLAGS=-DVL_TIME_CONTEXT",
         ]
-        if self.ucrt.is_dir():
+        if self.ucrt:
             command.append(f"-Dverilator_DIR={(self.ucrt.parent / 'share/verilator').as_posix()}")
         self.command(name + ".configure", command, self.args.build_timeout)
         self.command(

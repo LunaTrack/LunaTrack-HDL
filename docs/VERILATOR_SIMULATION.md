@@ -43,6 +43,12 @@ python scripts/lib/verilator_runner.py --suite all --seed 777
 provide explicit host overrides. The legacy spellings `-MainClockMHz`,
 `-AltaRv32ModelPath` and `-OutputDir` are retained.
 
+On Windows, tool discovery uses these overrides or the UCRT64 installation
+found through `PATH`; it does not assume a particular drive or MSYS2 root.
+The focused Icarus shell suite uses MSYS2 bash from that installation rather
+than the Windows WSL launcher. Set `UCRT64_BIN` and `MSYS2_BASH` explicitly
+when the tools cannot be discovered from `PATH`.
+
 Only a successful complete `--suite all`, without a test filter or SDK skip,
 prints `REGRESSION PASS: all active shared-pipeline gates completed.` Missing
 tools/SDK, malformed fixtures, assertions, timeouts and subprocess errors exit

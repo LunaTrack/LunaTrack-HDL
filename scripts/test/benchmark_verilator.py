@@ -19,6 +19,9 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts/lib'))
+from tool_discovery import configure_ucrt
+
 MIGRATION = ROOT / "logic/build/verilator_migration"
 UNIT_NAMES = ("med", "quant", "entropy", "ahb", "ag32", "ram")
 BASELINE_FILES = {
@@ -203,9 +206,8 @@ def main():
         value = getattr(args, name)
         if value is not None:
             setattr(args, name, value.resolve())
-    ucrt = Path(os.environ.get("UCRT64_BIN", "C:/msys64/ucrt64/bin"))
-    if ucrt.is_dir():
-        os.environ["PATH"] = str(ucrt) + os.pathsep + os.environ["PATH"]
+    configure_ucrt(os.environ, required=os.name == 'nt' and args.side != 'baseline'
+                   and not args.snapshot_only)
     report = json.loads(args.report.read_text(encoding="utf-8")) if args.report.exists() else {}
     report.setdefault("schema_version", 1)
     if "baseline_sources" not in report:
