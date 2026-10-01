@@ -417,11 +417,17 @@ AGM behavior discovered:
 
 ## Build and utility scripts
 
+Shell entry points call separate Python helpers under `scripts/lib/` and
+`eda/archive/lib/`; Python implementations are not embedded in shell heredocs.
+Mapping provenance records both the shell entry point and manifest helper
+hashes. Windows simulation tools are discovered from explicit environment
+overrides or the UCRT64 installation on `PATH`, without a fixed MSYS2 root.
+
 - `scripts/prepare_logic.sh`: PlatformIO Prepare LOGIC; regenerates PLL/top-level board files after editing `board.ve` and reapplies the project-owned generated-file cleanup.
 - `scripts/map_logic.sh`: generates `logic/build/gen.v` with `tools/sv2v.exe`, then runs AGM/Yosys mapping through `scripts/map_design.tcl`.
 - `scripts/fit_logic.sh --seed N [--result-tag tag] [--retry N]`: isolated explicit-seed trial written under `logic/build/seed_N[_tag]/`; it forwards the result directory using Tcl-safe path separators. Fixed CPU affinity is intentionally unsupported because it did not establish deterministic AGM results.
 - `scripts/fit_batch.sh`: controlled stochastic timing search; launches the explicit 36 seed/setting configurations concurrently, defaults to six jobs and retry 3, isolates each result, and writes a CSV summary. The active shell interface intentionally omits fixed CPU affinity because it did not establish deterministic AGM results.
-- `scripts/promote_logic.sh`: validates batch `fmax.rpt` files, selects the passing candidate with the strongest SYSCLK margin while checking all camera PCLK constraints, and copies `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` into `logic/`; writes ignored provenance to `logic/board.bin.source.json`.
+- `scripts/promote_logic.sh`: supports `--batch-directory` for batch selection and `--fit-directory` for a standalone fit. `--validate-only` qualifies the candidate without copying artifacts; replacing production artifacts requires `--force`. Qualification checks SYSCLK, the applicable camera PCLK constraints, setup/hold and tool/routing evidence before copying `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` into `logic/`; writes ignored provenance to `logic/board.bin.source.json`.
 - `scripts/regression.sh`: full functional regression, including the AG32 SDK AHB model test.
 - `scripts/build_and_test.sh`: regression -> Prepare LOGIC -> map -> timing batch.
 - The shell entry points are the only supported script interface. The obsolete `fit_seed_affinity.cmd`, `fit_seed_666.cmd`, and `fit_seed_888.cmd` wrappers were removed; `fit_logic.sh` is the single seed-fit interface.

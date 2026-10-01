@@ -110,18 +110,7 @@ python_bin=''
 if [[ -f "$manifest_path" ]]; then
     python_bin=$(script_resolve_program python "${PYTHON_BIN:-python}")
     archive_hash=$(script_sha256 "$archive_path")
-    "$python_bin" - "$manifest_path" "$archive_hash" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-manifest_path = Path(sys.argv[1])
-actual_hash = sys.argv[2].upper()
-manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-expected_hash = str(manifest.get('archive_sha256', '')).upper()
-if expected_hash and expected_hash != actual_hash:
-    raise SystemExit(f'archive SHA-256 does not match manifest: {manifest_path}')
-PY
+    "$python_bin" "$script_dir/lib/verify_analysis_archive.py" "$manifest_path" "$archive_hash"
 else
     printf 'WARNING: manifest not found; archive hash and restored-file verification are unavailable.\n' >&2
 fi
@@ -148,32 +137,6 @@ if ! tar -xJf "$archive_path" -C "$extract_root"; then
 fi
 
 if [[ -n "$python_bin" ]]; then
-    "$python_bin" - "$manifest_path" "$destination_path" <<'PY'
-import hashlib
-import json
-import sys
-from pathlib import Path
-
-manifest_path = Path(sys.argv[1])
-destination = Path(sys.argv[2]).resolve()
-manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-records = manifest.get('files') or []
-for record in records:
-    relative = Path(str(record['path']))
-    if relative.is_absolute() or '..' in relative.parts:
-        raise SystemExit(f'unsafe manifest path: {record["path"]}')
-    restored = (destination / relative).resolve()
-    if destination != restored and destination not in restored.parents:
-        raise SystemExit(f'manifest path escapes destination: {record["path"]}')
-    if not restored.is_file():
-        raise SystemExit(f'manifest file missing after extraction: {record["path"]}')
-    digest = hashlib.sha256()
-    with restored.open('rb') as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b''):
-            digest.update(block)
-    if digest.hexdigest().upper() != str(record['sha256']).upper():
-        raise SystemExit(f'manifest hash mismatch after extraction: {record["path"]}')
-print(f'Verified {len(records)} files against manifest.')
-PY
+    "$python_bin" "$script_dir/lib/verify_analysis_files.py" "$manifest_path" "$destination_path"
 fi
 printf 'Restored: %s\n' "$destination_path"
