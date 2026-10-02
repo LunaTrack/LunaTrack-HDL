@@ -121,11 +121,16 @@ module AHB_MEM32_PIPELINE #(
     wire reserve0 = dispatch_to_command && dispatch_onehot[0];
     wire reserve1 = dispatch_to_command && dispatch_onehot[1];
     wire reserve2 = dispatch_to_command && dispatch_onehot[2];
-    wire [1:0] dispatch_width = dispatch_word.single ? 2'd1 : 2'd2;
 
     logic [14:0] address_offset0;
     logic [14:0] address_offset1;
     logic [14:0] address_offset2;
+    logic offset0_wrap_single;
+    logic offset0_wrap_pair;
+    logic offset1_wrap_single;
+    logic offset1_wrap_pair;
+    logic offset2_wrap_single;
+    logic offset2_wrap_pair;
     logic [9:0] chunk_remaining0;
     logic [9:0] chunk_remaining1;
     logic [9:0] chunk_remaining2;
@@ -337,17 +342,17 @@ module AHB_MEM32_PIPELINE #(
     // registered in dispatch_word, so selecting between these precomputed
     // values does not add a pipeline stage or change reservation timing.
     wire [14:0] offset0_single =
-        address_offset0 == LAST0 ? BASE0 : address_offset0 + 15'd1;
+        offset0_wrap_single ? BASE0 : address_offset0 + 15'd1;
     wire [14:0] offset0_pair =
-        address_offset0 == LAST0 - 15'd1 ? BASE0 : address_offset0 + 15'd2;
+        offset0_wrap_pair ? BASE0 : address_offset0 + 15'd2;
     wire [14:0] offset1_single =
-        address_offset1 == LAST1 ? BASE1 : address_offset1 + 15'd1;
+        offset1_wrap_single ? BASE1 : address_offset1 + 15'd1;
     wire [14:0] offset1_pair =
-        address_offset1 == LAST1 - 15'd1 ? BASE1 : address_offset1 + 15'd2;
+        offset1_wrap_pair ? BASE1 : address_offset1 + 15'd2;
     wire [14:0] offset2_single =
-        address_offset2 == LAST2 ? BASE2 : address_offset2 + 15'd1;
+        offset2_wrap_single ? BASE2 : address_offset2 + 15'd1;
     wire [14:0] offset2_pair =
-        address_offset2 == LAST2 - 15'd1 ? BASE2 : address_offset2 + 15'd2;
+        offset2_wrap_pair ? BASE2 : address_offset2 + 15'd2;
 
     wire [9:0] remaining0_single = chunk_remaining0 - 10'd1;
     wire [9:0] remaining0_pair = chunk_remaining0 - 10'd2;
@@ -355,6 +360,27 @@ module AHB_MEM32_PIPELINE #(
     wire [9:0] remaining1_pair = chunk_remaining1 - 10'd2;
     wire [9:0] remaining2_single = chunk_remaining2 - 10'd1;
     wire [9:0] remaining2_pair = chunk_remaining2 - 10'd2;
+
+    // A reservation is followed by a command/bus ownership bubble. Register
+    // the wrap decisions during that bubble so the reservation mux selects a
+    // flag instead of placing a wide compare on the address advance path.
+    always_ff @(posedge SYSCLK or negedge nRST) begin
+        if (!nRST) begin
+            offset0_wrap_single <= (BASE0 == LAST0);
+            offset0_wrap_pair <= (BASE0 == (LAST0 - 15'd1));
+            offset1_wrap_single <= (BASE1 == LAST1);
+            offset1_wrap_pair <= (BASE1 == (LAST1 - 15'd1));
+            offset2_wrap_single <= (BASE2 == LAST2);
+            offset2_wrap_pair <= (BASE2 == (LAST2 - 15'd1));
+        end else begin
+            offset0_wrap_single <= (address_offset0 == LAST0);
+            offset0_wrap_pair <= (address_offset0 == (LAST0 - 15'd1));
+            offset1_wrap_single <= (address_offset1 == LAST1);
+            offset1_wrap_pair <= (address_offset1 == (LAST1 - 15'd1));
+            offset2_wrap_single <= (address_offset2 == LAST2);
+            offset2_wrap_pair <= (address_offset2 == (LAST2 - 15'd1));
+        end
+    end
 
     // Reservation consumes only registered dispatch metadata. Each stream has
     // a local enable, so address and chunk arithmetic do not share a tag mux.
@@ -480,7 +506,12 @@ module AHB_MEM32_PIPELINE #(
                         {bus_word.high, bus_word.low};
 
 `ifdef PIPELINE3_SIM_CHECKS
+    logic prior_dispatch_to_command;
+
     always @(posedge SYSCLK) if (nRST) begin
+        assert (!(dispatch_to_command && prior_dispatch_to_command))
+            else $fatal(1, "AHB adjacent reservations violate lookahead bubble");
+        prior_dispatch_to_command <= dispatch_to_command;
         if (word_in.valid)
             assert (word_in.sel < 3)
                 else $fatal(1, "AHB invalid camera tag");
@@ -492,6 +523,8 @@ module AHB_MEM32_PIPELINE #(
         if (dispatch_valid)
             assert ($onehot(dispatch_onehot))
                 else $fatal(1, "AHB dispatch tag is not one-hot");
+    end else begin
+        prior_dispatch_to_command <= 1'b0;
     end
 `endif
 endmodule
