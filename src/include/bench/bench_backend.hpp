@@ -65,20 +65,29 @@ public:
     void set_ready_override(bool enabled, bool ready);
     void fail_next_crc();
     void fail_next_dma_start();
+    // Inject a logical completion error after the delegated WRDMA has
+    // actually reached DONE.  This keeps the descriptor owned by the
+    // service until its terminal error handling runs.
+    void fail_next_wrdma_completion();
     void fail_next_wrdone_start();
     void timeout_next_wrdma();
     void timeout_next_wrdone();
     void clear_fault_injections();
-    void reset_timing() { max_crc_us_ = max_spi_us_ = 0U; }
+    void reset_timing() {
+        max_crc_us_ = max_spi_us_ = max_wrdone_us_ = 0U;
+    }
     std::uint32_t max_crc_us() const { return max_crc_us_; }
     std::uint32_t max_spi_us() const { return max_spi_us_; }
+    std::uint32_t max_wrdone_us() const { return max_wrdone_us_; }
 
 private:
     transport::internal::TransportBackend& delegate_;
     std::uint32_t crc_started_us_ = 0U;
     std::uint32_t spi_started_us_ = 0U;
+    std::uint32_t wrdone_started_us_ = 0U;
     std::uint32_t max_crc_us_ = 0U;
     std::uint32_t max_spi_us_ = 0U;
+    std::uint32_t max_wrdone_us_ = 0U;
     std::array<std::uint8_t, 256U> uart_input_{};
     std::size_t uart_input_read_ = 0U;
     std::size_t uart_input_write_ = 0U;
@@ -88,6 +97,7 @@ private:
     bool ready_override_ = false;
     bool fail_crc_ = false;
     bool fail_dma_start_ = false;
+    bool fail_wrdma_completion_ = false;
     bool fail_wrdone_start_ = false;
     bool timeout_wrdma_ = false;
     bool timeout_wrdone_ = false;

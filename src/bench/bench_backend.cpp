@@ -123,13 +123,30 @@ bool BenchSdkBackend::start_wrdma(
 }
 
 transport::BackendPoll BenchSdkBackend::poll_wrdma() {
+    if (timeout_wrdma_ && timeout_wrdma_drained_) {
+        return transport::BackendPoll::PENDING;
+    }
     const transport::BackendPoll result = delegate_.poll_wrdma();
     if (timeout_wrdma_) {
         if (!timeout_wrdma_drained_ &&
             result != transport::BackendPoll::PENDING) {
             timeout_wrdma_drained_ = true;
+            // The delegated operation reached its terminal state, even
+            // though this injection intentionally withholds that result from
+            // the service.  Do not leave a one-shot completion fault armed
+            // for a later descriptor.
+            if (result == transport::BackendPoll::DONE) {
+                fail_wrdma_completion_ = false;
+            }
         }
         return transport::BackendPoll::PENDING;
+    }
+    if (
+        fail_wrdma_completion_ &&
+        result == transport::BackendPoll::DONE
+    ) {
+        fail_wrdma_completion_ = false;
+        return transport::BackendPoll::ERROR;
     }
     return result;
 }
@@ -150,11 +167,20 @@ bool BenchSdkBackend::start_wrdone() {
         fail_wrdone_start_ = false;
         return false;
     }
-    return delegate_.start_wrdone();
+    const bool started = delegate_.start_wrdone();
+    if (started) wrdone_started_us_ = now_us();
+    return started;
 }
 
 transport::BackendPoll BenchSdkBackend::poll_wrdone() {
+    if (timeout_wrdone_ && timeout_wrdone_drained_) {
+        return transport::BackendPoll::PENDING;
+    }
     const transport::BackendPoll result = delegate_.poll_wrdone();
+    if (result != transport::BackendPoll::PENDING) {
+        const std::uint32_t elapsed = now_us() - wrdone_started_us_;
+        if (elapsed > max_wrdone_us_) max_wrdone_us_ = elapsed;
+    }
     if (timeout_wrdone_) {
         if (!timeout_wrdone_drained_ &&
             result != transport::BackendPoll::PENDING) {
@@ -219,6 +245,10 @@ void BenchSdkBackend::fail_next_dma_start() {
     fail_dma_start_ = true;
 }
 
+void BenchSdkBackend::fail_next_wrdma_completion() {
+    fail_wrdma_completion_ = true;
+}
+
 void BenchSdkBackend::fail_next_wrdone_start() {
     fail_wrdone_start_ = true;
 }
@@ -236,6 +266,7 @@ void BenchSdkBackend::timeout_next_wrdone() {
 void BenchSdkBackend::clear_fault_injections() {
     fail_crc_ = false;
     fail_dma_start_ = false;
+    fail_wrdma_completion_ = false;
     fail_wrdone_start_ = false;
     timeout_wrdma_ = false;
     timeout_wrdone_ = false;

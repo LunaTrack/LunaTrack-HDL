@@ -374,8 +374,8 @@ bool TransportBenchRunner::run_profile(
             last_stop_enqueued_[stream] - completed_delta : 0U;
     }
     report(config.name, pass, config.exploratory);
-    dbg_printf("AG32_LOCAL peripheral timing: CRC=%u us WRDMA=%u us\n",
-               backend_.max_crc_us(), backend_.max_spi_us());
+    dbg_printf("AG32_LOCAL peripheral timing: CRC=%u us WRDMA=%u us WR_DONE=%u us\n",
+               backend_.max_crc_us(), backend_.max_spi_us(), backend_.max_wrdone_us());
     dbg_printf(
         "AG32_LOCAL %s metrics: enq=%u/%u/%u complete=%u/%u/%u "
         "highwater=%u/%u/%u max_gap=%u max_hw_gap=%u "
@@ -518,8 +518,11 @@ bool TransportBenchRunner::run_fault_recovery(std::uint32_t frame_words) {
     };
     const bool crc = exercise("CRC error recovery", &BenchSdkBackend::fail_next_crc);
     const bool dma = exercise("SPI DMA start error recovery", &BenchSdkBackend::fail_next_dma_start);
+    const bool completion = exercise("SPI logical completion error recovery",
+                                     &BenchSdkBackend::fail_next_wrdma_completion);
+    const bool timeout = exercise("WRDMA timeout recovery", &BenchSdkBackend::timeout_next_wrdma);
     const bool wrdone = exercise("WR_DONE timeout recovery", &BenchSdkBackend::timeout_next_wrdone);
-    const bool pass = crc && dma && wrdone;
+    const bool pass = crc && dma && completion && timeout && wrdone;
     report("fault injection and recovery", pass);
     return pass;
 }
