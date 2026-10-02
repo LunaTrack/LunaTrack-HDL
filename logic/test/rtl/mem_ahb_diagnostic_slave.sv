@@ -18,8 +18,11 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     input logic [31:0] frame_count1,
     input logic [31:0] frame_count2,
     output logic [15:0] period_cycles,
-    output logic [26:0] rate_remainder,
-    output logic [26:0] rate_denominator,
+    // Rates are supplied in reduced fractional form.  A 16-bit denominator
+    // covers all current headless profiles (38/40/48/60 Mbps) while removing
+    // an otherwise unnecessary 27-bit accumulator from this image.
+    output logic [15:0] rate_remainder,
+    output logic [15:0] rate_denominator,
     output logic stream_skew,
     output logic [15:0] frame_words0,
     output logic [15:0] frame_words1,
@@ -32,17 +35,54 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     output logic [31:0] HRDATA
 );
     logic write_pending;
-    logic [7:0] write_offset;
+    // AG32 selects the 0x6xxxxxxx slave window and filters unaligned access
+    // before it reaches FPGA.  Store only the aligned word index; low address
+    // bits and transfer size need no duplicate qualification in this window.
+    logic [5:0] write_offset;
     logic [31:0] cycle_count;
     logic [19:0] completed_chunks [0:2];
     logic [23:0] completed_at [0:2];
     logic [2:0] previous_chunks;
     logic [7:0] rejected_writes;
     wire accepted = HREADY && HTRANS[1];
-    wire selected = HADDR[31:8] == 24'h600000 && HADDR[1:0] == 0 && HSIZE == 3'd2;
+    wire selected = HADDR[31:8] == 24'h600000;
+    wire [5:0] word_offset = HADDR[7:2];
 
     assign HREADYOUT = 1'b1;
     assign HRESP = 1'b0;
+
+    function automatic logic [31:0] read_register(input logic [5:0] offset);
+        begin
+            case (offset)
+                6'h00: read_register = XCLK_PERIOD;
+                6'h01: read_register = {30'd0, capture_state};
+                6'h02: read_register = 32'h484C0001;
+                6'h03: read_register = cycle_count;
+                6'h04: read_register = {16'd0, period_cycles};
+                6'h05: read_register = {16'd0, rate_remainder};
+                6'h06: read_register = {16'd0, rate_denominator};
+                6'h07: read_register = {31'd0, stream_skew};
+                6'h08: read_register = {8'd0, frame_words0};
+                6'h09: read_register = {8'd0, frame_words1};
+                6'h0A: read_register = {8'd0, frame_words2};
+                6'h0B: read_register = burst_window_cycles;
+                6'h0C: read_register = burst_active_cycles;
+                6'h0D: read_register = max_chunks;
+                6'h0E: read_register = produced_words;
+                6'h0F: read_register = rejected_writes;
+                6'h10: read_register = completed_chunks[0];
+                6'h11: read_register = completed_chunks[1];
+                6'h12: read_register = completed_chunks[2];
+                6'h13: read_register = completed_at[0];
+                6'h14: read_register = completed_at[1];
+                6'h15: read_register = completed_at[2];
+                6'h16: read_register = frame_count0;
+                6'h17: read_register = frame_count1;
+                6'h18: read_register = frame_count2;
+                default: read_register = 32'd0;
+            endcase
+        end
+    endfunction
 
     always_ff @(posedge SYSCLK or negedge nRST) begin
         if (!nRST) begin
@@ -74,7 +114,7 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
             HRDATA <= 0;
             period_cycles <= 16'd2560;
             rate_remainder <= 0;
-            rate_denominator <= 27'd1000000;
+            rate_denominator <= 16'd1;
             stream_skew <= 0;
             frame_words0 <= 24'd15833;
             frame_words1 <= 24'd15833;
@@ -85,21 +125,21 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
             rejected_writes <= 0;
         end else if (HREADY) begin
             write_pending <= accepted && selected && HWRITE;
-            if (accepted && selected && HWRITE) write_offset <= HADDR[7:0];
+            if (accepted && selected && HWRITE) write_offset <= word_offset;
             // HWDATA belongs to the prior accepted address phase.
             if (write_pending) begin
                 if (capture_stopped && capture_state == 0) begin
                     case (write_offset)
-                        8'h10: period_cycles <= HWDATA[15:0];
-                        8'h14: rate_remainder <= HWDATA[26:0];
-                        8'h18: rate_denominator <= HWDATA[26:0];
-                        8'h1C: stream_skew <= HWDATA[0];
-                        8'h20: frame_words0 <= HWDATA[15:0];
-                        8'h24: frame_words1 <= HWDATA[15:0];
-                        8'h28: frame_words2 <= HWDATA[15:0];
-                        8'h2C: burst_window_cycles <= HWDATA;
-                        8'h30: burst_active_cycles <= HWDATA;
-                        8'h34: max_chunks <= HWDATA;
+                        6'h04: period_cycles <= HWDATA[15:0];
+                        6'h05: rate_remainder <= HWDATA[15:0];
+                        6'h06: rate_denominator <= HWDATA[15:0];
+                        6'h07: stream_skew <= HWDATA[0];
+                        6'h08: frame_words0 <= HWDATA[15:0];
+                        6'h09: frame_words1 <= HWDATA[15:0];
+                        6'h0A: frame_words2 <= HWDATA[15:0];
+                        6'h0B: burst_window_cycles <= HWDATA;
+                        6'h0C: burst_active_cycles <= HWDATA;
+                        6'h0D: max_chunks <= HWDATA;
                         default: rejected_writes <= rejected_writes + 1'b1;
                     endcase
                 end else begin
@@ -107,37 +147,7 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                 end
             end
             if (accepted && !HWRITE) begin
-                HRDATA <= 0;
-                if (selected) begin
-                    case (HADDR[7:0])
-                        8'h00: HRDATA <= XCLK_PERIOD;
-                        8'h04: HRDATA <= {30'd0, capture_state};
-                        8'h08: HRDATA <= 32'h484C0001;
-                        8'h0C: HRDATA <= cycle_count;
-                        8'h10: HRDATA <= {16'd0, period_cycles};
-                        8'h14: HRDATA <= {5'd0, rate_remainder};
-                        8'h18: HRDATA <= {5'd0, rate_denominator};
-                        8'h1C: HRDATA <= {31'd0, stream_skew};
-                        8'h20: HRDATA <= {8'd0, frame_words0};
-                        8'h24: HRDATA <= {8'd0, frame_words1};
-                        8'h28: HRDATA <= {8'd0, frame_words2};
-                        8'h2C: HRDATA <= burst_window_cycles;
-                        8'h30: HRDATA <= burst_active_cycles;
-                        8'h34: HRDATA <= max_chunks;
-                        8'h38: HRDATA <= produced_words;
-                        8'h3C: HRDATA <= rejected_writes;
-                        8'h40: HRDATA <= completed_chunks[0];
-                        8'h44: HRDATA <= completed_chunks[1];
-                        8'h48: HRDATA <= completed_chunks[2];
-                        8'h4C: HRDATA <= completed_at[0];
-                        8'h50: HRDATA <= completed_at[1];
-                        8'h54: HRDATA <= completed_at[2];
-                        8'h58: HRDATA <= frame_count0;
-                        8'h5C: HRDATA <= frame_count1;
-                        8'h60: HRDATA <= frame_count2;
-                        default: HRDATA <= 0;
-                    endcase
-                end
+                HRDATA <= selected ? read_register(word_offset) : 32'd0;
             end
         end
     end
