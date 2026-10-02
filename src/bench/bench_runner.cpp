@@ -65,7 +65,7 @@ int TransportBenchRunner::run() {
         {"40Mbps 2:1:1", 40000000U, true, BENCH_LOAD_SECONDS, false, false},
         {"48Mbps exploratory", 48000000U, false, BENCH_EXPLORE_SECONDS, true, false},
         {"60Mbps exploratory", 60000000U, true, BENCH_EXPLORE_SECONDS, true, false},
-        {"500kbps full-byte", 500000U, false, BENCH_EXPLORE_SECONDS, true, false},
+        {"500kbps full-byte", 500000U, false, BENCH_EXPLORE_SECONDS, false, false},
         {"38Mbps average burst", 60000000U, false, BENCH_LOAD_SECONDS, false, true},
     };
     for (const RateConfig& profile : sustained) {
@@ -405,6 +405,18 @@ bool TransportBenchRunner::run_profile(
         discarded_tail[0], discarded_tail[1], discarded_tail[2]
     );
     if (!pass && !config.exploratory) suite_failed_ = true;
+    if (config.exploratory &&
+        service_.status().capture_state != transport::CaptureState::STOPPED) {
+        backend_.clear_fault_injections();
+        const bool recovered = service_.request_restart() && wait_for_state(
+            transport::CaptureState::RUNNING, k_start_timeout_ms, true
+        ) && stop_and_wait(k_stop_timeout_ms);
+        report("exploratory recovery", recovered);
+        if (!recovered) {
+            suite_failed_ = true;
+            return false;
+        }
+    }
     return pass || config.exploratory;
 }
 
@@ -419,9 +431,9 @@ bool TransportBenchRunner::run_epoch_lifecycle(std::uint32_t frame_words) {
         }
         service_for_ms(20U);
         const bool first_epoch_has_data =
-            observer_.descriptors_for_stream(0U) != 0U &&
-            observer_.descriptors_for_stream(1U) != 0U &&
-            observer_.descriptors_for_stream(2U) != 0U;
+            observer_.epoch_descriptors_for_stream(0U) != 0U &&
+            observer_.epoch_descriptors_for_stream(1U) != 0U &&
+            observer_.epoch_descriptors_for_stream(2U) != 0U;
         const std::array<std::uint32_t, 3U> before_restart = {
             observer_.descriptors_for_stream(0U),
             observer_.descriptors_for_stream(1U),
@@ -505,7 +517,7 @@ bool TransportBenchRunner::run_fault_recovery(std::uint32_t frame_words) {
         return faulted && stopped;
     };
     const bool crc = exercise("CRC error recovery", &BenchSdkBackend::fail_next_crc);
-    const bool dma = exercise("mid-SPI DMA recovery", &BenchSdkBackend::fail_next_dma_start);
+    const bool dma = exercise("SPI DMA start error recovery", &BenchSdkBackend::fail_next_dma_start);
     const bool wrdone = exercise("WR_DONE timeout recovery", &BenchSdkBackend::timeout_next_wrdone);
     const bool pass = crc && dma && wrdone;
     report("fault injection and recovery", pass);
@@ -520,13 +532,14 @@ bool TransportBenchRunner::start_and_wait(std::uint32_t timeout_ms) {
 bool TransportBenchRunner::stop_and_wait(std::uint32_t timeout_ms) {
     sample_metrics();
     backend_.enter_critical();
+    observer_.synchronize_epoch(service_.status().capture_epoch);
     bool coherent = false;
     for (unsigned int attempt = 0U; attempt < 8U && !coherent; ++attempt) {
         service_.on_gpio4_interrupt();
         coherent = diagnostics_.read_completed_coherent(
             last_stop_completed_, last_stop_cycle_);
         for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
-            last_stop_enqueued_[stream] = observer_.descriptors_for_stream(stream);
+            last_stop_enqueued_[stream] = observer_.epoch_descriptors_for_stream(stream);
             coherent = coherent &&
                 last_stop_completed_[stream] == last_stop_enqueued_[stream];
         }

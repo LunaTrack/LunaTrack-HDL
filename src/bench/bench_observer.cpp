@@ -2,6 +2,10 @@
 
 #include "transport/protocol/protocol_codec.hpp"
 
+#ifdef FT_BENCH_NATIVE_TEST
+#include <chrono>
+#endif
+
 namespace ft::bench {
 
 void BenchObserver::on_isr_timing(
@@ -63,6 +67,7 @@ void BenchObserver::reset() {
     frame_words_.fill(0U);
     next_sequence_.fill(0U);
     descriptors_by_stream_.fill(0U);
+    epoch_descriptors_by_stream_.fill(0U);
     last_descriptor_cycle_by_stream_.fill(0U);
     last_hw_descriptor_cycle_by_stream_.fill(0U);
     combine_validation_ = false;
@@ -76,6 +81,7 @@ void BenchObserver::reset() {
     records_started_ = 0U;
     records_completed_ = 0U;
     records_failed_ = 0U;
+    records_discarded_ = 0U;
     payload_checks_ = 0U;
     last_descriptor_cycle_ = 0U;
     last_complete_us_ = 0U;
@@ -88,7 +94,16 @@ void BenchObserver::reset() {
 
 void BenchObserver::begin_epoch() {
     next_sequence_.fill(0U);
+    epoch_descriptors_by_stream_.fill(0U);
     have_epoch_ = false;
+}
+
+void BenchObserver::synchronize_epoch(std::uint16_t epoch) {
+    if (have_epoch_ && observed_epoch_ == epoch) return;
+    next_sequence_.fill(0U);
+    epoch_descriptors_by_stream_.fill(0U);
+    observed_epoch_ = epoch;
+    have_epoch_ = true;
 }
 
 void BenchObserver::set_frame_words(
@@ -119,11 +134,7 @@ void BenchObserver::on_descriptor(
         finish_descriptor_timing(0xFFU, entry_cycle);
         return;
     }
-    if (!have_epoch_ || descriptor.capture_epoch != observed_epoch_) {
-        next_sequence_.fill(0U);
-        observed_epoch_ = descriptor.capture_epoch;
-        have_epoch_ = true;
-    }
+    synchronize_epoch(descriptor.capture_epoch);
     if (descriptor.slot >= transport::k_camera_chunk_count) {
         fail("descriptor ring slot out of range");
     }
@@ -132,10 +143,11 @@ void BenchObserver::on_descriptor(
     }
     next_sequence_[descriptor.stream_id] = descriptor.sequence + 1U;
     ++descriptors_by_stream_[descriptor.stream_id];
+    ++epoch_descriptors_by_stream_[descriptor.stream_id];
     const std::uint32_t hw_entry_cycle = diagnostics_.read(
         HeadlessDiagnostics::CYCLE
     );
-    if (descriptors_by_stream_[descriptor.stream_id] > 1U) {
+    if (epoch_descriptors_by_stream_[descriptor.stream_id] > 1U) {
         const std::uint32_t gap = hw_entry_cycle -
             last_hw_descriptor_cycle_by_stream_[descriptor.stream_id];
         if (gap > max_hw_descriptor_gap_cycles_) {
@@ -145,7 +157,7 @@ void BenchObserver::on_descriptor(
     last_hw_descriptor_cycle_by_stream_[descriptor.stream_id] = hw_entry_cycle;
     const std::uint32_t previous =
         last_descriptor_cycle_by_stream_[descriptor.stream_id];
-    if (descriptors_by_stream_[descriptor.stream_id] > 1U) {
+    if (epoch_descriptors_by_stream_[descriptor.stream_id] > 1U) {
         const std::uint32_t gap = last_descriptor_cycle_ - previous;
         if (gap > max_descriptor_gap_cycles_) max_descriptor_gap_cycles_ = gap;
     }
@@ -277,6 +289,11 @@ void BenchObserver::on_record_started(
     }
 }
 
+void BenchObserver::on_record_discarded(const transport::ChunkDescriptor& descriptor) {
+    (void) descriptor;
+    ++records_discarded_;
+}
+
 void BenchObserver::on_record_complete(
     const transport::ChunkDescriptor& descriptor,
     bool success,
@@ -293,6 +310,12 @@ void BenchObserver::on_record_complete(
 
 bool BenchObserver::passed() const {
     return passed_;
+}
+
+std::uint32_t BenchObserver::epoch_descriptors_for_stream(
+    std::uint8_t stream
+) const {
+    return epoch_descriptors_by_stream_[stream];
 }
 
 const char* BenchObserver::failure() const {
@@ -382,9 +405,14 @@ void BenchObserver::finish_descriptor_timing(
 }
 
 std::uint32_t BenchObserver::cycle_counter() {
+#ifdef FT_BENCH_NATIVE_TEST
+    // Native tests validate accounting/payloads, not AG32 cycle timing.
+    return (std::uint32_t) std::chrono::steady_clock::now().time_since_epoch().count();
+#else
     std::uint32_t value = 0U;
     asm volatile("csrr %0, mcycle" : "=r" (value));
     return value;
+#endif
 }
 
 }  // namespace ft::bench

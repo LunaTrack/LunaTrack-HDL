@@ -8,6 +8,9 @@ namespace ft::bench {
 class HeadlessDiagnostics final {
 public:
     static constexpr std::uintptr_t k_base = 0x60000000U;
+    explicit HeadlessDiagnostics(volatile std::uint32_t* registers =
+        reinterpret_cast<volatile std::uint32_t*>(k_base))
+        : registers_(registers) {}
     static constexpr std::uint32_t k_signature = 0x484C0001U;
 
     enum Offset : std::uint32_t {
@@ -84,8 +87,7 @@ public:
     }
 
 private:
-    volatile std::uint32_t* registers_ =
-        reinterpret_cast<volatile std::uint32_t*>(k_base);
+    volatile std::uint32_t* registers_;
 };
 
 }  // namespace ft::bench
