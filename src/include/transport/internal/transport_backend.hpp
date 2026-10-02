@@ -98,6 +98,13 @@ public:
         (void) completed_at_us;
     }
 
+    // A record discarded because capture is stopping never reached SPI/DMA.
+    // Keep this separate from on_record_complete(false), which denotes a
+    // transport error and transitions the service to FAULT.
+    virtual void on_record_discarded(const ChunkDescriptor& descriptor) {
+        (void) descriptor;
+    }
+
     virtual void on_isr_timing(
         std::uint32_t entry_cycles,
         std::uint32_t exit_cycles
