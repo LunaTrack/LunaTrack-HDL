@@ -81,6 +81,8 @@ public:
         received.fill(0);
         boundary_stall_until = 0;
         model.stop_request = 0;
+        check_cadence = true;
+        last_completion_cycle = cycles;
         send(0, 0, false);
         model.word_valid = 0;
         model.stop_request = 1;
@@ -90,17 +92,13 @@ public:
         model.stop_request = 0;
         simulation.reset();
         sim::require(model.reset_clean, "AHB orphan reset ownership");
+        last_completion_cycle = cycles;
         sent.fill(0);
         received.fill(0);
         pending = false;
         hold_previous = false;
         for (uint32_t index = 0; index < 32; ++index) send(0, index, false);
         idle(10);
-        check_cadence = true;
-        // The warm-up idle may already retire the first grouped command.
-        // Start cadence measurement from the settled current cycle rather
-        // than comparing the next completion against time zero.
-        last_completion_cycle = cycles;
         forced_ready = 1;
         idle(200);
         require_drained(32, 0, 0);

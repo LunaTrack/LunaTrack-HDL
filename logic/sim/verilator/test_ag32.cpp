@@ -31,6 +31,7 @@ public:
         auto& model = simulation.model;
         model.clk = 0;
         model.nrst = 0;
+        model.stop_request = 0;
         model.word_valid = 0;
         model.word_data = 0;
         model.word_sel = 0;
@@ -65,7 +66,10 @@ public:
         for (uint32_t cam = 0; cam < 3; ++cam) send(cam, words_per_camera, true);
         drain();
         sim::require(received == std::array<uint32_t, 3>{2101, 2101, 2101}, "AG32 isolated tail counts");
-        sim::require(model.interrupts == 7 && model.frame_ends == 0, "AG32 isolated tail events");
+        // The tail contains a frame end but does not complete a 700-halfword
+        // chunk, so GPIO9 keeps the previous chunk snapshot until the next
+        // chunk boundary.
+        sim::require(model.interrupts == 7 && model.frame_ends == 7, "AG32 isolated tail events");
         verify_all_sram();
         sim::require(grouped_writes > 0 && low_halfwords == 6 && high_halfwords == 3,
                      "AG32 grouped and both halfword lane coverage");
@@ -97,6 +101,7 @@ private:
     std::array<uint32_t, 3> sent{};
     std::array<uint32_t, 3> issued{};
     std::array<uint32_t, 3> received{};
+    std::array<bool, 3> expected_frame_phases{};
     uint64_t cycles = 0;
     uint32_t data_cam = 0;
     uint32_t data_index = 0;
@@ -231,9 +236,14 @@ private:
                                               (expected_data & mask);
         touched_lanes[completed_sram_index] |= data_size == 2 ? 3U : (lane ? 2U : 1U);
         for (uint32_t index = data_index; index < data_index + data_size; ++index) {
-            if (input_frames[data_cam][index]) expected_frame_ends ^= 1U << data_cam;
+            if (input_frames[data_cam][index]) expected_frame_phases[data_cam] =
+                !expected_frame_phases[data_cam];
         }
         received[data_cam] += data_size;
+        if (received[data_cam] % 700 == 0)
+            expected_frame_ends = static_cast<uint8_t>(
+                (expected_frame_ends & ~(1U << data_cam)) |
+                (expected_frame_phases[data_cam] ? (1U << data_cam) : 0));
         completed = true;
     }
 
