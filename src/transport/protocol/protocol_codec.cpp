@@ -85,6 +85,20 @@ void ProtocolCodec::build_header(
     const TransportHeader& fields,
     const std::uint8_t* payload
 ) {
+    build_metadata(header, fields);
+    std::uint32_t crc = crc32_ieee_update(
+        0xFFFFFFFFU,
+        header.data(),
+        k_transport_metadata_bytes
+    );
+    crc = crc32_ieee_update(crc, payload, fields.payload_bytes);
+    write_le32(header.data() + k_transport_crc_offset, crc32_ieee_finish(crc));
+}
+
+void ProtocolCodec::build_metadata(
+    std::array<std::uint8_t, k_transport_header_bytes>& header,
+    const TransportHeader& fields
+) {
     write_le16(header.data() + 0U, fields.magic);
     header[2] = fields.version;
     header[3] = fields.stream_id;
@@ -94,14 +108,7 @@ void ProtocolCodec::build_header(
     write_le16(header.data() + 12U, fields.payload_bytes);
     header[14] = fields.frame_id;
     header[15] = fields.frame_flags;
-
-    std::uint32_t crc = crc32_ieee_update(
-        0xFFFFFFFFU,
-        header.data(),
-        k_transport_metadata_bytes
-    );
-    crc = crc32_ieee_update(crc, payload, fields.payload_bytes);
-    write_le32(header.data() + k_transport_crc_offset, crc32_ieee_finish(crc));
+    write_le32(header.data() + k_transport_crc_offset, 0U);
 }
 
 bool ProtocolCodec::build_record(

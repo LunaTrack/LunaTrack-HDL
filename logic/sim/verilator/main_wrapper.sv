@@ -6,6 +6,8 @@ module main_wrapper(
     input logic [7:0] camera_data [0:2],
     input logic [2:0] pc, vs, hs,
     output wire [2:0] ints, frames,
+    output wire capture_stopped,
+    output wire [1:0] capture_state,
     output wire hsel, hready, hwrite,
     output wire [1:0] htrans,
     output wire [2:0] hsize, hburst,
@@ -56,6 +58,7 @@ module main_wrapper(
         .dvp0_vsync(vsync_bus[0]),
         .dvp0_hsync(hsync_bus[0]),
         .cambuf_int0_in(ints[0]),
+        .capture_stopped_in(capture_stopped),
         .cam_frame_end0_in(frames[0]),
         .dvp1_d0(camera_bus1[0]),
         .dvp1_d1(camera_bus1[1]),
@@ -139,6 +142,7 @@ module main_wrapper(
     assign packed_data = dut.packed_word.d;
     assign packed_sel = dut.packed_word.sel;
     assign packed_frame_end = dut.packed_word.frame_end;
+    assign capture_state = dut.capture_state;
     assign fifo_wr_ptr = dut.ahb_ctrl.wr_ptr;
     assign fifo_rd_ptr = dut.ahb_ctrl.rd_ptr;
     assign fifo_pending_valid = {dut.ahb_ctrl.pending_valid2,

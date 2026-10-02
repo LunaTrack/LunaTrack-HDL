@@ -461,7 +461,9 @@ private:
                 "MAIN chunk interrupt"
             );
             check(
-                ((model.frames >> cam) & 1U) == (cameras[cam].received / fixtures[cam].words.size()) % 2,
+                ((model.frames >> cam) & 1U) ==
+                    (((cameras[cam].received / chunk_halfwords) * chunk_halfwords) /
+                     fixtures[cam].words.size()) % 2,
                 "MAIN frame interrupt"
             );
         }

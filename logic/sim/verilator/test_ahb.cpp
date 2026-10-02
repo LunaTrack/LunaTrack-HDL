@@ -26,6 +26,7 @@ public:
     void run() {
         auto& model = simulation.model;
         model.word_valid = 0;
+        model.stop_request = 0;
         model.hreadyout = 1;
         simulation.reset();
         sim::require(model.reset_clean, "AHB initial reset ownership");
@@ -51,12 +52,26 @@ public:
         std::cout << "TB_AHB_PIPELINE PASS: 11000 words/camera, grouped 32-bit writes, "
                   << "ring wraps, stalls, max occupancy=" << max_occupancy << '\n';
 
-        // Queue frame-ending words while the bus is held, then discard them by reset.
+        // Queue frame-ending words while the bus is held, then request STOP.
+        // The accepted FIFO entries must drain before writer reset is allowed.
         forced_ready = 0;
+        model.stop_request = 0;
         for (uint32_t cam = 0; cam < 3; ++cam) send(cam, words_per_camera, true);
         idle(10);
         sim::require(model.hsel && !model.hreadyout, "AHB reset has an in-flight stalled transfer");
         model.word_valid = 0;
+        model.stop_request = 1;
+        idle(10);
+        sim::require(!model.drain_done, "AHB drain completed through a stalled transfer");
+        forced_ready = 1;
+        idle(300);
+        sim::require(model.drain_done && !model.hsel && received == sent,
+                     "AHB STOP did not drain accepted ownership");
+
+        // An orphan halfword is deliberately excluded from the drain count
+        // and is discarded by the following writer reset. It must not pair
+        // with the next epoch's first halfword.
+        model.stop_request = 0;
         simulation.reset();
         sim::require(model.reset_clean && model.wr_ptr == 0 && model.rd_ptr == 0 &&
                      !model.enqueue_valid, "AHB reset did not discard queued ownership/events");
@@ -65,10 +80,27 @@ public:
         sent.fill(0);
         received.fill(0);
         boundary_stall_until = 0;
+        model.stop_request = 0;
+        send(0, 0, false);
+        model.word_valid = 0;
+        model.stop_request = 1;
+        idle(10);
+        sim::require(model.drain_done && model.wr_ptr == 0,
+                     "AHB STOP did not discard orphan halfword");
+        model.stop_request = 0;
+        simulation.reset();
+        sim::require(model.reset_clean, "AHB orphan reset ownership");
+        sent.fill(0);
+        received.fill(0);
+        pending = false;
+        hold_previous = false;
         for (uint32_t index = 0; index < 32; ++index) send(0, index, false);
         idle(10);
         check_cadence = true;
-        last_completion_cycle = 0;
+        // The warm-up idle may already retire the first grouped command.
+        // Start cadence measurement from the settled current cycle rather
+        // than comparing the next completion against time zero.
+        last_completion_cycle = cycles;
         forced_ready = 1;
         idle(200);
         require_drained(32, 0, 0);
@@ -218,7 +250,11 @@ private:
         for (uint32_t cam = 0; cam < 3; ++cam) {
             sim::require(((model.interrupts >> cam) & 1U) == (received[cam] / 700) % 2,
                          "AHB chunk toggle camera=" + std::to_string(cam));
-            const auto expected_frames = (received[cam] / 997) % 2;
+            // Frame GPIO is a snapshot taken only when the chunk completes.
+            // A frame boundary in the following chunk must not be visible to
+            // the ISR sampling the current chunk.
+            const auto visible_words = (received[cam] / 700) * 700;
+            const auto expected_frames = (visible_words / 997) % 2;
             sim::require(((model.frame_ends >> cam) & 1U) == expected_frames,
                          "AHB frame toggle camera=" + std::to_string(cam));
         }

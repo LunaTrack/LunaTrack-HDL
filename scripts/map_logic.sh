@@ -72,7 +72,7 @@ if [[ "$output_dir" != "$logic_dir" ]]; then
 fi
 
 head=$(git -C "$workspace_dir" rev-parse HEAD) || script_die 'cannot identify source revision'
-names=(common.sv sdp8x1024.sv dvp.sv spatial_dpcm.sv rice.sv bitpacker.sv ahb_mem32_pipeline.sv main.sv)
+names=(common.sv capture_lifecycle.sv sdp8x1024.sv dvp.sv spatial_dpcm.sv rice.sv bitpacker.sv ahb_mem32_pipeline.sv main.sv)
 sources=()
 for name in "${names[@]}"; do
     script_require_file "$rtl_dir/$name"

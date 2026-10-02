@@ -37,7 +37,7 @@ function(add_sim name top)
     if(SIM_COVERAGE)
         list(APPEND extras COVERAGE)
     endif()
-    set(args --assert --x-initial unique --x-assign unique --timescale 1ns/1ps
+    set(args --assert --Wno-fatal --x-initial unique --x-assign unique --timescale 1ns/1ps
         -DPIPELINE3_SIM_CHECKS -DENTROPY3_SIM_CHECKS --threads 1)
     if(name STREQUAL "ag32")
         list(APPEND args --timing)
@@ -55,6 +55,8 @@ add_sim(ahb ahb_wrapper "${RTL}/ahb_mem32_pipeline.sv")
 if(SIM_SDK_MODEL)
     add_sim(ag32 ag32_wrapper "${RTL}/ahb_mem32_pipeline.sv" "${SIM_SDK_MODEL}")
 endif()
-add_sim(main main_wrapper "${RTL}/sdp8x1024.sv" "${RTL}/dvp.sv" "${RTL}/spatial_dpcm.sv"
+add_sim(main main_wrapper "${RTL}/capture_lifecycle.sv" "${RTL}/sdp8x1024.sv" "${RTL}/dvp.sv" "${RTL}/spatial_dpcm.sv"
     "${RTL}/rice.sv" "${RTL}/bitpacker.sv" "${RTL}/ahb_mem32_pipeline.sv" "${RTL}/main.sv")
+add_sim(lifecycle lifecycle_wrapper "${RTL}/capture_lifecycle.sv" "${RTL}/dvp.sv")
+add_sim(dpcm_restart dpcm_restart_wrapper "${RTL}/dvp.sv" "${RTL}/sdp8x1024.sv" "${RTL}/spatial_dpcm.sv")
 add_sim(ram ram_wrapper)

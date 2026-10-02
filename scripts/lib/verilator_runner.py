@@ -88,7 +88,8 @@ def source_manifest():
 def main():
     parser = ResultArgumentParser()
     parser.add_argument('--suite', choices=['all', 'verilator', 'icarus'], default='all')
-    parser.add_argument('--test', choices=['med', 'quant', 'entropy', 'ahb', 'ag32', 'main', 'ram'])
+    parser.add_argument('--test', choices=['med', 'quant', 'entropy', 'ahb', 'ag32',
+                                           'main', 'lifecycle', 'dpcm_restart', 'ram'])
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--main-clock-mhz', '-MainClockMHz', type=int, action='append')
     parser.add_argument('--output-dir', '-OutputDir', '-o', default=str(ROOT / 'logic/build/sim'))
@@ -148,7 +149,10 @@ def execute(args, out, ucrt, report):
             report[name + '_version'] = subprocess.check_output(
                 [tool, '--version'], text=True, timeout=30).splitlines()[0]
     if args.suite != 'icarus':
-        selected = [args.test] if args.test else ['ram', 'med', 'quant', 'entropy', 'ahb', 'ag32', 'main']
+        selected = [args.test] if args.test else [
+            'ram', 'med', 'quant', 'entropy', 'ahb', 'ag32',
+            'lifecycle', 'dpcm_restart', 'main'
+        ]
         if args.skip_ag32:
             selected = [name for name in selected if name != 'ag32']
         build = out / 'verilator' / mode

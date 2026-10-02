@@ -29,12 +29,33 @@ module DVP_CAPTURE(
     (* async_reg = 1, keep = 1 *) boolean frame_stabilized_ff1;
     (* async_reg = 1, keep = 1 *) boolean frame_stabilized_ff2;
     boolean frame_stabilized_ff3;
+    // nRST is asserted asynchronously by the SYSCLK lifecycle controller.
+    // Release is delayed two PCLK edges so a stopped camera never observes a
+    // half-released capture domain when its clock resumes.
+    (* async_reg = 1, keep = 1 *) logic capture_reset_ff1;
+    (* async_reg = 1, keep = 1 *) logic capture_reset_ff2;
 
     fsize x;
     fsize y;
 
+	always_ff @(posedge dvp.PCLK or negedge nRST)
+		if (!nRST) begin
+			capture_reset_ff1 <= 1'b0;
+			capture_reset_ff2 <= 1'b0;
+		end else begin
+			capture_reset_ff1 <= 1'b1;
+			capture_reset_ff2 <= capture_reset_ff1;
+		end
+
     always_ff @(posedge dvp.PCLK or negedge nRST)
 		if (!nRST) begin
+			x <= 0;
+			y <= 0;
+            pixel.req_valid <= 0;
+            frame_stabilized_ff1 <= 0;
+            frame_stabilized_ff2 <= 0;
+            frame_stabilized_ff3 <= 0;
+		end else if (!capture_reset_ff2) begin
 			x <= 0;
 			y <= 0;
             pixel.req_valid <= 0;
@@ -63,7 +84,7 @@ module DVP_CAPTURE(
 		end
     // Payload has no asynchronous reset. The toggle alone owns validity.
     always_ff @(posedge dvp.PCLK)
-        if (!dvp.VSYNC && dvp.HSYNC && frame_stabilized_ff3) begin
+        if (capture_reset_ff2 && !dvp.VSYNC && dvp.HSYNC && frame_stabilized_ff3) begin
             pixel.data <= dvp.D;
             pixel.x <= x;
             pixel.yeq0 <= y == 0;

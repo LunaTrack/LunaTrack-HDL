@@ -111,7 +111,11 @@ script_run_agm() {
     # af_cmd is normally a batch file.  Always use cmd/call for batch tools so
     # the same entry point works from MSYS2 and from a native Windows prompt.
     if [[ "$windows_tool" =~ \.(bat|cmd)$ ]]; then
-        cmd.exe /d /c call "$windows_tool" "$@"
+        # /d and /c are cmd switches, not MSYS paths. Conversion otherwise
+        # launches an interactive cmd which can exit successfully without
+        # ever running the fit. Callers already convert file paths explicitly.
+        MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 \
+            cmd.exe /d /c call "$windows_tool" "$@"
     else
         "$tool" "$@"
     fi

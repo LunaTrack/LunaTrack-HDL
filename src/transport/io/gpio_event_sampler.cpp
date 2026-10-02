@@ -1,69 +1,52 @@
 #include "transport/internal/gpio_event_sampler.hpp"
 
-#include <board.h>
-
 namespace ft::transport::internal {
-namespace {
-
-constexpr std::uint8_t k_cambuf_interrupt_mask =
-    GPIO_BIT1 | GPIO_BIT2 | GPIO_BIT3;
-constexpr std::uint8_t k_frame_end_mask =
-    GPIO_BIT0 | GPIO_BIT1 | GPIO_BIT2;
-
-}  // namespace
-
 void GpioEventSampler::reset() {
     interrupt_level_ = 0U;
     frame_end_level_ = 0U;
+    sampled_frame_end_level_ = 0U;
+    chunk_changes_ = 0U;
+    frame_snapshot_changes_ = 0U;
 }
 
-void GpioEventSampler::initialize_baseline() {
-    interrupt_level_ = GPIO_GetValue(GPIO4, k_cambuf_interrupt_mask) &
-                       k_cambuf_interrupt_mask;
-    frame_end_level_ = GPIO_GetValue(GPIO9, k_frame_end_mask) &
-                       k_frame_end_mask;
+void GpioEventSampler::initialize_baseline(
+    std::uint8_t gpio4_levels,
+    std::uint8_t gpio9_levels
+) {
+    interrupt_level_ = gpio4_levels & k_gpio4_chunk_mask;
+    frame_end_level_ = gpio9_levels & k_gpio9_frame_snapshot_mask;
+    sampled_frame_end_level_ = frame_end_level_;
+    chunk_changes_ = 0U;
+    frame_snapshot_changes_ = 0U;
 }
 
-void GpioEventSampler::sample(TransportState& state) {
-    const std::uint8_t levels = GPIO_GetValue(
-        GPIO4,
-        k_cambuf_interrupt_mask
-    ) & k_cambuf_interrupt_mask;
-    const std::uint8_t changed = levels ^ interrupt_level_;
+std::uint8_t GpioEventSampler::sample(
+    std::uint8_t gpio4_levels,
+    std::uint8_t gpio9_levels
+) {
+    const std::uint8_t levels = gpio4_levels & k_gpio4_chunk_mask;
+    chunk_changes_ = levels ^ interrupt_level_;
     interrupt_level_ = levels;
+    const std::uint8_t frame_levels =
+        gpio9_levels & k_gpio9_frame_snapshot_mask;
+    frame_snapshot_changes_ = frame_levels ^ frame_end_level_;
+    sampled_frame_end_level_ = frame_levels;
+    return chunk_changes_;
+}
 
-    for (
-        std::uint8_t stream = 0U;
-        stream < k_transport_stream_count;
-        ++stream
-    ) {
-        const std::uint8_t bit = (std::uint8_t) (GPIO_BIT1 << stream);
-        if ((changed & bit) == 0U) continue;
-        if (!state.status.capture_active) continue;
-        if (state.status.pending_chunks[stream] >= k_camera_chunk_count) {
-            ++state.status.source_overruns;
-            state.status.capture_active = false;
-        } else {
-            ++state.status.pending_chunks[stream];
-        }
-    }
+std::uint8_t GpioEventSampler::chunk_changes() const {
+    return chunk_changes_;
+}
 
-    const std::uint8_t frame_end_levels = GPIO_GetValue(
-        GPIO9,
-        k_frame_end_mask
-    ) & k_frame_end_mask;
-    const std::uint8_t changed_frame_end =
-        frame_end_levels ^ frame_end_level_;
-    frame_end_level_ = frame_end_levels;
-    for (
-        std::uint8_t stream = 0U;
-        stream < k_transport_stream_count;
-        ++stream
-    ) {
-        if ((changed_frame_end & (std::uint8_t) (GPIO_BIT0 << stream)) != 0U) {
-            state.frame_end_pending[stream] = true;
-        }
-    }
+std::uint8_t GpioEventSampler::frame_snapshot_changes() const {
+    return frame_snapshot_changes_;
+}
+
+void GpioEventSampler::commit_frame_snapshot(std::uint8_t mask) {
+    frame_end_level_ = (std::uint8_t) (
+        (frame_end_level_ & (std::uint8_t) ~mask) |
+        (sampled_frame_end_level_ & mask)
+    );
 }
 
 }  // namespace ft::transport::internal

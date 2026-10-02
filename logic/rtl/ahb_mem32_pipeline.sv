@@ -25,10 +25,12 @@ module AHB_MEM32_PIPELINE #(
 )(
     input logic nRST,
     input logic SYSCLK,
+    input logic stop_request,
     input packed16_t word_in,
     ahb_master_if ahb,
     output logic [2:0] interrupts_out,
-    output logic [2:0] frame_end_out
+    output logic [2:0] frame_end_out,
+    output logic drain_done
 );
     localparam integer CHUNK_HALFWORDS = CHUNK_BYTES / 2;
     localparam integer CHANNEL_HALFWORDS = CHUNK_HALFWORDS * CHUNK_COUNT;
@@ -101,6 +103,8 @@ module AHB_MEM32_PIPELINE #(
     logic command_valid;
     logic [2:0] dispatch_onehot;
     logic [1:0] bus_state;
+    logic [2:0] frame_phase;
+    logic [1:0] drain_idle_count;
 
     wire fetch_to_dispatch = fetch_valid && !dispatch_valid;
     wire dispatch_to_command = dispatch_valid && !command_valid;
@@ -108,6 +112,11 @@ module AHB_MEM32_PIPELINE #(
     wire fetch_space = !fetch_valid || fetch_to_dispatch;
     wire read_busy = read_wait0 || read_wait1 || read_delivery;
     wire read_issue = !read_busy && fetch_space && rd_ptr != wr_ptr;
+    wire ownership_idle = (wr_ptr == rd_ptr) && !enqueue_valid &&
+                          !read_wait0 && !read_wait1 && !read_delivery &&
+                          !fetch_valid && !dispatch_valid && !command_valid &&
+                          bus_state == BUS_IDLE;
+    wire drain_candidate = stop_request && ownership_idle;
 
     wire reserve0 = dispatch_to_command && dispatch_onehot[0];
     wire reserve1 = dispatch_to_command && dispatch_onehot[1];
@@ -211,10 +220,10 @@ module AHB_MEM32_PIPELINE #(
             input_offset_parity1 <= 1'b0;
             input_offset_parity2 <= 1'b0;
         end else begin
-            enqueue_valid <= group_valid;
+            enqueue_valid <= group_valid && !stop_request;
             enqueue_word <= group_word;
 
-            if (word_in.valid && word_in.sel < 2'd3) begin
+            if (!stop_request && word_in.valid && word_in.sel < 2'd3) begin
                 case (word_in.sel)
                     2'd0: begin
                         input_offset_parity0 <= ~input_offset_parity0;
@@ -388,6 +397,23 @@ module AHB_MEM32_PIPELINE #(
         end
     end
 
+    // STOP drains accepted FIFO ownership before the lifecycle controller
+    // asserts writer reset. An unpaired halfword is intentionally excluded
+    // from the idle condition and is discarded by that reset.
+    always_ff @(posedge SYSCLK or negedge nRST) begin
+        if (!nRST) begin
+            drain_idle_count <= 2'd0;
+            drain_done <= 1'b0;
+        end else if (!stop_request || !drain_candidate) begin
+            drain_idle_count <= 2'd0;
+            drain_done <= 1'b0;
+        end else begin
+            if (drain_idle_count != 2'd2)
+                drain_idle_count <= drain_idle_count + 2'd1;
+            drain_done <= drain_idle_count >= 2'd1;
+        end
+    end
+
     // A non-overlapped address/data state machine intentionally inserts a
     // clean registered boundary. With an unstalled slave it completes one
     // grouped write every three to four clocks, still exceeding the maximum
@@ -397,6 +423,7 @@ module AHB_MEM32_PIPELINE #(
             bus_state <= BUS_IDLE;
             interrupts_out <= 3'b000;
             frame_end_out <= 3'b000;
+            frame_phase <= 3'b000;
         end else begin
             case (bus_state)
                 BUS_IDLE: begin
@@ -415,21 +442,30 @@ module AHB_MEM32_PIPELINE #(
                         case (bus_word.sel)
                             2'd0: begin
                                 if (bus_word.frame_end)
-                                    frame_end_out[0] <= ~frame_end_out[0];
-                                if (bus_word.chunk_end)
+                                    frame_phase[0] <= ~frame_phase[0];
+                                if (bus_word.chunk_end) begin
+                                    frame_end_out[0] <= bus_word.frame_end ?
+                                        ~frame_phase[0] : frame_phase[0];
                                     interrupts_out[0] <= ~interrupts_out[0];
+                                end
                             end
                             2'd1: begin
                                 if (bus_word.frame_end)
-                                    frame_end_out[1] <= ~frame_end_out[1];
-                                if (bus_word.chunk_end)
+                                    frame_phase[1] <= ~frame_phase[1];
+                                if (bus_word.chunk_end) begin
+                                    frame_end_out[1] <= bus_word.frame_end ?
+                                        ~frame_phase[1] : frame_phase[1];
                                     interrupts_out[1] <= ~interrupts_out[1];
+                                end
                             end
                             2'd2: begin
                                 if (bus_word.frame_end)
-                                    frame_end_out[2] <= ~frame_end_out[2];
-                                if (bus_word.chunk_end)
+                                    frame_phase[2] <= ~frame_phase[2];
+                                if (bus_word.chunk_end) begin
+                                    frame_end_out[2] <= bus_word.frame_end ?
+                                        ~frame_phase[2] : frame_phase[2];
                                     interrupts_out[2] <= ~interrupts_out[2];
+                                end
                             end
                             default: ;
                         endcase
