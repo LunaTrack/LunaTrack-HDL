@@ -11,12 +11,15 @@ module LFSR_TEST_PRODUCER(
     input logic [15:0] frame_words2,
     input logic [21:0] burst_window_cycles,
     input logic [21:0] burst_active_cycles,
-    input logic [19:0] max_chunks,
+    // Finite test epochs are bounded to 65535 chunks.  Continuous 300-second
+    // profiles use zero (unlimited); chunk_index wraps without changing its
+    // low-five-bit payload pattern.
+    input logic [15:0] max_chunks,
     output packed16_t word_out,
     output logic [31:0] produced_words,
-    output logic [31:0] frame_count0,
-    output logic [31:0] frame_count1,
-    output logic [31:0] frame_count2
+    output logic [15:0] frame_count0,
+    output logic [15:0] frame_count1,
+    output logic [15:0] frame_count2
 );
     logic [15:0] cadence;
     logic [15:0] rate_phase;
@@ -24,9 +27,9 @@ module LFSR_TEST_PRODUCER(
     logic [1:0] turn;
     logic [1:0] selected_stream;
     logic [9:0] chunk_word [0:2];
-    logic [19:0] chunk_index [0:2];
+    logic [15:0] chunk_index [0:2];
     logic [15:0] frame_word [0:2];
-    logic [19:0] frame_count [0:2];
+    logic [15:0] frame_count [0:2];
     logic [15:0] lfsr [0:2];
     logic [15:0] selected_frame_words;
     wire burst_active = burst_window_cycles == 0 ||

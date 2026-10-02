@@ -14,9 +14,9 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     input logic writer_resetn,
     input logic [2:0] chunk_events,
     input logic [31:0] produced_words,
-    input logic [31:0] frame_count0,
-    input logic [31:0] frame_count1,
-    input logic [31:0] frame_count2,
+    input logic [15:0] frame_count0,
+    input logic [15:0] frame_count1,
+    input logic [15:0] frame_count2,
     output logic [15:0] period_cycles,
     // Rates are supplied in reduced fractional form.  A 16-bit denominator
     // covers all current headless profiles (38/40/48/60 Mbps) while removing
@@ -29,7 +29,7 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     output logic [15:0] frame_words2,
     output logic [21:0] burst_window_cycles,
     output logic [21:0] burst_active_cycles,
-    output logic [19:0] max_chunks,
+    output logic [15:0] max_chunks,
     output logic HREADYOUT,
     output logic HRESP,
     output logic [31:0] HRDATA
@@ -67,7 +67,7 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                 6'h0A: read_register = {8'd0, frame_words2};
                 6'h0B: read_register = burst_window_cycles;
                 6'h0C: read_register = burst_active_cycles;
-                6'h0D: read_register = max_chunks;
+                6'h0D: read_register = {16'd0, max_chunks};
                 6'h0E: read_register = produced_words;
                 6'h0F: read_register = rejected_writes;
                 6'h10: read_register = completed_chunks[0];
@@ -76,9 +76,9 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                 6'h13: read_register = completed_at[0];
                 6'h14: read_register = completed_at[1];
                 6'h15: read_register = completed_at[2];
-                6'h16: read_register = frame_count0;
-                6'h17: read_register = frame_count1;
-                6'h18: read_register = frame_count2;
+                6'h16: read_register = {16'd0, frame_count0};
+                6'h17: read_register = {16'd0, frame_count1};
+                6'h18: read_register = {16'd0, frame_count2};
                 default: read_register = 32'd0;
             endcase
         end
@@ -116,9 +116,9 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
             rate_remainder <= 0;
             rate_denominator <= 16'd1;
             stream_skew <= 0;
-            frame_words0 <= 24'd15833;
-            frame_words1 <= 24'd15833;
-            frame_words2 <= 24'd15833;
+            frame_words0 <= 16'd15833;
+            frame_words1 <= 16'd15833;
+            frame_words2 <= 16'd15833;
             burst_window_cycles <= 0;
             burst_active_cycles <= 0;
             max_chunks <= 0;
@@ -139,7 +139,7 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                         6'h0A: frame_words2 <= HWDATA[15:0];
                         6'h0B: burst_window_cycles <= HWDATA;
                         6'h0C: burst_active_cycles <= HWDATA;
-                        6'h0D: max_chunks <= HWDATA;
+                        6'h0D: max_chunks <= HWDATA[15:0];
                         default: rejected_writes <= rejected_writes + 1'b1;
                     endcase
                 end else begin

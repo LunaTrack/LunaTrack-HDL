@@ -41,8 +41,9 @@ module HEADLESS_MAIN(
     logic stream_skew;
     logic [15:0] frame_words0, frame_words1, frame_words2;
     logic [21:0] burst_window_cycles, burst_active_cycles;
-    logic [19:0] max_chunks;
-    logic [31:0] produced_words, frame_count0, frame_count1, frame_count2;
+    logic [15:0] max_chunks;
+    logic [31:0] produced_words;
+    logic [15:0] frame_count0, frame_count1, frame_count2;
 
     assign ahb.hreadyout = slave_ahb_hreadyout;
     assign ahb.hresp = slave_ahb_hresp;

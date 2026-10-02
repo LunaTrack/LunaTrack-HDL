@@ -15,6 +15,7 @@ scripts/prepare_headless_logic.sh
 scripts/map_headless_logic.sh
 scripts/fit_headless_logic.sh --seed 1016
 pio run -e bench
+scripts/test/test_bench_observer.sh
 ```
 
 Explicit tool paths or environment variables can select local installations;
@@ -49,7 +50,9 @@ suite; software CRC is never used to conceal peripheral qualification failures.
 The test-only slave is at `0x60000000`, with signature `0x484C0001` at offset
 `0x08`. Registers are aligned 32-bit accesses. Configuration writes are accepted
 only in STOPPED after the GPIO completion handshake. Rejected writes increment
-the diagnostic rejection counter.
+the diagnostic rejection counter. AG32 filters unaligned MCU accesses before
+they reach this slave; RTL decodes the word index `HADDR[7:2]` and does not
+duplicate alignment or transfer-size checks.
 
 | Offset | Register |
 | --- | --- |
@@ -73,12 +76,32 @@ end per chunk. The source emits 700 little-endian halfwords per chunk, with
 three stream/pattern markers and deterministic LFSR data. Patterns repeat every
 32 chunks; the full sequence counter continues across many ring wraps.
 
-To fit the AG32 fabric, frame lengths are 16 bits, per-stream chunk/frame
-counters are 20 bits, burst window/active durations are 22 bits, and rejected
-write count is 8 bits. Their 32-bit MMIO reads are zero-extended. These widths
-cover the specified 300-second load profiles and many ring wraps; they do not
-define an unlimited-duration soak test. SYSCLK and event timestamps remain
-32 bits and their differences use unsigned wrap arithmetic.
+The MCU reduces the fractional remainder/denominator by their greatest common
+divisor before writing the registers. For example, at 160 MHz, 38 Mbps uses
+`7/19`, 40 Mbps uses `0/1`, 48 Mbps uses `1/3`, and 60 Mbps uses `2/3`.
+Both fractional registers are 16 bits. Unsupported reduced fractions are
+rejected before configuration writes; accepted rates retain their exact value.
+
+To fit the AG32 fabric, frame lengths, finite chunk limits, producer chunk
+indices and frame-end counters are 16 bits. Completed-chunk counters retain
+20 bits, burst durations retain 22 bits, and rejected-write count is 8 bits.
+MMIO reads zero-extend these values. A finite epoch supports at most 65,535
+chunks per stream; zero selects continuous production. Continuous producer
+index wrap preserves the low-five-bit marker/LFSR pattern, while the separate
+20-bit completion counters cover the specified 300-second profiles.
+
+The default 15,833-halfword frames keep the hottest stream below 24,000 frame
+ends during the mandatory 300-second profiles. Low-rate boundary cases and
+60-second exploratory profiles also fit the 16-bit frame counter. Custom
+profiles must account for its modulo-65,536 behavior. These widths do not
+define an unlimited-duration soak test. SYSCLK remains 32 bits; event
+timestamps are 24 bits and their differences are masked with `0x00FFFFFF`.
+
+Normal STOP discards are counted separately from failed SPI records. Bench
+completion comparisons use the current epoch's enqueue counts, including
+epochs that stop before their first interrupt. The native observer test checks
+100 epochs, independent payload/CRC fixtures and timestamp wrap; its host
+clock substitutes for `mcycle` and does not qualify AG32 ISR timing.
 
 `AG32_LOCAL` completion means CRC, FlashSPI/DMA and WR_DONE completed inside the
 AG32. It does not establish C5 receipt or QIO electrical behavior. Camera SCCB,
