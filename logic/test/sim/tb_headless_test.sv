@@ -1,175 +1,231 @@
 `timescale 1ns/1ps
 module TB_HEADLESS_TEST;
-    localparam integer SYSCLK_MHZ = 160;
-    localparam integer REGION_HALFWORDS = 10500;
-    localparam integer TOTAL_WRITES = 11200;
+    logic clk = 0;
+    always #3.125 clk = ~clk;
+    logic resetn = 0, capture = 0;
+    logic [1:0] mem_trans = 0;
+    logic mem_write = 0;
+    logic [31:0] mem_address = 0, mem_data = 0;
+    wire [31:0] mem_read;
+    wire mem_ready, mem_response;
+    wire [2:0] chunks, frames;
+    wire stopped, hsel, hready, hwrite;
+    wire [1:0] htrans;
+    wire [2:0] hsize, hburst;
+    wire [31:0] haddr, hwdata;
+    logic force_stall = 0;
+    logic pending_write = 0;
+    logic [31:0] pending_address;
+    logic [2:0] pending_size;
+    integer wait_cycles = 0;
+    wire slave_ready = !force_stall && (!pending_write || wait_cycles == 0);
+    integer written [0:2];
+    integer completed [0:2];
+    integer frame_words [0:2];
+    logic [15:0] expected_lfsr [0:2];
+    logic [2:0] previous_chunks = 0, previous_frames = 0;
+    logic [15:0] memory [0:31499];
+    integer restarts = 0;
 
-    logic sys_clock = 1'b0;
-    logic xclk = 1'b0;
-    logic resetn = 1'b0;
-    logic cam_stabilized = 1'b0;
-    always #(500.0 / SYSCLK_MHZ) sys_clock = ~sys_clock;
-    always #25.0 xclk = ~xclk;
-
-    wire [2:0] chunk_events;
-    wire [2:0] frame_events;
-    wire slave_hsel;
-    wire slave_hready;
-    wire [1:0] slave_htrans;
-    wire [2:0] slave_hsize;
-    wire [2:0] slave_hburst;
-    wire slave_hwrite;
-    wire [31:0] slave_haddr;
-    wire [31:0] slave_hwdata;
-    wire [31:0] xclk_period;
-    wire [31:0] diagnostic_read_data;
-    wire diagnostic_ready;
-
-    logic diag_htrans_valid = 1'b0;
     HEADLESS_MAIN dut(
-        .sys_clock(sys_clock),
-        .resetn(resetn),
-        .cam_stabilized(cam_stabilized),
-        .cambuf_int0_in(chunk_events[0]),
-        .cambuf_int1_in(chunk_events[1]),
-        .cambuf_int2_in(chunk_events[2]),
-        .cam_frame_end0_in(frame_events[0]),
-        .cam_frame_end1_in(frame_events[1]),
-        .cam_frame_end2_in(frame_events[2]),
-        .slave_ahb_hsel(slave_hsel),
-        .slave_ahb_hready(slave_hready),
-        .slave_ahb_htrans(slave_htrans),
-        .slave_ahb_hsize(slave_hsize),
-        .slave_ahb_hburst(slave_hburst),
-        .slave_ahb_hwrite(slave_hwrite),
-        .slave_ahb_haddr(slave_haddr),
-        .slave_ahb_hwdata(slave_hwdata),
-        .slave_ahb_hresp(1'b0),
-        .slave_ahb_hrdata(32'd0)
+        .sys_clock(clk), .resetn(resetn), .cam_stabilized(capture), .xclk_period(32'd8),
+        .mem_ahb_htrans(mem_trans), .mem_ahb_hready(1'b1), .mem_ahb_hwrite(mem_write),
+        .mem_ahb_haddr(mem_address), .mem_ahb_hsize(3'd2), .mem_ahb_hwdata(mem_data),
+        .mem_ahb_hreadyout(mem_ready), .mem_ahb_hresp(mem_response), .mem_ahb_hrdata(mem_read),
+        .cambuf_int0_in(chunks[0]), .cambuf_int1_in(chunks[1]), .cambuf_int2_in(chunks[2]),
+        .cam_frame_end0_in(frames[0]), .cam_frame_end1_in(frames[1]), .cam_frame_end2_in(frames[2]),
+        .capture_stopped_in(stopped), .slave_ahb_hsel(hsel), .slave_ahb_hready(hready),
+        .slave_ahb_htrans(htrans), .slave_ahb_hsize(hsize), .slave_ahb_hburst(hburst),
+        .slave_ahb_hwrite(hwrite), .slave_ahb_haddr(haddr), .slave_ahb_hwdata(hwdata),
+        .slave_ahb_hreadyout(slave_ready), .slave_ahb_hresp(1'b0), .slave_ahb_hrdata(32'd0)
     );
 
-    XCLK_PERIOD_MONITOR monitor(
-        .SYSCLK(sys_clock),
-        .nRST(resetn),
-        .XCLK(xclk),
-        .XCLK_EN(1'b1),
-        .period_cycles(xclk_period)
-    );
+    function automatic logic [15:0] seed(input integer stream);
+        case (stream)
+            0: seed = 16'h1D0F;
+            1: seed = 16'h2A5B;
+            default: seed = 16'h5A31;
+        endcase
+    endfunction
 
-    MEM_AHB_DIAGNOSTIC_SLAVE diagnostic(
-        .SYSCLK(sys_clock),
-        .nRST(resetn),
-        .HTRANS(diag_htrans_valid ? 2'b10 : 2'b00),
-        .HREADY(1'b1),
-        .HWRITE(1'b0),
-        .XCLK_PERIOD(xclk_period),
-        .HREADYOUT(diagnostic_ready),
-        .HRESP(),
-        .HRDATA(diagnostic_read_data)
-    );
+    function automatic logic [15:0] next_lfsr(input logic [15:0] value);
+        next_lfsr = {value[14:0], value[15] ^ value[13] ^ value[12] ^ value[10]};
+    endfunction
 
-    logic [15:0] memory [0:3 * REGION_HALFWORDS - 1];
-    integer chunk_edge_count [0:2];
-    integer frame_edge_count [0:2];
-    logic [2:0] previous_chunks = 3'd0;
-    logic [2:0] previous_frames = 3'd0;
-    logic pending_write = 1'b0;
-    logic [31:0] pending_address = 32'd0;
+    task automatic compare_halfword(input integer stream, input logic [15:0] data);
+        integer offset, pattern;
+        logic [15:0] expected;
+        begin
+            offset = written[stream] % 700;
+            pattern = (written[stream] / 700) % 32;
+            case (offset)
+                0: expected = 16'hD000 | stream;
+                1: expected = 16'hC000 | pattern;
+                2: expected = 16'hA000 | (stream << 5) | pattern;
+                default: expected = expected_lfsr[stream];
+            endcase
+            if (data !== expected)
+                $fatal(1, "payload mismatch stream=%0d word=%0d got=%h expected=%h", stream, written[stream], data, expected);
+            memory[stream * 10500 + written[stream] % 10500] = data;
+            written[stream] = written[stream] + 1;
+            expected_lfsr[stream] = offset == 699 ?
+                seed(stream) ^ (((pattern + 1) % 32) << 8) : next_lfsr(expected_lfsr[stream]);
+        end
+    endtask
 
-    always @(posedge sys_clock) begin
+    // Data phase is stalled for ten cycles, with lane masks independent of DUT.
+    always @(posedge clk) begin : slave_model
+        integer stream;
+        logic [31:0] expected_address;
         if (!resetn) begin
-            pending_write = 1'b0;
-            pending_address = 32'd0;
-            previous_chunks = 3'd0;
-            previous_frames = 3'd0;
+            pending_write <= 0;
+            wait_cycles <= 0;
         end else begin
-            if (pending_write) begin
-                #0.1;
-                if (
-                    pending_address >= 32'h20010000 &&
-                    pending_address < 32'h2001F800
-                ) begin
-                    memory[(pending_address - 32'h20010000) >> 1] =
-                        slave_hwdata[15:0];
-                end else begin
-                    $fatal(1, "AHB address out of SRAM test range: %h", pending_address);
-                end
+            if (pending_write && wait_cycles != 0 && !force_stall)
+                wait_cycles <= wait_cycles - 1;
+            else if (pending_write && slave_ready) begin
+                stream = (pending_address - 32'h20010000) / 21000;
+                if (stream < 0 || stream > 2) $fatal(1, "bad stream address %h", pending_address);
+                expected_address = 32'h20010000 + stream * 21000 + (written[stream] % 10500) * 2;
+                if (pending_address !== expected_address)
+                    $fatal(1, "address mismatch got=%h expected=%h", pending_address, expected_address);
+                if (pending_size == 3'd2) begin
+                    if (pending_address[1:0] != 0) $fatal(1, "unaligned word transfer");
+                    compare_halfword(stream, hwdata[15:0]);
+                    compare_halfword(stream, hwdata[31:16]);
+                end else if (pending_size == 3'd1) begin
+                    compare_halfword(stream, pending_address[1] ? hwdata[31:16] : hwdata[15:0]);
+                end else $fatal(1, "unsupported transfer size");
+                pending_write <= 0;
             end
-            pending_write = slave_hsel && slave_hready && slave_htrans[1] &&
-                            slave_hwrite;
-            pending_address = slave_haddr;
-
-            for (integer stream = 0; stream < 3; stream = stream + 1) begin
-                if (chunk_events[stream] != previous_chunks[stream])
-                    chunk_edge_count[stream] = chunk_edge_count[stream] + 1;
-                if (frame_events[stream] != previous_frames[stream])
-                    frame_edge_count[stream] = frame_edge_count[stream] + 1;
+            if (slave_ready && hsel && hready && htrans[1] && hwrite) begin
+                pending_address <= haddr;
+                pending_size <= hsize;
+                pending_write <= 1;
+                wait_cycles <= 10;
             end
-            previous_chunks = chunk_events;
-            previous_frames = frame_events;
         end
     end
 
-    function automatic [15:0] read_word(input integer stream, input integer word);
-        read_word = memory[stream * REGION_HALFWORDS + word];
-    endfunction
-
-    initial begin
-        for (integer index = 0; index < 3 * REGION_HALFWORDS; index = index + 1)
-            memory[index] = 16'd0;
-        for (integer stream = 0; stream < 3; stream = stream + 1) begin
-            chunk_edge_count[stream] = 0;
-            frame_edge_count[stream] = 0;
-        end
-
-        repeat (12) @(negedge sys_clock);
-        resetn = 1'b1;
-        repeat (80) @(posedge sys_clock);
-        if (xclk_period < 7 || xclk_period > 9)
-            $fatal(1, "XCLK period monitor expected 8, got %0d", xclk_period);
-
-        diag_htrans_valid = 1'b1;
-        @(posedge sys_clock);
-        diag_htrans_valid = 1'b0;
-        repeat (2) @(posedge sys_clock);
-        #0.1;
-        if (!diagnostic_ready || diagnostic_read_data !== xclk_period)
-            $fatal(1, "diagnostic AHB read failed: ready=%b data=%h period=%0d",
-                   diagnostic_ready, diagnostic_read_data, xclk_period);
-
-        repeat (200) @(posedge sys_clock);
-        if (chunk_events !== 3'd0 || frame_events !== 3'd0)
-            $fatal(1, "producer ran before cam_stabilized");
-
-        cam_stabilized = 1'b1;
-        wait (dut.producer.running);
-        while (dut.producer.running) @(posedge sys_clock);
-        repeat (30) @(posedge sys_clock);
-
-        if (pending_write) begin
-            @(posedge sys_clock);
-            pending_write = 1'b0;
-        end
-        for (integer stream = 0; stream < 3; stream = stream + 1) begin
-            if (read_word(stream, 0) !== (16'hD000 | stream[15:0])) begin
-                $display("stream %0d markers: %h %h %h %h %h %h", stream,
-                         read_word(stream, 0), read_word(stream, 1),
-                         read_word(stream, 2), read_word(stream, 3),
-                         read_word(stream, 4), read_word(stream, 5));
-                $fatal(1, "stream %0d start marker mismatch: %h", stream, read_word(stream, 0));
+    always @(posedge clk) begin
+        #0.2;
+        if (!dut.writer_nrst) begin
+            if (pending_write) $fatal(1, "writer reset interrupted an AHB transaction");
+            previous_chunks = 0;
+            previous_frames = 0;
+            for (integer stream = 0; stream < 3; stream++) begin
+                written[stream] = 0;
+                completed[stream] = 0;
+                expected_lfsr[stream] = seed(stream);
             end
-            if (read_word(stream, 1) !== 16'hC00F)
-                $fatal(1, "stream %0d chunk marker mismatch: %h", stream, read_word(stream, 1));
-            if (read_word(stream, 2) !== (16'hA00F | (stream[15:0] << 4)))
-                $fatal(1, "stream %0d tail marker mismatch: %h", stream, read_word(stream, 2));
-            if (chunk_edge_count[stream] !== 16)
-                $fatal(1, "stream %0d chunk events=%0d", stream, chunk_edge_count[stream]);
-            if (frame_edge_count[stream] !== 1)
-                $fatal(1, "stream %0d frame events=%0d", stream, frame_edge_count[stream]);
-            $display("HEADLESS stream %0d PASS: chunks=%0d frames=%0d", stream,
-                     chunk_edge_count[stream], frame_edge_count[stream]);
+        end else begin
+            for (integer stream = 0; stream < 3; stream++) begin
+                if (chunks[stream] != previous_chunks[stream]) begin
+                    completed[stream] = completed[stream] + 1;
+                    if (written[stream] != completed[stream] * 700)
+                        $fatal(1, "chunk published before last SRAM write");
+                    if (frames[stream] !== ((completed[stream] * 700 / frame_words[stream]) % 2))
+                        $fatal(1, "frame snapshot mismatch stream=%0d chunk=%0d", stream, completed[stream]);
+                end else if (frames[stream] != previous_frames[stream]) begin
+                    $fatal(1, "frame snapshot changed without chunk completion");
+                end
+            end
+            previous_chunks = chunks;
+            previous_frames = frames;
         end
-        $display("TB_HEADLESS_TEST PASS: XCLK diagnostic, cam_stabilized gating, 3-stream LFSR AHB ring");
+    end
+
+    task automatic write_register(input integer offset, input logic [31:0] value);
+        begin
+            @(negedge clk); mem_trans = 2'b10; mem_write = 1; mem_address = 32'h60000000 + offset;
+            @(negedge clk); mem_trans = 0; mem_write = 0; mem_data = value;
+            @(negedge clk); mem_data = 0;
+        end
+    endtask
+
+    task automatic read_register(input integer offset, output logic [31:0] value);
+        begin
+            @(negedge clk); mem_trans = 2'b10; mem_write = 0; mem_address = 32'h60000000 + offset;
+            @(negedge clk); value = mem_read; mem_trans = 0;
+        end
+    endtask
+
+    task automatic await_stopped(input logic expected);
+        integer cycles;
+        begin
+            cycles = 0;
+            while (stopped !== expected && cycles < 10000) begin
+                @(negedge clk); cycles = cycles + 1;
+            end
+            if (stopped !== expected) $fatal(1, "capture handshake timeout expected=%b", expected);
+        end
+    endtask
+
+    task automatic configure(input integer limit, input integer skew,
+                             input integer frame0, input integer frame1, input integer frame2);
+        begin
+            await_stopped(1);
+            frame_words[0] = frame0; frame_words[1] = frame1; frame_words[2] = frame2;
+            write_register('h10, 64);
+            write_register('h14, 0);
+            write_register('h18, 40000000);
+            write_register('h1C, skew);
+            write_register('h20, frame0); write_register('h24, frame1); write_register('h28, frame2);
+            write_register('h34, limit);
+        end
+    endtask
+
+    task automatic run_complete(input integer limit);
+        integer cycles;
+        begin
+            @(negedge clk); capture = 1;
+            await_stopped(0);
+            cycles = 0;
+            while ((completed[0] < limit || completed[1] < limit || completed[2] < limit) && cycles < 4000000) begin
+                @(negedge clk); cycles = cycles + 1;
+            end
+            if (completed[0] != limit || completed[1] != limit || completed[2] != limit)
+                $fatal(1, "finite producer completion mismatch");
+            @(negedge clk); capture = 0;
+            await_stopped(1);
+            restarts = restarts + 1;
+        end
+    endtask
+
+    logic [31:0] value;
+    initial begin
+        frame_words[0] = 15833; frame_words[1] = 15833; frame_words[2] = 15833;
+        repeat (8) @(negedge clk);
+        resetn = 1;
+        await_stopped(1);
+        read_register('h00, value); if (value !== 8) $fatal(1, "XCLK register");
+        read_register('h08, value); if (value !== 32'h484C0001) $fatal(1, "headless ABI register");
+        configure(4, 0, 701, 1400, 1399);
+        run_complete(4);
+        configure(17, 1, 10501, 14000, 17500);
+        run_complete(17);
+        configure(0, 0, 10500, 14001, 17501);
+        capture = 1; await_stopped(0);
+        write_register('h10, 128);
+        read_register('h10, value); if (value != 64) $fatal(1, "active config write was accepted");
+        read_register('h3C, value); if (value != 1) $fatal(1, "active write rejection counter");
+        wait (pending_write);
+        @(negedge clk); force_stall = 1; capture = 0;
+        repeat (40) begin
+            @(negedge clk);
+            if (stopped || !dut.writer_nrst) $fatal(1, "STOP completed while AHB stalled");
+        end
+        force_stall = 0;
+        await_stopped(1);
+        for (integer repeat_epoch = 0; repeat_epoch < 4; repeat_epoch++) begin
+            configure(2, 0, 10501, 14001, 17501);
+            run_complete(2);
+        end
+        $display("TB_HEADLESS_TEST PASS: AHB32 payload/lane masks, frame snapshots, wrap, active config rejection, stalled STOP, repeated seed reset (%0d epochs)", restarts);
         $finish;
+    end
+    initial begin
+        #200000000;
+        $fatal(1, "headless simulation global timeout");
     end
 endmodule

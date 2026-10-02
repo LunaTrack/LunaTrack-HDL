@@ -9,8 +9,11 @@ module XCLK_PERIOD_MONITOR(
     (* async_reg = 1 *) logic xclk_ff2;
     logic xclk_previous;
     logic have_edge;
-    logic [31:0] cycle_counter;
-    logic [31:0] last_rising_cycle;
+    logic [15:0] cycle_counter;
+    logic [15:0] last_rising_cycle;
+
+    logic [15:0] measured_period;
+    assign period_cycles = {16'd0, measured_period};
 
     always_ff @(posedge SYSCLK or negedge nRST) begin
         if (!nRST) begin
@@ -20,7 +23,7 @@ module XCLK_PERIOD_MONITOR(
             have_edge <= 1'b0;
             cycle_counter <= 32'd0;
             last_rising_cycle <= 32'd0;
-            period_cycles <= 32'd0;
+            measured_period <= 32'd0;
         end else if (!XCLK_EN) begin
             xclk_ff1 <= 1'b0;
             xclk_ff2 <= 1'b0;
@@ -28,7 +31,7 @@ module XCLK_PERIOD_MONITOR(
             have_edge <= 1'b0;
             cycle_counter <= 32'd0;
             last_rising_cycle <= 32'd0;
-            period_cycles <= 32'd0;
+            measured_period <= 32'd0;
         end else begin
             xclk_ff1 <= XCLK;
             xclk_ff2 <= xclk_ff1;
@@ -36,7 +39,7 @@ module XCLK_PERIOD_MONITOR(
             cycle_counter <= cycle_counter + 32'd1;
             if (!xclk_previous && xclk_ff2) begin
                 if (have_edge) begin
-                    period_cycles <= cycle_counter - last_rising_cycle;
+                    measured_period <= cycle_counter - last_rising_cycle;
                 end
                 last_rising_cycle <= cycle_counter;
                 have_edge <= 1'b1;

@@ -1,120 +1,121 @@
-module LFSR_TEST_PRODUCER #(
-    parameter integer STREAM_COUNT = 3,
-    parameter integer CHUNK_WORDS = 700,
-    parameter integer CHUNK_COUNT = 16
-)(
-    input  logic SYSCLK,
-    input  logic nRST,
-    input  logic cam_stabilized,
-    output packed16_t word_out
+// Test-only deterministic source. No compression or producer backpressure.
+module LFSR_TEST_PRODUCER(
+    input logic SYSCLK,
+    input logic nRST,
+    input logic [15:0] period_cycles,
+    input logic [26:0] rate_remainder,
+    input logic [26:0] rate_denominator,
+    input logic stream_skew,
+    input logic [15:0] frame_words0,
+    input logic [15:0] frame_words1,
+    input logic [15:0] frame_words2,
+    input logic [21:0] burst_window_cycles,
+    input logic [21:0] burst_active_cycles,
+    input logic [19:0] max_chunks,
+    output packed16_t word_out,
+    output logic [31:0] produced_words,
+    output logic [31:0] frame_count0,
+    output logic [31:0] frame_count1,
+    output logic [31:0] frame_count2
 );
-    logic stabilized_ff1;
-    logic stabilized_ff2;
-    logic running;
-    logic [1:0] cadence;
-    logic [1:0] stream_turn;
-    logic [9:0] chunk_word;
-    logic [3:0] chunk_index;
-    logic [15:0] lfsr [0:STREAM_COUNT-1];
+    logic [15:0] cadence;
+    logic [26:0] rate_phase;
+    logic [21:0] burst_cycle;
+    logic [1:0] turn;
+    logic [1:0] selected_stream;
+    logic [9:0] chunk_word [0:2];
+    logic [19:0] chunk_index [0:2];
+    logic [15:0] frame_word [0:2];
+    logic [19:0] frame_count [0:2];
+    logic [15:0] lfsr [0:2];
+    logic [15:0] selected_frame_words;
+    wire burst_active = burst_window_cycles == 0 ||
+                        burst_cycle < burst_active_cycles;
+    wire [27:0] phase_sum = {1'b0, rate_phase} + {1'b0, rate_remainder};
+    wire extra_cycle = rate_denominator != 0 && phase_sum >= {1'b0, rate_denominator};
 
-    function automatic logic [15:0] lfsr_next(input logic [15:0] value);
-        logic feedback;
-        begin
-            feedback = value[15] ^ value[13] ^ value[12] ^ value[10];
-            lfsr_next = {value[14:0], feedback};
-        end
-    endfunction
-
-    logic [15:0] selected_lfsr;
-    always_comb begin
-        case (stream_turn)
-            2'd0: selected_lfsr = lfsr[0];
-            2'd1: selected_lfsr = lfsr[1];
-            default: selected_lfsr = lfsr[2];
+    function automatic logic [15:0] seed(input logic [1:0] stream);
+        case (stream)
+            0: seed = 16'h1D0F;
+            1: seed = 16'h2A5B;
+            default: seed = 16'h5A31;
         endcase
-    end
+    endfunction
 
-    function automatic logic [15:0] make_word(
-        input integer stream,
-        input integer chunk,
-        input integer offset,
-        input logic [15:0] lfsr_value
-    );
-        begin
-            case (offset)
-                0: make_word = 16'hD000 | stream[15:0];
-                1: make_word = 16'hC000 | chunk[15:0];
-                2: make_word = 16'hA000 | (stream[15:0] << 4) | chunk[15:0];
-                default: make_word = lfsr_value;
-            endcase
-        end
+    function automatic logic [15:0] next_lfsr(input logic [15:0] value);
+        next_lfsr = {value[14:0], value[15] ^ value[13] ^ value[12] ^ value[10]};
     endfunction
 
     always_comb begin
+        selected_stream = turn == 3 ? 2'd0 : turn;
+        case (selected_stream)
+            0: selected_frame_words = frame_words0;
+            1: selected_frame_words = frame_words1;
+            default: selected_frame_words = frame_words2;
+        endcase
         word_out = '0;
-        word_out.valid = running && cadence == 2'd0;
-        word_out.sel = stream_turn;
-        word_out.d = make_word(
-            stream_turn,
-            chunk_index,
-            chunk_word,
-            selected_lfsr
-        );
+        word_out.sel = selected_stream;
+        word_out.valid = nRST && burst_active && cadence == 0 &&
+                         (max_chunks == 0 || chunk_index[selected_stream] < max_chunks);
+        case (chunk_word[selected_stream])
+            0: word_out.d = 16'hD000 | {14'd0, selected_stream};
+            1: word_out.d = 16'hC000 | {11'd0, chunk_index[selected_stream][4:0]};
+            2: word_out.d = 16'hA000 | {9'd0, selected_stream, chunk_index[selected_stream][4:0]};
+            default: word_out.d = lfsr[selected_stream];
+        endcase
         word_out.frame_end = word_out.valid &&
-                             chunk_index == CHUNK_COUNT - 1 &&
-                             chunk_word == CHUNK_WORDS - 1;
+                             frame_word[selected_stream] == selected_frame_words - 1'b1;
     end
+
+    assign frame_count0 = frame_count[0];
+    assign frame_count1 = frame_count[1];
+    assign frame_count2 = frame_count[2];
 
     always_ff @(posedge SYSCLK or negedge nRST) begin
         if (!nRST) begin
-            stabilized_ff1 <= 1'b0;
-            stabilized_ff2 <= 1'b0;
-            running <= 1'b0;
-            cadence <= 2'd0;
-            stream_turn <= 2'd0;
-            chunk_word <= 10'd0;
-            chunk_index <= 4'd0;
-            lfsr[0] <= 16'h1D0F;
-            lfsr[1] <= 16'h2A5B;
-            lfsr[2] <= 16'h5A31;
+            cadence <= 0;
+            rate_phase <= 0;
+            burst_cycle <= 0;
+            turn <= 0;
+            produced_words <= 0;
+            for (integer stream = 0; stream < 3; stream++) begin
+                chunk_word[stream] <= 0;
+                chunk_index[stream] <= 0;
+                frame_word[stream] <= 0;
+                frame_count[stream] <= 0;
+                lfsr[stream] <= seed(stream[1:0]);
+            end
         end else begin
-            stabilized_ff1 <= cam_stabilized;
-            stabilized_ff2 <= stabilized_ff1;
-
-            if (!running && stabilized_ff2) begin
-                running <= 1'b1;
-                cadence <= 2'd0;
-                stream_turn <= 2'd0;
-            end else if (running) begin
-                if (cadence == 2'd0) begin
-                    cadence <= 2'd1;
-                end else if (cadence == 2'd1) begin
-                    cadence <= 2'd2;
-                end else if (cadence == 2'd2) begin
-                    cadence <= 2'd3;
+            if (burst_window_cycles != 0) begin
+                burst_cycle <= burst_cycle == burst_window_cycles - 1 ?
+                               32'd0 : burst_cycle + 1'b1;
+            end
+            if (cadence != 0) cadence <= cadence - 1'b1;
+            // The round robin also advances after a finite stream reaches its
+            // limit, so one stream cannot prevent the others from finishing.
+            if (burst_active && cadence == 0) begin
+                cadence <= (period_cycles == 0 ? 16'd1 : period_cycles) -
+                           1'b1 + {15'd0, extra_cycle};
+                rate_phase <= extra_cycle ?
+                              phase_sum[26:0] - rate_denominator : phase_sum[26:0];
+                turn <= turn == (stream_skew ? 2'd3 : 2'd2) ? 2'd0 : turn + 1'b1;
+            end
+            if (word_out.valid) begin
+                produced_words <= produced_words + 1'b1;
+                if (word_out.frame_end) begin
+                    frame_word[selected_stream] <= 0;
+                    frame_count[selected_stream] <= frame_count[selected_stream] + 1'b1;
                 end else begin
-                    cadence <= 2'd0;
-                    case (stream_turn)
-                        2'd0: lfsr[0] <= lfsr_next(lfsr[0]);
-                        2'd1: lfsr[1] <= lfsr_next(lfsr[1]);
-                        default: lfsr[2] <= lfsr_next(lfsr[2]);
-                    endcase
-                    if (stream_turn == STREAM_COUNT - 1) begin
-                        if (chunk_word == CHUNK_WORDS - 1) begin
-                            chunk_word <= 10'd0;
-                            if (chunk_index == CHUNK_COUNT - 1) begin
-                                chunk_index <= 4'd0;
-                                running <= 1'b0;
-                            end else begin
-                                chunk_index <= chunk_index + 4'd1;
-                            end
-                        end else begin
-                            chunk_word <= chunk_word + 10'd1;
-                        end
-                        stream_turn <= 2'd0;
-                    end else begin
-                        stream_turn <= stream_turn + 2'd1;
-                    end
+                    frame_word[selected_stream] <= frame_word[selected_stream] + 1'b1;
+                end
+                if (chunk_word[selected_stream] == 699) begin
+                    chunk_word[selected_stream] <= 0;
+                    chunk_index[selected_stream] <= chunk_index[selected_stream] + 1'b1;
+                    lfsr[selected_stream] <= seed(selected_stream) ^
+                        {3'd0, (chunk_index[selected_stream][4:0] + 5'd1), 8'd0};
+                end else begin
+                    chunk_word[selected_stream] <= chunk_word[selected_stream] + 1'b1;
+                    lfsr[selected_stream] <= next_lfsr(lfsr[selected_stream]);
                 end
             end
         end

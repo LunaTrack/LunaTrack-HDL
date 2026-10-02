@@ -41,13 +41,13 @@ module facial_v2 (
   output tri0        cam_frame_end2_in,
   input              cam_stabilized_out_data,
   input              cam_stabilized_out_en,
+  output tri0        capture_stopped_in,
   output tri0        cambuf_int0_in,
   output tri0        cambuf_int1_in,
   output tri0        cambuf_int2_in,
   input              dvp0_xclk_out_data,
   input              dvp0_xclk_out_en,
   input              sys_clock,
-  input              bus_clock,
   input              resetn,
   input              stop,
   input       [1:0]  mem_ahb_htrans,
@@ -97,22 +97,21 @@ module facial_v2 (
         .period_cycles(xclk_period)
     );
 
-    MEM_AHB_DIAGNOSTIC_SLAVE diagnostic_slave(
-        .SYSCLK(sys_clock),
-        .nRST(resetn),
-        .HTRANS(mem_ahb_htrans),
-        .HREADY(mem_ahb_hready),
-        .HWRITE(mem_ahb_hwrite),
-        .XCLK_PERIOD(xclk_period),
-        .HREADYOUT(mem_ahb_hreadyout),
-        .HRESP(mem_ahb_hresp),
-        .HRDATA(mem_ahb_hrdata)
-    );
-
     HEADLESS_MAIN test_main(
         .sys_clock(sys_clock),
         .resetn(resetn),
         .cam_stabilized(cam_stabilized),
+        .xclk_period(xclk_period),
+        .mem_ahb_htrans(mem_ahb_htrans),
+        .mem_ahb_hready(mem_ahb_hready),
+        .mem_ahb_hwrite(mem_ahb_hwrite),
+        .mem_ahb_haddr(mem_ahb_haddr),
+        .mem_ahb_hsize(mem_ahb_hsize),
+        .mem_ahb_hwdata(mem_ahb_hwdata),
+        .mem_ahb_hreadyout(mem_ahb_hreadyout),
+        .mem_ahb_hresp(mem_ahb_hresp),
+        .mem_ahb_hrdata(mem_ahb_hrdata),
+        .capture_stopped_in(capture_stopped_in),
         .cambuf_int0_in(cambuf_int0_in),
         .cambuf_int1_in(cambuf_int1_in),
         .cambuf_int2_in(cambuf_int2_in),
@@ -127,10 +126,11 @@ module facial_v2 (
         .slave_ahb_hwrite(slave_ahb_hwrite),
         .slave_ahb_haddr(slave_ahb_haddr),
         .slave_ahb_hwdata(slave_ahb_hwdata),
+        .slave_ahb_hreadyout(slave_ahb_hreadyout),
         .slave_ahb_hresp(slave_ahb_hresp),
         .slave_ahb_hrdata(slave_ahb_hrdata)
     );
 
-    wire unused = bus_clock ^ stop ^ mem_ahb_hready ^ mem_ahb_hwrite ^
+    wire unused = stop ^ mem_ahb_hready ^ mem_ahb_hwrite ^
                   mem_ahb_hwdata[0] ^ ext_dma_DMACCLR[0] ^ ext_dma_DMACTC[0];
 endmodule
