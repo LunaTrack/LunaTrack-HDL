@@ -167,8 +167,14 @@ module TB_HEADLESS_TEST;
             await_stopped(1);
             frame_words[0] = frame0; frame_words[1] = frame1; frame_words[2] = frame2;
             write_register('h10, 64);
-            write_register('h14, 0);
-            write_register('h18, 40000000);
+            // Runtime rates use reduced fractions so the headless producer
+            // exercises the compact 16-bit remainder/denominator path.
+            write_register('h14, 7);
+            write_register('h18, 19);
+            read_register('h14, value);
+            if (value !== 32'd7) $fatal(1, "fraction remainder register");
+            read_register('h18, value);
+            if (value !== 32'd19) $fatal(1, "fraction denominator register");
             write_register('h1C, skew);
             write_register('h20, frame0); write_register('h24, frame1); write_register('h28, frame2);
             write_register('h34, limit);

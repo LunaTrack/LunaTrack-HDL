@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include "bench/bench_observer.hpp"
+#include "bench/bench_rate_fraction.hpp"
 #include "transport/protocol/protocol_codec.hpp"
 
 using ft::bench::BenchObserver;
@@ -70,6 +71,17 @@ void record(BenchObserver& observer, const ChunkDescriptor& item,
 }  // namespace
 
 int main() {
+    for (const std::uint32_t rate : {500000U, 38000000U, 40000000U, 48000000U, 60000000U}) {
+        constexpr std::uint64_t numerator = 160000000ULL * 16ULL;
+        const auto fraction = ft::bench::reduce_rate_fraction(
+            (std::uint32_t) (numerator % rate), rate
+        );
+        assert(fraction.fits_registers());
+        assert((std::uint64_t) fraction.remainder * rate ==
+               (numerator % rate) * fraction.denominator);
+    }
+    assert(!ft::bench::reduce_rate_fraction(1U, 1000003U).fits_registers());
+    assert(!ft::bench::reduce_rate_fraction(0U, 0U).fits_registers());
     std::array<std::uint32_t, 64U> registers{};
     registers[HeadlessDiagnostics::CYCLE / 4U] = 0x01000005U;
     for (unsigned int stream = 0U; stream < 3U; ++stream) {

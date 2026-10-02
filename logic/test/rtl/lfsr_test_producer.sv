@@ -3,8 +3,8 @@ module LFSR_TEST_PRODUCER(
     input logic SYSCLK,
     input logic nRST,
     input logic [15:0] period_cycles,
-    input logic [26:0] rate_remainder,
-    input logic [26:0] rate_denominator,
+    input logic [15:0] rate_remainder,
+    input logic [15:0] rate_denominator,
     input logic stream_skew,
     input logic [15:0] frame_words0,
     input logic [15:0] frame_words1,
@@ -19,7 +19,7 @@ module LFSR_TEST_PRODUCER(
     output logic [31:0] frame_count2
 );
     logic [15:0] cadence;
-    logic [26:0] rate_phase;
+    logic [15:0] rate_phase;
     logic [21:0] burst_cycle;
     logic [1:0] turn;
     logic [1:0] selected_stream;
@@ -31,7 +31,7 @@ module LFSR_TEST_PRODUCER(
     logic [15:0] selected_frame_words;
     wire burst_active = burst_window_cycles == 0 ||
                         burst_cycle < burst_active_cycles;
-    wire [27:0] phase_sum = {1'b0, rate_phase} + {1'b0, rate_remainder};
+    wire [16:0] phase_sum = {1'b0, rate_phase} + {1'b0, rate_remainder};
     wire extra_cycle = rate_denominator != 0 && phase_sum >= {1'b0, rate_denominator};
 
     function automatic logic [15:0] seed(input logic [1:0] stream);
@@ -97,7 +97,7 @@ module LFSR_TEST_PRODUCER(
                 cadence <= (period_cycles == 0 ? 16'd1 : period_cycles) -
                            1'b1 + {15'd0, extra_cycle};
                 rate_phase <= extra_cycle ?
-                              phase_sum[26:0] - rate_denominator : phase_sum[26:0];
+                              phase_sum[15:0] - rate_denominator : phase_sum[15:0];
                 turn <= turn == (stream_skew ? 2'd3 : 2'd2) ? 2'd0 : turn + 1'b1;
             end
             if (word_out.valid) begin

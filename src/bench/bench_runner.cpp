@@ -1,4 +1,5 @@
 #include "bench/bench_runner.hpp"
+#include "bench/bench_rate_fraction.hpp"
 
 #include <board.h>
 #include <system.h>
@@ -283,14 +284,18 @@ bool TransportBenchRunner::configure(
         static_cast<std::uint64_t>(SYS_GetPLLFreq()) * 16ULL;
     const std::uint64_t period = numerator / rate;
     if (period == 0U || period > 0xFFFFU) return false;
+    const RateFraction fraction = reduce_rate_fraction(
+        (std::uint32_t) (numerator % rate), rate
+    );
+    if (!fraction.fits_registers()) return false;
 
     diagnostics_.write(HeadlessDiagnostics::PERIOD_CYCLES,
                        static_cast<std::uint32_t>(period));
     diagnostics_.write(
         HeadlessDiagnostics::RATE_REMAINDER,
-        static_cast<std::uint32_t>(numerator % rate)
+        fraction.remainder
     );
-    diagnostics_.write(HeadlessDiagnostics::RATE_DENOMINATOR, rate);
+    diagnostics_.write(HeadlessDiagnostics::RATE_DENOMINATOR, fraction.denominator);
     diagnostics_.write(
         HeadlessDiagnostics::STREAM_SKEW,
         config.stream_skew ? 1U : 0U
@@ -322,7 +327,8 @@ bool TransportBenchRunner::configure(
     last_stop_enqueued_.fill(0U);
     last_stop_cycle_ = 0U;
     return diagnostics_.read(HeadlessDiagnostics::PERIOD_CYCLES) == period &&
-           diagnostics_.read(HeadlessDiagnostics::RATE_DENOMINATOR) == rate;
+           diagnostics_.read(HeadlessDiagnostics::RATE_REMAINDER) == fraction.remainder &&
+           diagnostics_.read(HeadlessDiagnostics::RATE_DENOMINATOR) == fraction.denominator;
 }
 
 bool TransportBenchRunner::run_profile(
@@ -342,7 +348,9 @@ bool TransportBenchRunner::run_profile(
         report("profile start", false, config.exploratory);
         return config.exploratory;
     }
+    const std::uint32_t capture_started_ms = UTIL_GetTick();
     service_for_ms(config.seconds * 1000U);
+    const std::uint32_t capture_elapsed_ms = UTIL_GetTick() - capture_started_ms;
     const bool stopped = stop_and_wait(k_stop_timeout_ms);
     bool per_stream_complete = true;
     for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
@@ -374,6 +382,16 @@ bool TransportBenchRunner::run_profile(
             last_stop_enqueued_[stream] - completed_delta : 0U;
     }
     report(config.name, pass, config.exploratory);
+    const std::uint64_t produced_chunks =
+        (std::uint64_t) last_stop_completed_[0] +
+        last_stop_completed_[1] + last_stop_completed_[2];
+    const std::uint64_t payload_bits_per_chunk =
+        transport::k_transport_chunk_bytes * 8ULL;
+    const std::uint32_t measured_rate = capture_elapsed_ms != 0U ?
+        (std::uint32_t) (produced_chunks * payload_bits_per_chunk * 1000ULL /
+                        capture_elapsed_ms) : 0U;
+    dbg_printf("AG32_LOCAL measured complete-chunk payload rate=%u bps elapsed=%u ms\n",
+               measured_rate, capture_elapsed_ms);
     dbg_printf("AG32_LOCAL peripheral timing: CRC=%u us WRDMA=%u us WR_DONE=%u us\n",
                backend_.max_crc_us(), backend_.max_spi_us(), backend_.max_wrdone_us());
     dbg_printf(

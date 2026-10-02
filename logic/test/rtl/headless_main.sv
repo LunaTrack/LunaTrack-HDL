@@ -37,7 +37,7 @@ module HEADLESS_MAIN(
     logic capture_nrst, writer_nrst, stop_request, capture_running, drain_done;
     logic [1:0] capture_state;
     logic [15:0] period_cycles;
-    logic [26:0] rate_remainder, rate_denominator;
+    logic [15:0] rate_remainder, rate_denominator;
     logic stream_skew;
     logic [15:0] frame_words0, frame_words1, frame_words2;
     logic [21:0] burst_window_cycles, burst_active_cycles;
