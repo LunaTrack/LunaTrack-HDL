@@ -81,6 +81,9 @@ done
 
 pushd "$output_dir" >/dev/null
 trap 'popd >/dev/null' EXIT
+if ! grep -Eq '^[[:space:]]*MAIN[[:space:]]+main[[:space:]]*\(' facial_v2.v; then
+    script_die 'facial_v2.v has no project-owned MAIN instance; run prepare_logic.sh with the body fragment first'
+fi
 script_log 'sv2v active MAIN RTL'
 if ! "$sv2v_bin" --top=MAIN "${sources[@]}" > alta_logs/sv2v.raw.v 2> alta_logs/sv2v.stderr.log; then
     script_die 'sv2v failed; see alta_logs/sv2v.stderr.log'
