@@ -331,24 +331,30 @@ module AHB_MEM32_PIPELINE #(
         .q(rd_ptr)
     );
 
-    function automatic logic [14:0] next_offset(
-        input logic [14:0] current,
-        input logic [14:0] base,
-        input logic [14:0] last,
-        input logic [1:0] width
-    );
-        if (width == 2'd2) begin
-            if (current == last - 15'd1)
-                next_offset = base;
-            else
-                next_offset = current + 15'd2;
-        end else begin
-            if (current == last)
-                next_offset = base;
-            else
-                next_offset = current + 15'd1;
-        end
-    endfunction
+    // Keep the two address advances as local constant-width cones.  The former
+    // generic next_offset(current, base, last, width) function exposed three
+    // variable-width add/compare/mux cones to the mapper.  `single` is already
+    // registered in dispatch_word, so selecting between these precomputed
+    // values does not add a pipeline stage or change reservation timing.
+    wire [14:0] offset0_single =
+        address_offset0 == LAST0 ? BASE0 : address_offset0 + 15'd1;
+    wire [14:0] offset0_pair =
+        address_offset0 == LAST0 - 15'd1 ? BASE0 : address_offset0 + 15'd2;
+    wire [14:0] offset1_single =
+        address_offset1 == LAST1 ? BASE1 : address_offset1 + 15'd1;
+    wire [14:0] offset1_pair =
+        address_offset1 == LAST1 - 15'd1 ? BASE1 : address_offset1 + 15'd2;
+    wire [14:0] offset2_single =
+        address_offset2 == LAST2 ? BASE2 : address_offset2 + 15'd1;
+    wire [14:0] offset2_pair =
+        address_offset2 == LAST2 - 15'd1 ? BASE2 : address_offset2 + 15'd2;
+
+    wire [9:0] remaining0_single = chunk_remaining0 - 10'd1;
+    wire [9:0] remaining0_pair = chunk_remaining0 - 10'd2;
+    wire [9:0] remaining1_single = chunk_remaining1 - 10'd1;
+    wire [9:0] remaining1_pair = chunk_remaining1 - 10'd2;
+    wire [9:0] remaining2_single = chunk_remaining2 - 10'd1;
+    wire [9:0] remaining2_pair = chunk_remaining2 - 10'd2;
 
     // Reservation consumes only registered dispatch metadata. Each stream has
     // a local enable, so address and chunk arithmetic do not share a tag mux.
@@ -362,37 +368,22 @@ module AHB_MEM32_PIPELINE #(
             chunk_remaining2 <= CHUNK_HALFWORDS;
         end else begin
             if (reserve0) begin
-                address_offset0 <= next_offset(
-                    address_offset0,
-                    BASE0,
-                    LAST0,
-                    dispatch_width
-                );
+                address_offset0 <= dispatch_word.single ? offset0_single : offset0_pair;
                 chunk_remaining0 <= chunk_end0 ?
                                     CHUNK_HALFWORDS :
-                                    chunk_remaining0 - dispatch_width;
+                                    (dispatch_word.single ? remaining0_single : remaining0_pair);
             end
             if (reserve1) begin
-                address_offset1 <= next_offset(
-                    address_offset1,
-                    BASE1,
-                    LAST1,
-                    dispatch_width
-                );
+                address_offset1 <= dispatch_word.single ? offset1_single : offset1_pair;
                 chunk_remaining1 <= chunk_end1 ?
                                     CHUNK_HALFWORDS :
-                                    chunk_remaining1 - dispatch_width;
+                                    (dispatch_word.single ? remaining1_single : remaining1_pair);
             end
             if (reserve2) begin
-                address_offset2 <= next_offset(
-                    address_offset2,
-                    BASE2,
-                    LAST2,
-                    dispatch_width
-                );
+                address_offset2 <= dispatch_word.single ? offset2_single : offset2_pair;
                 chunk_remaining2 <= chunk_end2 ?
                                     CHUNK_HALFWORDS :
-                                    chunk_remaining2 - dispatch_width;
+                                    (dispatch_word.single ? remaining2_single : remaining2_pair);
             end
         end
     end
