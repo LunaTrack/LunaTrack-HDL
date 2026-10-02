@@ -25,14 +25,15 @@ boards are connected.
   22--47 ohm option on CSN. Keep the bus away from camera PCLK and the XCLK
   buffer outputs; do not route it across a split reference plane. UART1 and
   READY are low-speed control signals and can use ordinary GPIO routing.
-- GPIO4 carries only `cambuf_int0..2` on bits 1..3.  GPIO9 carries
+- GPIO4 carries `cambuf_int0..2` on bits 1..3 and internal
+  `capture_stopped` on bit 4 (no additional package pin). GPIO9 carries
   `cam_frame_end0..2` on bits 0..2 and drives `cam_stabilized` on bit 3.
   GPIO4.7 remains reserved for FlashSPI1 SCK.
 - `PLL_CLKOUT4` is bonded to the single `dvp0_xclk` output (package pin 88)
   as the input to a PCB clock buffer.  `dvp1_xclk` and `dvp2_xclk` are left
   unassigned in the FPGA package map; the external buffer fans the clock out
   to all three cameras.  There is no RTL XCLK fanout, and the runtime divider
-  control remains in `src/main.cpp`.
+  control remains in `src/clock/xclk_controller.cpp`.
 - Place the XCLK buffer close to PIN_88, use a short source trace into the
   buffer, and fan out its three outputs with a continuous ground reference and
   approximately matched lengths. Add footprints for output damping if the
@@ -57,9 +58,51 @@ The payload is read directly from these existing FPGA-written SRAM regions:
 | 2 | `0x2001A410` | 21,000 | 15 |
 
 The AG32 worker observes `cambuf_int0..2` toggles on GPIO4 bits 1–3, queues
-completed chunks, and selects pending streams round-robin.  A queue reaching
-15 chunks is a source overrun and stops the logical capture state rather than
-transmitting overwritten data.
+completed chunks, and selects pending streams round-robin. Each immutable
+descriptor owns its ring slot through CRC and SPI completion. A stream may
+have at most 14 outstanding descriptors, including the in-flight descriptor;
+the fifteenth slot is reserved as an overwrite guard. Queue overflow stops
+new transmission and aborts the current epoch rather than continuing it.
+
+## Capture lifecycle and execution
+
+`cam_stabilized` is a level request: HIGH starts capture and LOW stops it.
+The MCU polls GPIO4.4 `capture_stopped`: HIGH means the writer has drained and
+its local reset has completed; LOW acknowledges a ready SYSCLK capture path.
+The production FPGA exposes no capture AHB slave registers. Diagnostic AHB
+registers exist only in the headless image and are not used by the transport.
+
+STOP discards the current epoch's partial frame and unsent chunks. Capture,
+DPCM/Rice validity and bitpacker accumulator/context are reset locally first.
+The writer completes all already-enqueued AHB writes, including a stalled
+address/data phase, before its local reset clears pointers, pairing and FIFO
+ownership. An orphan halfword waiting for a pair is discarded. The row buffer
+and FIFO RAM contents are not scrubbed. A missing PCLK/VSYNC does not prevent
+STOP. No normal START/STOP/RESTART deactivates FCB or switches the MCU clock.
+
+START waits for stopped HIGH, initializes the epoch, sequences, queues and
+GPIO baseline, clears/enables the chunk IRQ, then asserts cam_stabilized.
+Reset release is synchronized independently in SYSCLK and each PCLK domain.
+EPOCH_STARTED is sent after stopped becomes LOW; it acknowledges the new
+epoch's readiness, not arrival of a camera frame. Each camera begins at the
+next VSYNC. RESTART is the complete STOP sequence followed by START.
+
+Only GPIO4 chunk bits generate transport interrupts. The ISR snapshots GPIO9
+and stores stream, slot, epoch, sequence, frame ID and flags in a per-stream
+SPSC queue; it does no CRC, SPI wait, UART response or logging. The main loop
+owns the nonblocking CRC -> WRDMA -> WR_DONE worker. UART service is bounded
+per poll. SPI uses DMA channel 0, and CRC0 uses channel 1. Software CRC remains
+the independent reference; control CRC-16 continues to use software.
+
+The default CRC/DMA and SPI phase deadline is 1 ms and the complete STOP
+deadline is 10 ms. A timeout or peripheral error enters FAULT without an
+unbounded retry. An already-started SPI record and its WR_DONE are completed
+on STOP; a CRC-only job and later queued jobs are discarded. A stalled AHB
+transaction is never force-reset to manufacture a successful STOP reply.
+
+CRC-32 hardware settings and DMA byte order must be qualified against the
+software/golden reference on the actual AG32 before hardware acceptance.
+No fallback result counts as hardware CRC or throughput qualification.
 
 ## UDP record format
 
@@ -84,8 +127,16 @@ CRC-32 parameters are reflected polynomial `0xEDB88320`, initial value
 `0xffffffff`, and final xor `0xffffffff`.  The test vector for ASCII
 `123456789` is `0xCBF43926`.
 
-The frame ID is incremented after a chunk whose sampled `frame_end` toggle
-changed has been transmitted.  It therefore identifies the frame occupying
+The writer accumulates frame-end phase internally and publishes its GPIO9
+snapshot only when a chunk's final SRAM write completes, together with the
+chunk toggle. A frame end on that same write is included. Later frame ends
+cannot alter the snapshot before the next chunk completion. The ISR must
+still sample before the next completion of the same stream. At most one
+frame end may occur per chunk; this is checked with production fixtures.
+
+The frame ID is assigned when the completed chunk descriptor is enqueued;
+the next descriptor's frame ID is incremented after an end-bearing chunk.
+It therefore identifies the frame occupying
 the beginning of the chunk.  A chunk may contain the end of one frame and the
 beginning of the next frame; the MCU cannot know that byte offset from the
 GPIO level alone.  The C5/PC decoder must parse the Rice stream, consume the
@@ -119,8 +170,13 @@ final xor.  Its `123456789` vector is `0x29B1`.
 
 Supported request types are `HELLO`, `STATUS`, `CONFIGURE_CAPTURE`,
 `START_CAPTURE`, `STOP_CAPTURE`, and `RESTART_CAPTURE`.  State-changing
-messages are transaction-ID idempotent: the AG32 returns the remembered
-response to a duplicate instead of starting another epoch.  `START_CAPTURE`
+messages use a stop-and-wait contract with one outstanding state-changing
+transaction. Duplicates of a pending or most recently completed command
+return the same eventual/remembered response instead of starting another
+epoch. Historical replay after a later state-changing command is not
+supported. `CONFIGURE_CAPTURE` currently returns NACK: SCCB exposure setup
+requires camera bring-up and is not implemented by the headless transport.
+`START_CAPTURE`
 and `RESTART_CAPTURE` reset all stream sequences and return `EPOCH_STARTED`
 with the new epoch.
 

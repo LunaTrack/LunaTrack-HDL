@@ -32,6 +32,11 @@ public:
         const std::uint8_t* payload
     );
 
+    static void build_metadata(
+        std::array<std::uint8_t, k_transport_header_bytes>& header,
+        const TransportHeader& fields
+    );
+
     static bool build_record(
         std::array<std::uint8_t, k_transport_record_bytes>& record,
         const TransportHeader& fields,

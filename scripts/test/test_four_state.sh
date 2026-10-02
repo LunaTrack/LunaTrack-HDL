@@ -60,6 +60,7 @@ rm -f -- "$raw" "$flat" "$executable"
 sim_log 'sv2v focused four-state suite and independent RAM reference'
 if ! "$sv2v_bin" --exclude=SeverityTask "${definitions[@]}" --top=TB_FOUR_STATE \
     "$SIM_WORKSPACE_DIR/logic/rtl/common.sv" \
+    "$SIM_WORKSPACE_DIR/logic/rtl/capture_lifecycle.sv" \
     "$SIM_WORKSPACE_DIR/logic/sim/verilator/alta_ram9k_verilator.sv" \
     "${reference_sources[@]}" "$SIM_WORKSPACE_DIR/logic/sim/verilator/ram_wrapper.sv" \
     "$SIM_WORKSPACE_DIR/logic/rtl/sdp8x1024.sv" \

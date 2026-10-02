@@ -377,8 +377,9 @@ module DPCM3_PIPELINE(
     end
     // Pixel metadata belongs here. Match LINEBUF_FETCHER's two tag stages;
     // lbuf_valid guards unreset flags at the MED input.
-    always_ff @(posedge clk)
-        border_chain <= {border_chain[0], selected_border};
+    always_ff @(posedge clk or negedge nrst)
+        if (!nrst) border_chain <= '0;
+        else border_chain <= {border_chain[0], selected_border};
 
     LINEBUF_FETCHER lbuf_fetcher(
         .nrst(nrst),
@@ -498,7 +499,10 @@ module DPCM3_PIPELINE(
     // input registers directly from that FF and the aligned registered tag/X.
     // An extra WRBACK FF would extend physical latency to 11 clocks, while
     // arbitration can place two same-camera reads only 10 clocks apart.
-    assign mem_wo.rw_en = dpcm_valid;
+    // Capture-local reset invalidates pipeline ownership immediately. The
+    // row-buffer contents remain intact, but no stale reconstructed result may
+    // be written while reset is asserted or while valid is being re-armed.
+    assign mem_wo.rw_en = nrst && dpcm_valid;
     assign mem_wo.d = x_recon;
     assign mem_wo.addr = {sel3, u8'(writeback_x)};
 

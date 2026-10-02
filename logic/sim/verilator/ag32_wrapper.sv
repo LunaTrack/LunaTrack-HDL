@@ -3,6 +3,7 @@
 module ag32_wrapper(
     input logic clk,
     input logic nrst,
+    input logic stop_request,
     input logic [15:0] word_data,
     input logic word_valid,
     input logic word_frame_end,
@@ -28,8 +29,10 @@ module ag32_wrapper(
     assign word_in = {word_data, word_valid, word_frame_end, word_sel};
 
     AHB_MEM32_PIPELINE dut(
-        .nRST(nrst), .SYSCLK(clk), .word_in(word_in), .ahb(ahb),
-        .interrupts_out(interrupts), .frame_end_out(frame_ends)
+        .nRST(nrst), .SYSCLK(clk), .stop_request(stop_request),
+        .word_in(word_in), .ahb(ahb),
+        .interrupts_out(interrupts), .frame_end_out(frame_ends),
+        .drain_done()
     );
 
     // The build supplies the SDK's self-contained slave/SRAM prefix. Keep its

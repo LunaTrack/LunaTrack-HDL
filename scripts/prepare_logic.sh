@@ -51,6 +51,12 @@ for generated in "$workspace_dir/logic/board.v" "$workspace_dir/logic/facial_v2.
     mv -f "$temp_path" "$generated"
 done
 
+# PlatformIO preserves the project-owned facial_v2 wrapper while refreshing
+# the generated template.  Apply the same port addition to that wrapper so a
+# new board.ve GPIO input reaches MAIN after every prepare invocation.
+"$python_bin" "$script_dir/lib/prepare_logic_wrapper.py" \
+    "$workspace_dir/logic/facial_v2.v"
+
 map_path="$workspace_dir/logic/af_map.tcl"
 script_require_file "$map_path"
 "$python_bin" "$script_dir/lib/prepare_logic_map.py" "$map_path"
