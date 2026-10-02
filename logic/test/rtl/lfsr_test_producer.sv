@@ -24,6 +24,10 @@ module LFSR_TEST_PRODUCER(
     logic [15:0] cadence;
     logic [15:0] rate_phase;
     logic [21:0] burst_cycle;
+    // The agreed 300-second profiles produce fewer than 2^30 words.  Keep
+    // the public diagnostic counter 32 bits wide while narrowing the state
+    // element; the documented custom-soak bound is modulo 2^30.
+    logic [29:0] produced_words_count;
     logic [1:0] turn;
     logic [1:0] selected_stream;
     logic [9:0] chunk_word [0:2];
@@ -73,6 +77,7 @@ module LFSR_TEST_PRODUCER(
     assign frame_count0 = frame_count[0];
     assign frame_count1 = frame_count[1];
     assign frame_count2 = frame_count[2];
+    assign produced_words = {2'd0, produced_words_count};
 
     always_ff @(posedge SYSCLK or negedge nRST) begin
         if (!nRST) begin
@@ -80,7 +85,7 @@ module LFSR_TEST_PRODUCER(
             rate_phase <= 0;
             burst_cycle <= 0;
             turn <= 0;
-            produced_words <= 0;
+            produced_words_count <= 0;
             for (integer stream = 0; stream < 3; stream++) begin
                 chunk_word[stream] <= 0;
                 chunk_index[stream] <= 0;
@@ -104,7 +109,7 @@ module LFSR_TEST_PRODUCER(
                 turn <= turn == (stream_skew ? 2'd3 : 2'd2) ? 2'd0 : turn + 1'b1;
             end
             if (word_out.valid) begin
-                produced_words <= produced_words + 1'b1;
+                produced_words_count <= produced_words_count + 1'b1;
                 if (word_out.frame_end) begin
                     frame_word[selected_stream] <= 0;
                     frame_count[selected_stream] <= frame_count[selected_stream] + 1'b1;

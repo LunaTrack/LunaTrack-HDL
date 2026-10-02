@@ -64,6 +64,7 @@ module TB_LFSR_COUNTER_WRAP;
         dut.frame_word[0] = 16'd100;
         dut.frame_count[0] = 16'd17;
         dut.lfsr[0] = 16'ha55a;
+        dut.produced_words_count = 30'h3fffffff;
         max_chunks = 16'd0;
         #1;
         if (!word_out.valid || word_out.sel !== 2'd0 || word_out.d !== 16'ha55a ||
@@ -73,8 +74,9 @@ module TB_LFSR_COUNTER_WRAP;
         @(posedge SYSCLK);
         #1;
         if (dut.chunk_index[0] !== 16'd0 || dut.chunk_word[0] !== 10'd0 ||
-            dut.lfsr[0] !== 16'h1d0f || dut.frame_count[0] !== 16'd17)
-            fail("chunk index/word/seed did not wrap at 0xffff");
+            dut.lfsr[0] !== 16'h1d0f || dut.frame_count[0] !== 16'd17 ||
+            dut.produced_words_count !== 30'd0 || produced_words !== 32'd0)
+            fail("chunk or 30-bit produced-word counter did not wrap correctly");
 
         // Two other streams are selected before stream 0 is visible again.
         // Its first word must retain the D000 marker for low-five pattern 0.

@@ -85,6 +85,9 @@ rejected before configuration writes; accepted rates retain their exact value.
 To fit the AG32 fabric, frame lengths, finite chunk limits, producer chunk
 indices and frame-end counters are 16 bits. Completed-chunk counters retain
 20 bits, burst durations retain 22 bits, and rejected-write count is 8 bits.
+Produced-halfword state is 30 bits, exposed as a zero-extended 32-bit value.
+At 40 Mbps for 300 seconds it counts 750,000,000 halfwords, below `2^30`;
+custom longer profiles must account for its modulo-`2^30` behavior.
 MMIO reads zero-extend these values. A finite epoch supports at most 65,535
 chunks per stream; zero selects continuous production. Continuous producer
 index wrap preserves the low-five-bit marker/LFSR pattern, while the separate
