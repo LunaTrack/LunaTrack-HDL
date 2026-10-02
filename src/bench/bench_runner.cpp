@@ -344,6 +344,7 @@ bool TransportBenchRunner::run_profile(
         diagnostics_.completed(1U),
         diagnostics_.completed(2U),
     };
+    const transport::TransportStatus status_before = service_.status();
     if (!start_and_wait(k_start_timeout_ms)) {
         report("profile start", false, config.exploratory);
         return config.exploratory;
@@ -370,8 +371,16 @@ bool TransportBenchRunner::run_profile(
     const bool timing_bound =
         (std::uint64_t) observer_.max_hw_completion_lag_cycles() +
             observer_.max_isr_cycles() < next_same_chunk_interval;
+    const transport::TransportStatus status_after = service_.status();
+    const bool zero_errors =
+        status_after.crc_errors == status_before.crc_errors &&
+        status_after.dma_errors == status_before.dma_errors &&
+        status_after.spi_errors == status_before.spi_errors &&
+        status_after.queue_overruns == status_before.queue_overruns &&
+        status_after.source_overruns == status_before.source_overruns &&
+        status_after.lifecycle_timeouts == status_before.lifecycle_timeouts;
     const bool pass = stopped && progress && observer_.passed() &&
-                      per_stream_complete && timing_bound &&
+                      per_stream_complete && timing_bound && zero_errors &&
                       service_.status().capture_state == transport::CaptureState::STOPPED;
     std::array<std::uint32_t, 3U> discarded_tail{};
     for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
@@ -392,6 +401,13 @@ bool TransportBenchRunner::run_profile(
                         capture_elapsed_ms) : 0U;
     dbg_printf("AG32_LOCAL measured complete-chunk payload rate=%u bps elapsed=%u ms\n",
                measured_rate, capture_elapsed_ms);
+    dbg_printf("AG32_LOCAL errors: CRC=%u DMA=%u SPI=%u queue=%u source=%u timeout=%u\n",
+               status_after.crc_errors - status_before.crc_errors,
+               status_after.dma_errors - status_before.dma_errors,
+               status_after.spi_errors - status_before.spi_errors,
+               status_after.queue_overruns - status_before.queue_overruns,
+               status_after.source_overruns - status_before.source_overruns,
+               status_after.lifecycle_timeouts - status_before.lifecycle_timeouts);
     dbg_printf("AG32_LOCAL peripheral timing: CRC=%u us WRDMA=%u us WR_DONE=%u us\n",
                backend_.max_crc_us(), backend_.max_spi_us(), backend_.max_wrdone_us());
     dbg_printf(
