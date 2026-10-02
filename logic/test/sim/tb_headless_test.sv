@@ -206,6 +206,13 @@ module TB_HEADLESS_TEST;
         await_stopped(1);
         read_register('h00, value); if (value !== 8) $fatal(1, "XCLK register");
         read_register('h08, value); if (value !== 32'h484C0001) $fatal(1, "headless ABI register");
+        // Retired diagnostic counters remain reserved zero reads.  Their
+        // producer-side state is retained for focused simulation probes, but
+        // the MCU regression no longer consumes these optional observables.
+        read_register('h38, value); if (value !== 0) $fatal(1, "retired produced-words register");
+        read_register('h58, value); if (value !== 0) $fatal(1, "retired frame-count0 register");
+        read_register('h5C, value); if (value !== 0) $fatal(1, "retired frame-count1 register");
+        read_register('h60, value); if (value !== 0) $fatal(1, "retired frame-count2 register");
         configure(4, 0, 701, 1400, 1399);
         run_complete(4);
         configure(17, 1, 10501, 14000, 17500);

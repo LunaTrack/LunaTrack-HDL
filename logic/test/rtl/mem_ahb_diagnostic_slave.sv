@@ -68,7 +68,10 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                 6'h0B: read_register = burst_window_cycles;
                 6'h0C: read_register = burst_active_cycles;
                 6'h0D: read_register = {16'd0, max_chunks};
-                6'h0E: read_register = produced_words;
+                // 0x0E is reserved.  The producer counter remains a
+                // simulation-visible port for focused RTL probes, but no
+                // MCU regression consumes it and omitting the read cone lets
+                // synthesis discard its counter state.
                 6'h0F: read_register = rejected_writes;
                 6'h10: read_register = completed_chunks[0];
                 6'h11: read_register = completed_chunks[1];
@@ -76,9 +79,8 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                 6'h13: read_register = completed_at[0];
                 6'h14: read_register = completed_at[1];
                 6'h15: read_register = completed_at[2];
-                6'h16: read_register = {16'd0, frame_count0};
-                6'h17: read_register = {16'd0, frame_count1};
-                6'h18: read_register = {16'd0, frame_count2};
+                // 0x16..0x18 are reserved for the same reason.  Keep the
+                // input ports so simulation can still observe frame counts.
                 default: read_register = 32'd0;
             endcase
         end

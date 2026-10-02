@@ -65,10 +65,10 @@ duplicate alignment or transfer-size checks.
 | 0x20 / 0x24 / 0x28 | Frame length in halfwords, streams 0–2 |
 | 0x2C / 0x30 | Burst window and active duration in SYSCLK cycles |
 | 0x34 | Per-stream finite chunk limit; zero means continuous |
-| 0x38 / 0x3C | Produced halfwords / rejected configuration writes |
+| 0x38 / 0x3C | Reserved, reads zero / rejected configuration writes |
 | 0x40 / 0x44 / 0x48 | Completed chunks, streams 0–2 |
 | 0x4C / 0x50 / 0x54 | Latest completed-chunk SYSCLK timestamps |
-| 0x58 / 0x5C / 0x60 | Produced frame ends, streams 0–2 |
+| 0x58 / 0x5C / 0x60 | Reserved, read zero |
 
 Epoch counters reset with the writer. Collect completion counters before STOP
 resets them. Frame length must be at least one chunk to ensure at most one frame
@@ -85,15 +85,17 @@ rejected before configuration writes; accepted rates retain their exact value.
 To fit the AG32 fabric, frame lengths, finite chunk limits, producer chunk
 indices and frame-end counters are 16 bits. Completed-chunk counters retain
 20 bits, burst durations retain 22 bits, and rejected-write count is 8 bits.
-Produced-halfword state is 30 bits, exposed as a zero-extended 32-bit value.
-At 40 Mbps for 300 seconds it counts 750,000,000 halfwords, below `2^30`;
-custom longer profiles must account for its modulo-`2^30` behavior.
+Unused produced-halfword and frame-count diagnostic reads return zero, allowing
+their counters to be removed by synthesis. They remain producer simulation
+observables; the 30-bit produced-halfword observable wraps modulo `2^30`.
+The MCU verifies frames through payload reference and descriptor flags, and
+checks event loss through the retained per-stream completed-chunk counters.
 MMIO reads zero-extend these values. A finite epoch supports at most 65,535
 chunks per stream; zero selects continuous production. Continuous producer
 index wrap preserves the low-five-bit marker/LFSR pattern, while the separate
 20-bit completion counters cover the specified 300-second profiles.
 
-The default 15,833-halfword frames keep the hottest stream below 24,000 frame
+In producer simulation, the default 15,833-halfword frames keep the hottest stream below 24,000 frame
 ends during the mandatory 300-second profiles. Low-rate boundary cases and
 60-second exploratory profiles also fit the 16-bit frame counter. Custom
 profiles must account for its modulo-65,536 behavior. These widths do not

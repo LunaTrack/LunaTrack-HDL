@@ -28,7 +28,7 @@ public:
         BURST_WINDOW = 0x2CU,
         BURST_ACTIVE = 0x30U,
         MAX_CHUNKS = 0x34U,
-        PRODUCED_WORDS = 0x38U,
+        RESERVED38 = 0x38U,
         REJECTED_WRITES = 0x3CU,
         COMPLETED0 = 0x40U,
         COMPLETED1 = 0x44U,
@@ -36,9 +36,9 @@ public:
         LAST_CYCLE0 = 0x4CU,
         LAST_CYCLE1 = 0x50U,
         LAST_CYCLE2 = 0x54U,
-        FRAME_COUNT0 = 0x58U,
-        FRAME_COUNT1 = 0x5CU,
-        FRAME_COUNT2 = 0x60U,
+        RESERVED58 = 0x58U,
+        RESERVED5C = 0x5CU,
+        RESERVED60 = 0x60U,
     };
 
     std::uint32_t read(Offset offset) const {
@@ -54,10 +54,6 @@ public:
 
     std::uint32_t completed(std::uint8_t stream) const {
         return read(static_cast<Offset>(COMPLETED0 + stream * 4U));
-    }
-
-    std::uint32_t frame_count(std::uint8_t stream) const {
-        return read(static_cast<Offset>(FRAME_COUNT0 + stream * 4U));
     }
 
     bool read_completed_coherent(
