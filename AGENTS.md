@@ -1,6 +1,6 @@
 # Agent Notes
 
-Read `PROJECT_MEMORY.md` before changing RTL, clock settings, BRAM layout, AHB behavior, simulation infrastructure, or AGM build scripts. It records the verified architecture, timing caveats, test commands, directory reorganization, and current uncommitted state.
+Read `PROJECT_MEMORY.md` before changing RTL, clock settings, BRAM layout, AHB behavior, simulation infrastructure, AGM build scripts, or software source codes. It records the verified architecture, timing caveats, test commands, directory reorganization, and current uncommitted state. basically project's histories and memories.
 
 After any functional RTL optimization, run `scripts/regression.sh`. After any clock, mapping, or physical-layout change, also run `scripts/prepare_logic.sh`, `scripts/map_logic.sh`, and an explicit-seed fit with `scripts/fit_logic.sh`, then inspect SYSCLK and all camera PCLK entries in the generated `fmax.rpt` before treating `board.bin` as usable. AGM placement remains stochastic even with a fixed seed. BUSCLK is intentionally absent from the active design and must not be treated as a required clock.
 
@@ -85,3 +85,9 @@ The following rules are mandatory and must be followed without exception:
   locally by the current developer, and must not be copied into reusable
   project code, committed configuration, tests, build logic, or documentation
   intended for other developers.
+
+## Branch naming and shared policy changes
+
+Use `main` as the integration branch, `feature/` for features, `refactor/` for refactors, `bugfix/` for ordinary bug fixes, and `hotfix/` for urgent fixes. Do not use `codex/` as the default branch prefix in this repository. Create production RTL and shared firmware changes on a dedicated feature branch; keep headless-only regression changes on `feature/headless-test`.
+
+Make repository-wide policy changes, including updates to these agent instructions, directly on `main` as separate commits, then merge `main` into affected development branches. Preserve feature integration boundaries with `git merge --no-ff`.
