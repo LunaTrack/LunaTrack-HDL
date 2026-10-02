@@ -40,6 +40,9 @@ public:
 
 private:
     friend class internal::ControlChannel;
+    // Test-only state seeding for sequence/epoch wrap coverage.  The friend
+    // has no production implementation or runtime register surface.
+    friend class TransportServiceTestAccess;
 
     CaptureState capture_state() const {
         return static_cast<CaptureState>(
@@ -84,6 +87,7 @@ private:
     std::array<internal::ChunkQueue, k_transport_stream_count> queues_{};
     std::array<std::uint8_t, k_transport_stream_count> next_slot_{};
     std::array<std::uint8_t, k_transport_stream_count> next_frame_id_{};
+    std::array<bool, k_transport_stream_count> epoch_stream_started_{};
     std::array<std::atomic<std::uint32_t>, k_transport_stream_count>
         next_sequence_{};
     std::array<std::atomic<std::uint32_t>, k_transport_stream_count> outstanding_{};

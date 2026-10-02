@@ -41,6 +41,7 @@ void TransportService::initialize() {
     has_current_ = false;
     next_slot_.fill(0U);
     next_frame_id_.fill(0U);
+    epoch_stream_started_.fill(false);
     for (std::uint8_t stream = 0U; stream < k_transport_stream_count; ++stream) {
         outstanding_[stream].store(0U, std::memory_order_relaxed);
         next_sequence_[stream].store(0U, std::memory_order_relaxed);
@@ -200,6 +201,7 @@ void TransportService::begin_new_epoch() {
         state_.status.pending_chunks[stream] = 0U;
         next_slot_[stream] = 0U;
         next_frame_id_[stream] = 0U;
+        epoch_stream_started_[stream] = false;
         outstanding_[stream].store(0U, std::memory_order_relaxed);
     }
     backend_->leave_critical();
@@ -244,7 +246,7 @@ bool TransportService::enqueue_chunk(
     descriptor.sequence = next_sequence_[stream].load(
         std::memory_order_relaxed
     );
-    if (descriptor.sequence == 0U) {
+    if (!epoch_stream_started_[stream]) {
         descriptor.flags = (std::uint8_t) (
             descriptor.flags | k_chunk_flag_capture_start
         );
@@ -273,6 +275,7 @@ bool TransportService::enqueue_chunk(
     next_slot_[stream] = (std::uint8_t) (
         (next_slot_[stream] + 1U) % k_camera_chunk_count
     );
+    epoch_stream_started_[stream] = true;
     if ((flags & k_chunk_flag_frame_end) != 0U) ++next_frame_id_[stream];
     if (observer_ != nullptr) observer_->on_chunk_enqueued(descriptor);
     return true;
@@ -545,10 +548,8 @@ void TransportService::discard_worker() {
         ) {}
         state_.status.pending_chunks[stream] =
             outstanding_[stream].load(std::memory_order_acquire);
-        if (observer_ != nullptr) observer_->on_record_complete(
-            current_descriptor_,
-            false,
-            backend_->now_us()
+        if (observer_ != nullptr) observer_->on_record_discarded(
+            current_descriptor_
         );
     }
     current_descriptor_ = ChunkDescriptor{};
@@ -599,6 +600,9 @@ void TransportService::poll_lifecycle() {
                         std::memory_order_acquire
                     )
                 ) {}
+                if (observer_ != nullptr) {
+                    observer_->on_record_discarded(discarded);
+                }
             }
         }
         state_.status.pending_chunks[stream] = 0U;
