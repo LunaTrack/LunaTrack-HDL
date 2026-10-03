@@ -54,12 +54,17 @@ the diagnostic rejection counter. AG32 filters unaligned MCU accesses before
 they reach this slave; RTL decodes the word index `HADDR[7:2]` and does not
 duplicate alignment or transfer-size checks.
 
-Diagnostic reads latch the aligned address and insert one AHB wait state
+Diagnostic reads latch only the word offset HADDR[7:2] and insert one AHB wait state
 before returning the registered value. This separates the MCU address path
 from the wide register mux. Writes keep their normal address/data phases
 without a wait state. The read pipeline advances while its own `HREADYOUT`
 is LOW; the following transfer is accepted only when aggregate `HREADY`
 returns HIGH. This slave remains exclusive to the headless image.
+
+The AG32 SoC forwards selected FPGA accesses through active HTRANS; this test
+slave deliberately ignores upper HADDR bits and aliases offsets modulo 256
+bytes (for example 0x10 and 0x110). IDLE/BUSY phases do not accept an access.
+No new select input or package pin is added.
 
 | Offset | Register |
 | --- | --- |
@@ -80,8 +85,16 @@ returns HIGH. This slave remains exclusive to the headless image.
 Epoch counters reset with the writer. Collect completion counters before STOP
 resets them. Frame length must be at least one chunk to ensure at most one frame
 end per chunk. The source emits 700 little-endian halfwords per chunk, with
-three stream/pattern markers and deterministic LFSR data. Patterns repeat every
+three stream/pattern markers and deterministic counter-derived data. Patterns repeat every
 32 chunks; the full sequence counter continues across many ring wraps.
+
+Normal payload halfword at offset 3 through 699 is
+`seed(stream) XOR (pattern << 8) XOR offset`, with stream seeds
+`0x1D0F`, `0x2A5B`, and `0x5A31`. The offset includes marker positions.
+This reuses the chunk counter and removes the LFSR state. Python/zlib supplies
+the regenerated CRC fixtures independently of the RTL and MCU byte reference.
+A lane caches its final-chunk prediction and updates its allow flag only after
+word 699, preserving exact finite limits at minimum cadence.
 
 The synthetic source registers the complete payload/stream/valid/frame-end
 bundle once before the shared AHB writer. This adds one SYSCLK of source
@@ -94,7 +107,7 @@ source phase.
 
 Stream scheduling uses four one-hot slots: balanced capture cycles through
 0, 1, 2 and skips the fourth slot; skewed capture uses 0, 1, 2, 0. Each stream
-updates its own chunk/frame/LFSR state from a local grant, finite-limit check
+updates its own chunk/frame state from a local grant, finite-limit check
 and frame boundary, avoiding dynamic state-write selection. The slot advances
 even when a finite stream has stopped, so other streams can finish.
 
@@ -127,7 +140,7 @@ The MCU verifies frames through payload reference and descriptor flags, and
 checks event loss through the retained per-stream completed-chunk counters.
 MMIO reads zero-extend these values. A finite epoch supports at most 255
 chunks per stream; zero selects continuous production. Continuous producer
-index wrap preserves the low-five-bit marker/LFSR pattern, while the separate
+index wrap preserves the low-five-bit marker/payload pattern, while the separate
 20-bit completion counters cover the specified 300-second profiles.
 
 In producer simulation, the default 15,833-halfword frames keep the hottest stream below 24,000 frame

@@ -22,7 +22,6 @@ module TB_HEADLESS_TEST;
     integer written [0:2];
     integer completed [0:2];
     integer frame_words [0:2];
-    logic [15:0] expected_lfsr [0:2];
     logic [2:0] previous_chunks = 0, previous_frames = 0;
     logic [15:0] memory [0:31499];
     integer restarts = 0;
@@ -51,10 +50,6 @@ module TB_HEADLESS_TEST;
         endcase
     endfunction
 
-    function automatic logic [15:0] next_lfsr(input logic [15:0] value);
-        next_lfsr = {value[14:0], value[15] ^ value[13] ^ value[12] ^ value[10]};
-    endfunction
-
     task automatic compare_halfword(input integer stream, input logic [15:0] data);
         integer offset, pattern;
         logic [15:0] expected;
@@ -65,14 +60,12 @@ module TB_HEADLESS_TEST;
                 0: expected = 16'hD000 | stream;
                 1: expected = 16'hC000 | pattern;
                 2: expected = 16'hA000 | (stream << 5) | pattern;
-                default: expected = expected_lfsr[stream];
+                default: expected = seed(stream) ^ (pattern << 8) ^ offset;
             endcase
             if (data !== expected)
                 $fatal(1, "payload mismatch stream=%0d word=%0d got=%h expected=%h", stream, written[stream], data, expected);
             memory[stream * 10500 + written[stream] % 10500] = data;
             written[stream] = written[stream] + 1;
-            expected_lfsr[stream] = offset == 699 ?
-                seed(stream) ^ (((pattern + 1) % 32) << 8) : next_lfsr(expected_lfsr[stream]);
         end
     endtask
 
@@ -148,7 +141,6 @@ module TB_HEADLESS_TEST;
             for (integer stream = 0; stream < 3; stream++) begin
                 written[stream] = 0;
                 completed[stream] = 0;
-                expected_lfsr[stream] = seed(stream);
             end
         end else begin
             for (integer stream = 0; stream < 3; stream++) begin
@@ -205,11 +197,31 @@ module TB_HEADLESS_TEST;
             @(negedge clk); mem_data = 0;
             read_register('h10, value);
             if (value !== 83) $fatal(1, "write after stalled read lost data phase");
+            // Upper address bits alias inside the SoC-selected FPGA window;
+            // the diagnostic slave keeps only HADDR[7:2].
             write_register('h110, 32'd99);
             read_register('h10, value);
-            if (value !== 83) $fatal(1, "unselected diagnostic write changed a register");
+            if (value !== 99) $fatal(1, "high-address register alias was not decoded");
             read_register('h108, value);
-            if (value !== 0) $fatal(1, "unselected diagnostic read aliased the signature");
+            if (value !== 32'h484C0001) $fatal(1, "high-address signature alias was not decoded");
+
+            // IDLE and BUSY phases do not select the diagnostic slave even
+            // when HADDR/HWRITE/HWDATA look like an otherwise valid access.
+            @(negedge clk); mem_trans = 2'b00; mem_write = 1;
+            mem_address = 32'h60000110;
+            @(negedge clk); mem_trans = 2'b01; mem_write = 1;
+            mem_address = 32'h60000110; mem_data = 32'd1234;
+            @(negedge clk); mem_trans = 2'b00; mem_write = 0; mem_data = 0;
+            repeat (2) @(negedge clk);
+            if (!mem_ready || mem_read !== 32'h484C0001)
+                $fatal(1, "unaccepted IDLE/BUSY phase changed diagnostic read state");
+            @(negedge clk); mem_trans = 2'b00; mem_write = 0;
+            mem_address = 32'h60000110;
+            repeat (2) @(negedge clk);
+            if (!mem_ready || mem_read !== 32'h484C0001)
+                $fatal(1, "unaccepted IDLE read changed the diagnostic response");
+            read_register('h10, value);
+            if (value !== 99) $fatal(1, "unaccepted IDLE/BUSY write changed a register");
         end
     endtask
 
@@ -248,6 +260,16 @@ module TB_HEADLESS_TEST;
             if (value !== 32'h003fffff) $fatal(1, "maximum burst window round trip");
             read_register('h30, value);
             if (value !== 32'h003fffff) $fatal(1, "maximum burst active round trip");
+
+            write_register('h34, 32'd1);
+            read_register('h34, value);
+            if (value !== 32'd1) $fatal(1, "one-chunk limit round trip");
+            write_register('h34, 32'd255);
+            read_register('h34, value);
+            if (value !== 32'd255) $fatal(1, "maximum finite limit round trip");
+            write_register('h34, 32'd0);
+            read_register('h34, value);
+            if (value !== 32'd0) $fatal(1, "unlimited limit round trip");
 
             // Restore the default unlimited continuous-burst setting. The
             // next profile will set its cadence and stream controls explicitly.
@@ -298,6 +320,16 @@ module TB_HEADLESS_TEST;
             end
             if (completed[0] != limit || completed[1] != limit || completed[2] != limit)
                 $fatal(1, "finite producer completion mismatch");
+            if (limit != 0) begin
+                repeat (16) @(negedge clk);
+                for (integer stream = 0; stream < 3; stream++) begin
+                    if (dut.producer.allow_chunk[stream] !== 1'b0 ||
+                        dut.producer.chunk_index[stream] !== limit[7:0] ||
+                        dut.producer.chunk_word[stream] !== 10'd0)
+                        $fatal(1, "finite producer emitted beyond limit stream=%0d limit=%0d",
+                               stream, limit);
+                end
+            end
             @(negedge clk); capture = 0;
             await_stopped(1);
             restarts = restarts + 1;
@@ -321,6 +353,8 @@ module TB_HEADLESS_TEST;
         read_register('h5C, value); if (value !== 0) $fatal(1, "retired frame-count1 register");
         read_register('h60, value); if (value !== 0) $fatal(1, "retired frame-count2 register");
         check_reversible_controls();
+        configure(1, 0, 701, 1400, 1399);
+        run_complete(1);
         configure(4, 0, 701, 1400, 1399);
         run_complete(4);
         configure(17, 1, 10501, 14000, 17500);

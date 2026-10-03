@@ -19,18 +19,19 @@ std::array<std::uint8_t, k_transport_chunk_bytes> payload(
 ) {
     const std::uint16_t seeds[] = {0x1D0FU, 0x2A5BU, 0x5A31U};
     const std::uint16_t pattern = (std::uint16_t) (sequence & 31U);
-    std::uint16_t value = seeds[stream] ^ (pattern << 8U);
     std::array<std::uint8_t, k_transport_chunk_bytes> bytes{};
     for (std::size_t word = 0U; word < 700U; ++word) {
-        std::uint16_t data = value;
+        std::uint16_t data;
         if (word == 0U) data = 0xD000U | stream;
-        if (word == 1U) data = 0xC000U | pattern;
-        if (word == 2U) data = 0xA000U | (stream << 5U) | pattern;
+        else if (word == 1U) data = 0xC000U | pattern;
+        else if (word == 2U) data = 0xA000U | (stream << 5U) | pattern;
+        else {
+            data = static_cast<std::uint16_t>(
+                seeds[stream] ^ (pattern << 8U) ^ static_cast<std::uint16_t>(word)
+            );
+        }
         bytes[word * 2U] = (std::uint8_t) data;
         bytes[word * 2U + 1U] = (std::uint8_t) (data >> 8U);
-        const auto feedback = (value >> 15U) ^ (value >> 13U) ^
-                              (value >> 12U) ^ (value >> 10U);
-        value = (std::uint16_t) ((value << 1U) | (feedback & 1U));
     }
     return bytes;
 }

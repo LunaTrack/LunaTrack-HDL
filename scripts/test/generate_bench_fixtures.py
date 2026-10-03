@@ -5,19 +5,16 @@ import zlib
 
 SEEDS = (0x1D0F, 0x2A5B, 0x5A31)
 
-def next_lfsr(value):
-    feedback = ((value >> 15) ^ (value >> 13) ^ (value >> 12) ^ (value >> 10)) & 1
-    return ((value << 1) | feedback) & 0xFFFF
-
 def payload(stream, pattern):
-    value = SEEDS[stream] ^ (pattern << 8)
     result = bytearray()
     for offset in range(700):
         markers = (0xD000 | stream, 0xC000 | pattern,
                    0xA000 | (stream << 5) | pattern)
-        word = markers[offset] if offset < 3 else value
+        if offset < 3:
+            word = markers[offset]
+        else:
+            word = SEEDS[stream] ^ (pattern << 8) ^ offset
         result.extend(word.to_bytes(2, 'little'))
-        value = next_lfsr(value)
     return bytes(result)
 
 def matrix_times(matrix, value):

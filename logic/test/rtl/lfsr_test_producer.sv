@@ -39,14 +39,15 @@ module LFSR_TEST_PRODUCER(
     logic [3:0] schedule;
     logic grant0, grant1, grant2;
     logic [1:0] raw_sel;
+    logic unlimited_chunks;
+    logic [2:0] last_chunk_prediction;
+    logic [2:0] allow_chunk;
     logic [9:0] chunk_word [0:2];
     logic [7:0] chunk_index [0:2];
     logic [15:0] frame_word [0:2];
     logic [15:0] frame_count [0:2];
-    logic [15:0] lfsr [0:2];
     logic [9:0] raw_chunk_word;
     logic [4:0] raw_chunk_pattern;
-    logic [15:0] raw_lfsr;
     logic local_frame_end0, local_frame_end1, local_frame_end2;
     logic local_fire0, local_fire1, local_fire2;
     // Keep the test source's combinational state advance separate from the
@@ -65,12 +66,9 @@ module LFSR_TEST_PRODUCER(
     assign grant1 = slot1;
     assign grant2 = slot2;
     assign raw_sel = {grant2, grant1};
-    assign local_fire0 = tick && grant0 &&
-                         (max_chunks == 0 || chunk_index[0] < max_chunks);
-    assign local_fire1 = tick && grant1 &&
-                         (max_chunks == 0 || chunk_index[1] < max_chunks);
-    assign local_fire2 = tick && grant2 &&
-                         (max_chunks == 0 || chunk_index[2] < max_chunks);
+    assign local_fire0 = tick && grant0 && allow_chunk[0];
+    assign local_fire1 = tick && grant1 && allow_chunk[1];
+    assign local_fire2 = tick && grant2 && allow_chunk[2];
     assign local_frame_end0 = frame_word[0] == frame_words0 - 1'b1;
     assign local_frame_end1 = frame_word[1] == frame_words1 - 1'b1;
     assign local_frame_end2 = frame_word[2] == frame_words2 - 1'b1;
@@ -96,16 +94,39 @@ module LFSR_TEST_PRODUCER(
         end
     end
 
+    // Refresh only STOPPED-time configuration while capture reset is held.
+    // The last-chunk predicates run continuously and settle long before word
+    // 699, then are consumed only when an accepted lane word closes a chunk.
+    always_ff @(posedge SYSCLK) begin
+        if (!nRST) begin
+            unlimited_chunks <= max_chunks == 0;
+            last_chunk_prediction <= {3{max_chunks == 1}};
+        end else begin
+            last_chunk_prediction[0] <= chunk_index[0] == max_chunks - 8'd1;
+            last_chunk_prediction[1] <= chunk_index[1] == max_chunks - 8'd1;
+            last_chunk_prediction[2] <= chunk_index[2] == max_chunks - 8'd1;
+        end
+    end
+
+    always_ff @(posedge SYSCLK or negedge nRST) begin
+        if (!nRST) begin
+            allow_chunk <= 3'b111;
+        end else begin
+            if (local_fire0 && chunk_word[0] == 10'd699)
+                allow_chunk[0] <= unlimited_chunks || !last_chunk_prediction[0];
+            if (local_fire1 && chunk_word[1] == 10'd699)
+                allow_chunk[1] <= unlimited_chunks || !last_chunk_prediction[1];
+            if (local_fire2 && chunk_word[2] == 10'd699)
+                allow_chunk[2] <= unlimited_chunks || !last_chunk_prediction[2];
+        end
+    end
+
     function automatic logic [15:0] seed(input logic [1:0] stream);
         case (stream)
             0: seed = 16'h1D0F;
             1: seed = 16'h2A5B;
             default: seed = 16'h5A31;
         endcase
-    endfunction
-
-    function automatic logic [15:0] next_lfsr(input logic [15:0] value);
-        next_lfsr = {value[14:0], value[15] ^ value[13] ^ value[12] ^ value[10]};
     endfunction
 
     always_comb begin
@@ -116,17 +137,14 @@ module LFSR_TEST_PRODUCER(
             2'd0: begin
                 raw_chunk_word = chunk_word[0];
                 raw_chunk_pattern = chunk_index[0][4:0];
-                raw_lfsr = lfsr[0];
             end
             2'd1: begin
                 raw_chunk_word = chunk_word[1];
                 raw_chunk_pattern = chunk_index[1][4:0];
-                raw_lfsr = lfsr[1];
             end
             default: begin
                 raw_chunk_word = chunk_word[2];
                 raw_chunk_pattern = chunk_index[2][4:0];
-                raw_lfsr = lfsr[2];
             end
         endcase
 
@@ -140,7 +158,9 @@ module LFSR_TEST_PRODUCER(
             0: raw_word.d = 16'hD000 | {14'd0, raw_sel};
             1: raw_word.d = 16'hC000 | {11'd0, raw_chunk_pattern};
             2: raw_word.d = 16'hA000 | {9'd0, raw_sel, raw_chunk_pattern};
-            default: raw_word.d = raw_lfsr;
+            default: raw_word.d = seed(raw_sel) ^
+                                  {3'd0, raw_chunk_pattern, 8'd0} ^
+                                  raw_chunk_word;
         endcase
     end
 
@@ -170,7 +190,6 @@ module LFSR_TEST_PRODUCER(
                 chunk_index[stream] <= 0;
                 frame_word[stream] <= 0;
                 frame_count[stream] <= 0;
-                lfsr[stream] <= seed(stream[1:0]);
             end
         end else begin
             if (burst_window_enabled) begin
@@ -202,11 +221,8 @@ module LFSR_TEST_PRODUCER(
                     if (chunk_word[0] == 699) begin
                         chunk_word[0] <= 0;
                         chunk_index[0] <= chunk_index[0] + 1'b1;
-                        lfsr[0] <= seed(2'd0) ^
-                            {3'd0, (chunk_index[0][4:0] + 5'd1), 8'd0};
                     end else begin
                         chunk_word[0] <= chunk_word[0] + 1'b1;
-                        lfsr[0] <= next_lfsr(lfsr[0]);
                     end
                 end
                 if (local_fire1) begin
@@ -217,11 +233,8 @@ module LFSR_TEST_PRODUCER(
                     if (chunk_word[1] == 699) begin
                         chunk_word[1] <= 0;
                         chunk_index[1] <= chunk_index[1] + 1'b1;
-                        lfsr[1] <= seed(2'd1) ^
-                            {3'd0, (chunk_index[1][4:0] + 5'd1), 8'd0};
                     end else begin
                         chunk_word[1] <= chunk_word[1] + 1'b1;
-                        lfsr[1] <= next_lfsr(lfsr[1]);
                     end
                 end
                 if (local_fire2) begin
@@ -232,11 +245,8 @@ module LFSR_TEST_PRODUCER(
                     if (chunk_word[2] == 699) begin
                         chunk_word[2] <= 0;
                         chunk_index[2] <= chunk_index[2] + 1'b1;
-                        lfsr[2] <= seed(2'd2) ^
-                            {3'd0, (chunk_index[2][4:0] + 5'd1), 8'd0};
                     end else begin
                         chunk_word[2] <= chunk_word[2] + 1'b1;
-                        lfsr[2] <= next_lfsr(lfsr[2]);
                     end
                 end
             end

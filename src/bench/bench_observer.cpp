@@ -17,7 +17,7 @@ void BenchObserver::on_isr_timing(
 }
 namespace {
 
-constexpr std::uint16_t k_lfsr_seed[3U] = {0x1D0FU, 0x2A5BU, 0x5A31U};
+constexpr std::uint16_t k_payload_seed[3U] = {0x1D0FU, 0x2A5BU, 0x5A31U};
 
 std::uint32_t crc_shift_1400(std::uint32_t value) {
     std::uint32_t result = 0U;
@@ -34,30 +34,23 @@ std::uint32_t combine_fixed_1400(
     return crc_shift_1400(first) ^ second;
 }
 
-std::uint16_t next_lfsr(std::uint16_t value) {
-    const std::uint16_t feedback = static_cast<std::uint16_t>(
-        ((value >> 15U) ^ (value >> 13U) ^
-         (value >> 12U) ^ (value >> 10U)) & 1U
-    );
-    return static_cast<std::uint16_t>((value << 1U) | feedback);
-}
-
 std::uint16_t expected_word(
     std::uint8_t stream,
     std::uint8_t pattern,
-    std::size_t word,
-    std::uint16_t& lfsr
+    std::size_t word
 ) {
-    std::uint16_t value = lfsr;
-    if (word == 0U) value = static_cast<std::uint16_t>(0xD000U | stream);
-    else if (word == 1U) value = static_cast<std::uint16_t>(0xC000U | pattern);
-    else if (word == 2U) {
-        value = static_cast<std::uint16_t>(
+    if (word == 0U) return static_cast<std::uint16_t>(0xD000U | stream);
+    if (word == 1U) return static_cast<std::uint16_t>(0xC000U | pattern);
+    if (word == 2U) {
+        return static_cast<std::uint16_t>(
             0xA000U | (static_cast<std::uint16_t>(stream) << 5U) | pattern
         );
     }
-    lfsr = next_lfsr(lfsr);
-    return value;
+    return static_cast<std::uint16_t>(
+        k_payload_seed[stream] ^
+        (static_cast<std::uint16_t>(pattern) << 8U) ^
+        static_cast<std::uint16_t>(word)
+    );
 }
 
 }  // namespace
@@ -265,22 +258,17 @@ void BenchObserver::on_record_started(
         if (descriptor.stream_id >= 3U) {
             fail("full payload stream out of range");
         } else {
-            std::uint16_t lfsr = static_cast<std::uint16_t>(
-                k_lfsr_seed[descriptor.stream_id] ^
-                (static_cast<std::uint16_t>(descriptor.sequence % 32U) << 8U)
-            );
             for (std::size_t word = 0U; word < 700U; ++word) {
                 const std::uint16_t expected = expected_word(
                     descriptor.stream_id,
                     static_cast<std::uint8_t>(descriptor.sequence % 32U),
-                    word,
-                    lfsr
+                    word
                 );
                 const std::size_t offset = word * 2U;
                 if (payload[offset] != static_cast<std::uint8_t>(expected) ||
                     payload[offset + 1U] !=
                         static_cast<std::uint8_t>(expected >> 8U)) {
-                    fail("independent LFSR payload mismatch");
+                    fail("independent deterministic payload mismatch");
                     break;
                 }
             }

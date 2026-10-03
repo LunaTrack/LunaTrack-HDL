@@ -40,10 +40,9 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
 );
     logic write_pending;
     logic read_pending;
-    // AG32 selects the 0x6xxxxxxx slave window and filters unaligned access
-    // before it reaches FPGA. Capture the aligned address before decoding the
-    // register bank; the low two bits and transfer size need no qualification.
-    logic [29:0] transfer_address;
+    // The SoC selects the FPGA window upstream. The test bank intentionally
+    // decodes only the register offset, matching that selected-slave contract.
+    logic [5:0] transfer_offset;
     logic [31:0] cycle_count;
     logic period_was_zero;
     logic [19:0] completed_chunks [0:2];
@@ -51,8 +50,6 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     logic [2:0] previous_chunks;
     logic [7:0] rejected_writes;
     wire accepted = HREADY && HTRANS[1];
-    wire transfer_selected = transfer_address[29:6] == 24'h600000;
-    wire [5:0] transfer_offset = transfer_address[5:0];
 
     // One read wait state separates the MCU address path from the wide data
     // mux. Writes retain their ordinary address/data pairing and no wait state.
@@ -122,7 +119,7 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
         if (!nRST) begin
             write_pending <= 0;
             read_pending <= 0;
-            transfer_address <= 0;
+            transfer_offset <= 0;
             HRDATA <= 0;
             cadence_reload_short <= 16'd2559;
             period_was_zero <= 1'b0;
@@ -140,14 +137,14 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
             // Advance the read pipeline even while HREADY is LOW because our
             // own wait state is holding the AHB data phase.
             if (read_pending) begin
-                HRDATA <= transfer_selected ? read_register(transfer_offset) : 32'd0;
+                HRDATA <= read_register(transfer_offset);
                 read_pending <= 0;
             end
             if (HREADY) begin
                 write_pending <= accepted && HWRITE;
-                if (accepted) transfer_address <= HADDR[31:2];
+                if (accepted) transfer_offset <= HADDR[7:2];
                 // HWDATA belongs to the prior accepted address phase.
-                if (write_pending && transfer_selected) begin
+                if (write_pending) begin
                     if (capture_stopped && capture_state == 0) begin
                         case (transfer_offset)
                             6'h04: begin
