@@ -18,11 +18,11 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     input logic [15:0] frame_count1,
     input logic [15:0] frame_count2,
     output logic [15:0] period_cycles,
-    // Rates are supplied in reduced fractional form.  A 16-bit denominator
-    // covers all current headless profiles (38/40/48/60 Mbps) while removing
-    // an otherwise unnecessary 27-bit accumulator from this image.
-    output logic [15:0] rate_remainder,
-    output logic [15:0] rate_denominator,
+    // Rates are supplied in reduced fractional form.  The 8-bit denominator
+    // covers all current headless profiles (38/40/48/60 Mbps); the MCU must
+    // reject reduced fractions above 255 before writing these registers.
+    output logic [7:0] rate_remainder,
+    output logic [7:0] rate_denominator,
     output logic stream_skew,
     output logic [15:0] frame_words0,
     output logic [15:0] frame_words1,
@@ -59,8 +59,8 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                 6'h02: read_register = 32'h484C0001;
                 6'h03: read_register = cycle_count;
                 6'h04: read_register = {16'd0, period_cycles};
-                6'h05: read_register = {16'd0, rate_remainder};
-                6'h06: read_register = {16'd0, rate_denominator};
+                6'h05: read_register = {24'd0, rate_remainder};
+                6'h06: read_register = {24'd0, rate_denominator};
                 6'h07: read_register = {31'd0, stream_skew};
                 6'h08: read_register = {8'd0, frame_words0};
                 6'h09: read_register = {8'd0, frame_words1};
@@ -116,7 +116,7 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
             HRDATA <= 0;
             period_cycles <= 16'd2560;
             rate_remainder <= 0;
-            rate_denominator <= 16'd1;
+            rate_denominator <= 8'd1;
             stream_skew <= 0;
             frame_words0 <= 16'd15833;
             frame_words1 <= 16'd15833;
@@ -133,8 +133,8 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                 if (capture_stopped && capture_state == 0) begin
                     case (write_offset)
                         6'h04: period_cycles <= HWDATA[15:0];
-                        6'h05: rate_remainder <= HWDATA[15:0];
-                        6'h06: rate_denominator <= HWDATA[15:0];
+                        6'h05: rate_remainder <= HWDATA[7:0];
+                        6'h06: rate_denominator <= HWDATA[7:0];
                         6'h07: stream_skew <= HWDATA[0];
                         6'h08: frame_words0 <= HWDATA[15:0];
                         6'h09: frame_words1 <= HWDATA[15:0];

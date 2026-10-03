@@ -76,10 +76,20 @@ end per chunk. The source emits 700 little-endian halfwords per chunk, with
 three stream/pattern markers and deterministic LFSR data. Patterns repeat every
 32 chunks; the full sequence counter continues across many ring wraps.
 
+The synthetic source registers the complete payload/stream/valid/frame-end
+bundle once before the shared AHB writer. This adds one SYSCLK of source
+latency without changing payload order or steady-state input intervals. The
+register updates every SYSCLK and capture-local reset clears it asynchronously,
+so STOP cannot leave a valid word for the next epoch. Completion timestamps
+continue to record actual completed AHB chunks, including this fixed source
+latency; MCU latency checks use those timestamps rather than a pre-register
+source phase.
+
 The MCU reduces the fractional remainder/denominator by their greatest common
 divisor before writing the registers. For example, at 160 MHz, 38 Mbps uses
 `7/19`, 40 Mbps uses `0/1`, 48 Mbps uses `1/3`, and 60 Mbps uses `2/3`.
-Both fractional registers are 16 bits. Unsupported reduced fractions are
+Both fractional registers are 8 bits, with a maximum denominator of 255.
+Unsupported reduced fractions are
 rejected before configuration writes; accepted rates retain their exact value.
 
 To fit the AG32 fabric, frame lengths, finite chunk limits, producer chunk

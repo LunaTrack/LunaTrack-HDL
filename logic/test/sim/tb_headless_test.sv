@@ -26,6 +26,9 @@ module TB_HEADLESS_TEST;
     logic [2:0] previous_chunks = 0, previous_frames = 0;
     logic [15:0] memory [0:31499];
     integer restarts = 0;
+    packed16_t prior_raw_word;
+    logic capture_nrst_before_edge;
+    logic prior_raw_word_valid;
 
     HEADLESS_MAIN dut(
         .sys_clock(clk), .resetn(resetn), .cam_stabilized(capture), .xclk_period(32'd8),
@@ -107,6 +110,35 @@ module TB_HEADLESS_TEST;
         end
     end
 
+    // Capture reset can release on a SYSCLK edge.  Record whether it was
+    // already released before the following producer clock edge, so the
+    // registered-bundle assertion does not treat reset release as a source
+    // sample.
+    always @(negedge clk)
+        capture_nrst_before_edge = dut.capture_nrst;
+
+    // The producer now has a deliberate one-SYSCLK boundary register.  It must
+    // forward the preceding source bundle after reset is released and clear a
+    // queued valid word as soon as capture reset asserts for STOP.  Record the
+    // raw bundle at each edge after checking the previously sampled bundle.
+    always @(posedge clk) begin : producer_boundary_check
+        packed16_t current_raw_word;
+        current_raw_word = dut.producer.raw_word;
+        #0.2;
+        if (!dut.capture_nrst) begin
+            if (dut.producer.word_out[3])
+                $fatal(1, "queued producer word survived capture reset");
+            prior_raw_word_valid = 1'b0;
+        end else begin
+            if (capture_nrst_before_edge && prior_raw_word_valid &&
+                dut.producer.word_out !== prior_raw_word)
+                $fatal(1, "producer boundary mismatch raw=%h output=%h", prior_raw_word,
+                   dut.producer.word_out);
+            prior_raw_word = current_raw_word;
+            prior_raw_word_valid = capture_nrst_before_edge;
+        end
+    end
+
     always @(posedge clk) begin
         #0.2;
         if (!dut.writer_nrst) begin
@@ -168,7 +200,7 @@ module TB_HEADLESS_TEST;
             frame_words[0] = frame0; frame_words[1] = frame1; frame_words[2] = frame2;
             write_register('h10, 64);
             // Runtime rates use reduced fractions so the headless producer
-            // exercises the compact 16-bit remainder/denominator path.
+            // exercises the compact 8-bit remainder/denominator path.
             write_register('h14, 7);
             write_register('h18, 19);
             read_register('h14, value);

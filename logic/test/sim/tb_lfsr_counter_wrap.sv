@@ -5,8 +5,8 @@ module TB_LFSR_COUNTER_WRAP;
     logic SYSCLK = 1'b0;
     logic nRST = 1'b0;
     logic [15:0] period_cycles = 16'd1;
-    logic [15:0] rate_remainder = 16'd0;
-    logic [15:0] rate_denominator = 16'd1;
+    logic [7:0] rate_remainder = 8'd0;
+    logic [7:0] rate_denominator = 8'd1;
     logic stream_skew = 1'b0;
     logic [15:0] frame_words0 = 16'd15833;
     logic [15:0] frame_words1 = 16'd15833;
@@ -19,6 +19,7 @@ module TB_LFSR_COUNTER_WRAP;
     logic [15:0] frame_count0;
     logic [15:0] frame_count1;
     logic [15:0] frame_count2;
+    packed16_t sampled_raw_word;
 
     LFSR_TEST_PRODUCER dut (
         .SYSCLK(SYSCLK),
@@ -51,8 +52,36 @@ module TB_LFSR_COUNTER_WRAP;
         $finish(1);
     endtask
 
+    // The writer-facing bundle must be the raw source bundle sampled on the
+    // preceding edge.  Keep source-state checks below on raw_word so they
+    // continue to describe the current producer state rather than the bundle
+    // that is intentionally in flight to the writer.
+    always @(posedge SYSCLK) begin
+        sampled_raw_word = dut.raw_word;
+        #1;
+        if (nRST && word_out !== sampled_raw_word)
+            fail("registered producer bundle is not one SYSCLK behind raw_word");
+    end
+
     initial begin
         repeat (2) @(posedge SYSCLK);
+        @(negedge SYSCLK);
+        nRST = 1'b1;
+
+        // The output bundle is a real asynchronous-reset register: asserting
+        // reset between SYSCLK rising edges must discard an already queued
+        // valid word without waiting for another clock.
+        @(posedge SYSCLK);
+        #1;
+        if (!word_out.valid)
+            fail("producer did not queue a valid word before asynchronous reset");
+        @(negedge SYSCLK);
+        #1;
+        nRST = 1'b0;
+        #1;
+        if (word_out.valid)
+            fail("asynchronous reset did not discard queued producer word");
+        @(negedge SYSCLK);
         nRST = 1'b1;
 
         // A final word in chunk 0xffff must advance to chunk 0 without
@@ -67,8 +96,8 @@ module TB_LFSR_COUNTER_WRAP;
         dut.produced_words_count = 30'h3fffffff;
         max_chunks = 16'd0;
         #1;
-        if (!word_out.valid || word_out.sel !== 2'd0 || word_out.d !== 16'ha55a ||
-            word_out.frame_end)
+        if (!dut.raw_word[3] || dut.raw_word[1:0] !== 2'd0 || dut.raw_word[19:4] !== 16'ha55a ||
+            dut.raw_word[2])
             fail("chunk wrap precondition or final payload mismatch");
 
         @(posedge SYSCLK);
@@ -82,15 +111,15 @@ module TB_LFSR_COUNTER_WRAP;
         // Its first word must retain the D000 marker for low-five pattern 0.
         repeat (2) @(posedge SYSCLK);
         #1;
-        if (!word_out.valid || word_out.sel !== 2'd0 || word_out.d !== 16'hd000)
+        if (!dut.raw_word[3] || dut.raw_word[1:0] !== 2'd0 || dut.raw_word[19:4] !== 16'hd000)
             fail("wrapped chunk marker is not D000");
         @(posedge SYSCLK);
         #1;
-        if (word_out.sel !== 2'd1 || word_out.d !== 16'hc000)
+        if (dut.raw_word[1:0] !== 2'd1 || dut.raw_word[19:4] !== 16'hc000)
             fail("round-robin stream changed after chunk wrap");
         repeat (2) @(posedge SYSCLK);
         #1;
-        if (!word_out.valid || word_out.sel !== 2'd0 || word_out.d !== 16'hc000)
+        if (!dut.raw_word[3] || dut.raw_word[1:0] !== 2'd0 || dut.raw_word[19:4] !== 16'hc000)
             fail("wrapped chunk low-five marker is not C000");
 
         // max_chunks=0 means continuous mode, including after index wrap.
@@ -100,11 +129,11 @@ module TB_LFSR_COUNTER_WRAP;
         dut.chunk_index[0] = 16'hffff;
         dut.chunk_word[0] = 10'd0;
         #1;
-        if (word_out.valid)
+        if (dut.raw_word[3])
             fail("finite max_chunks accepted index 0xffff");
         max_chunks = 16'd0;
         #1;
-        if (!word_out.valid)
+        if (!dut.raw_word[3])
             fail("unlimited max_chunks rejected wrapped index");
 
         // A frame-end increment at 0xffff must wrap the frame counter while
@@ -117,7 +146,7 @@ module TB_LFSR_COUNTER_WRAP;
         dut.frame_count[0] = 16'hffff;
         dut.lfsr[0] = 16'hbeef;
         #1;
-        if (!word_out.valid || !word_out.frame_end || word_out.d !== 16'hbeef)
+        if (!dut.raw_word[3] || !dut.raw_word[2] || dut.raw_word[19:4] !== 16'hbeef)
             fail("frame-wrap precondition or payload mismatch");
 
         @(posedge SYSCLK);
@@ -127,8 +156,8 @@ module TB_LFSR_COUNTER_WRAP;
             fail("frame counter wrap disturbed normal producer state");
         repeat (2) @(posedge SYSCLK);
         #1;
-        if (!word_out.valid || word_out.sel !== 2'd0 || word_out.frame_end ||
-            word_out.d !== next_lfsr(16'hbeef))
+        if (!dut.raw_word[3] || dut.raw_word[1:0] !== 2'd0 || dut.raw_word[2] ||
+            dut.raw_word[19:4] !== next_lfsr(16'hbeef))
             fail("post-frame payload did not follow the LFSR trajectory");
 
         $display("LFSR COUNTER WRAP PASS: chunk=0xffff->0, frame=0xffff->0, finite/unlimited bounds");

@@ -9,7 +9,7 @@ struct RateFraction {
     std::uint32_t denominator;
 
     bool fits_registers() const {
-        return denominator != 0U && denominator <= 0xFFFFU &&
+        return denominator != 0U && denominator <= 0xFFU &&
                remainder < denominator;
     }
 };

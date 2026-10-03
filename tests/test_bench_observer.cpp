@@ -80,6 +80,12 @@ int main() {
         assert((std::uint64_t) fraction.remainder * rate ==
                (numerator % rate) * fraction.denominator);
     }
+    const auto gcd_reduced = ft::bench::reduce_rate_fraction(256U, 512U);
+    assert(gcd_reduced.remainder == 1U && gcd_reduced.denominator == 2U);
+    assert(gcd_reduced.fits_registers());
+    assert((ft::bench::RateFraction{254U, 255U}).fits_registers());
+    assert(!(ft::bench::RateFraction{255U, 255U}).fits_registers());
+    assert(!(ft::bench::RateFraction{1U, 256U}).fits_registers());
     assert(!ft::bench::reduce_rate_fraction(1U, 1000003U).fits_registers());
     assert(!ft::bench::reduce_rate_fraction(0U, 0U).fits_registers());
     std::array<std::uint32_t, 64U> registers{};
