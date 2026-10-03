@@ -42,6 +42,13 @@ public:
     // keeps the descriptor owned by the service and leaves the lifecycle in
     // FAULT rather than releasing memory still used by hardware.
     virtual bool cancel_crc() = 0;
+    // Qualification is synchronous but must stay bounded. A false result
+    // means hardware CRC/DMA qualification did not complete successfully.
+    // Implementations that use DMA must keep the source storage and exclusive
+    // CRC/DMA ownership valid until the channel is confirmed idle.
+    // The SDK implementation copies qualification input through aligned
+    // 256-byte blocks, so it does not cover direct unaligned DMA sources or
+    // the SDK's 4,092-byte single-transfer boundary.
     virtual bool crc32_qualification(
         const std::uint8_t* data,
         std::size_t bytes,
