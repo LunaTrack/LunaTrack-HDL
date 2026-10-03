@@ -13,7 +13,7 @@ module TB_LFSR_COUNTER_WRAP;
     logic [15:0] frame_words2 = 16'd15833;
     logic [21:0] burst_window_cycles = 22'd0;
     logic [21:0] burst_active_cycles = 22'd0;
-    logic [15:0] max_chunks = 16'd0;
+    logic [7:0] max_chunks = 8'd0;
     packed16_t word_out;
     logic [31:0] produced_words;
     logic [15:0] frame_count0;
@@ -84,17 +84,17 @@ module TB_LFSR_COUNTER_WRAP;
         @(negedge SYSCLK);
         nRST = 1'b1;
 
-        // A final word in chunk 0xffff must advance to chunk 0 without
+        // A final word in chunk 0xff must advance to chunk 0 without
         // changing the five-bit marker sequence or the next chunk seed.
         @(negedge SYSCLK);
-        dut.turn = 2'd0;
-        dut.chunk_index[0] = 16'hffff;
+        dut.schedule = 4'b0001;
+        dut.chunk_index[0] = 8'hff;
         dut.chunk_word[0] = 10'd699;
         dut.frame_word[0] = 16'd100;
         dut.frame_count[0] = 16'd17;
         dut.lfsr[0] = 16'ha55a;
         dut.produced_words_count = 30'h3fffffff;
-        max_chunks = 16'd0;
+        max_chunks = 8'd0;
         #1;
         if (!dut.raw_word[3] || dut.raw_word[1:0] !== 2'd0 || dut.raw_word[19:4] !== 16'ha55a ||
             dut.raw_word[2])
@@ -102,7 +102,7 @@ module TB_LFSR_COUNTER_WRAP;
 
         @(posedge SYSCLK);
         #1;
-        if (dut.chunk_index[0] !== 16'd0 || dut.chunk_word[0] !== 10'd0 ||
+        if (dut.chunk_index[0] !== 8'd0 || dut.chunk_word[0] !== 10'd0 ||
             dut.lfsr[0] !== 16'h1d0f || dut.frame_count[0] !== 16'd17 ||
             dut.produced_words_count !== 30'd0 || produced_words !== 32'd0)
             fail("chunk or 30-bit produced-word counter did not wrap correctly");
@@ -123,24 +123,24 @@ module TB_LFSR_COUNTER_WRAP;
             fail("wrapped chunk low-five marker is not C000");
 
         // max_chunks=0 means continuous mode, including after index wrap.
-        max_chunks = 16'hffff;
+        max_chunks = 8'hff;
         @(negedge SYSCLK);
-        dut.turn = 2'd0;
-        dut.chunk_index[0] = 16'hffff;
+        dut.schedule = 4'b0001;
+        dut.chunk_index[0] = 8'hff;
         dut.chunk_word[0] = 10'd0;
         #1;
         if (dut.raw_word[3])
-            fail("finite max_chunks accepted index 0xffff");
-        max_chunks = 16'd0;
+            fail("finite max_chunks accepted index 0xff");
+        max_chunks = 8'd0;
         #1;
         if (!dut.raw_word[3])
             fail("unlimited max_chunks rejected wrapped index");
 
-        // A frame-end increment at 0xffff must wrap the frame counter while
+        // A frame-end increment at chunk 0xff must wrap the frame counter while
         // leaving the next payload word on the normal LFSR trajectory.
         @(negedge SYSCLK);
-        dut.turn = 2'd0;
-        dut.chunk_index[0] = 16'd12;
+        dut.schedule = 4'b0001;
+        dut.chunk_index[0] = 8'd12;
         dut.chunk_word[0] = 10'd3;
         dut.frame_word[0] = frame_words0 - 1'b1;
         dut.frame_count[0] = 16'hffff;
@@ -160,7 +160,7 @@ module TB_LFSR_COUNTER_WRAP;
             dut.raw_word[19:4] !== next_lfsr(16'hbeef))
             fail("post-frame payload did not follow the LFSR trajectory");
 
-        $display("LFSR COUNTER WRAP PASS: chunk=0xffff->0, frame=0xffff->0, finite/unlimited bounds");
+        $display("LFSR COUNTER WRAP PASS: chunk=0xff->0, frame=0xffff->0, finite/unlimited bounds");
         $finish(0);
     end
 endmodule

@@ -29,26 +29,29 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     output logic [15:0] frame_words2,
     output logic [21:0] burst_window_cycles,
     output logic [21:0] burst_active_cycles,
-    output logic [15:0] max_chunks,
+    output logic [7:0] max_chunks,
     output logic HREADYOUT,
     output logic HRESP,
     output logic [31:0] HRDATA
 );
     logic write_pending;
+    logic read_pending;
     // AG32 selects the 0x6xxxxxxx slave window and filters unaligned access
-    // before it reaches FPGA.  Store only the aligned word index; low address
-    // bits and transfer size need no duplicate qualification in this window.
-    logic [5:0] write_offset;
+    // before it reaches FPGA. Capture the aligned address before decoding the
+    // register bank; the low two bits and transfer size need no qualification.
+    logic [29:0] transfer_address;
     logic [31:0] cycle_count;
     logic [19:0] completed_chunks [0:2];
     logic [23:0] completed_at [0:2];
     logic [2:0] previous_chunks;
     logic [7:0] rejected_writes;
     wire accepted = HREADY && HTRANS[1];
-    wire selected = HADDR[31:8] == 24'h600000;
-    wire [5:0] word_offset = HADDR[7:2];
+    wire transfer_selected = transfer_address[29:6] == 24'h600000;
+    wire [5:0] transfer_offset = transfer_address[5:0];
 
-    assign HREADYOUT = 1'b1;
+    // One read wait state separates the MCU address path from the wide data
+    // mux. Writes retain their ordinary address/data pairing and no wait state.
+    assign HREADYOUT = !read_pending;
     assign HRESP = 1'b0;
 
     function automatic logic [31:0] read_register(input logic [5:0] offset);
@@ -67,7 +70,7 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                 6'h0A: read_register = {8'd0, frame_words2};
                 6'h0B: read_register = burst_window_cycles;
                 6'h0C: read_register = burst_active_cycles;
-                6'h0D: read_register = {16'd0, max_chunks};
+                6'h0D: read_register = {24'd0, max_chunks};
                 // 0x0E is reserved.  The producer counter remains a
                 // simulation-visible port for focused RTL probes, but no
                 // MCU regression consumes it and omitting the read cone lets
@@ -112,7 +115,8 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     always_ff @(posedge SYSCLK or negedge nRST) begin
         if (!nRST) begin
             write_pending <= 0;
-            write_offset <= 0;
+            read_pending <= 0;
+            transfer_address <= 0;
             HRDATA <= 0;
             period_cycles <= 16'd2560;
             rate_remainder <= 0;
@@ -125,31 +129,39 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
             burst_active_cycles <= 0;
             max_chunks <= 0;
             rejected_writes <= 0;
-        end else if (HREADY) begin
-            write_pending <= accepted && selected && HWRITE;
-            if (accepted && selected && HWRITE) write_offset <= word_offset;
-            // HWDATA belongs to the prior accepted address phase.
-            if (write_pending) begin
-                if (capture_stopped && capture_state == 0) begin
-                    case (write_offset)
-                        6'h04: period_cycles <= HWDATA[15:0];
-                        6'h05: rate_remainder <= HWDATA[7:0];
-                        6'h06: rate_denominator <= HWDATA[7:0];
-                        6'h07: stream_skew <= HWDATA[0];
-                        6'h08: frame_words0 <= HWDATA[15:0];
-                        6'h09: frame_words1 <= HWDATA[15:0];
-                        6'h0A: frame_words2 <= HWDATA[15:0];
-                        6'h0B: burst_window_cycles <= HWDATA;
-                        6'h0C: burst_active_cycles <= HWDATA;
-                        6'h0D: max_chunks <= HWDATA[15:0];
-                        default: rejected_writes <= rejected_writes + 1'b1;
-                    endcase
-                end else begin
-                    rejected_writes <= rejected_writes + 1'b1;
-                end
+        end else begin
+            // Advance the read pipeline even while HREADY is LOW because our
+            // own wait state is holding the AHB data phase.
+            if (read_pending) begin
+                HRDATA <= transfer_selected ? read_register(transfer_offset) : 32'd0;
+                read_pending <= 0;
             end
-            if (accepted && !HWRITE) begin
-                HRDATA <= selected ? read_register(word_offset) : 32'd0;
+            if (HREADY) begin
+                write_pending <= accepted && HWRITE;
+                if (accepted) transfer_address <= HADDR[31:2];
+                // HWDATA belongs to the prior accepted address phase.
+                if (write_pending && transfer_selected) begin
+                    if (capture_stopped && capture_state == 0) begin
+                        case (transfer_offset)
+                            6'h04: period_cycles <= HWDATA[15:0];
+                            6'h05: rate_remainder <= HWDATA[7:0];
+                            6'h06: rate_denominator <= HWDATA[7:0];
+                            6'h07: stream_skew <= HWDATA[0];
+                            6'h08: frame_words0 <= HWDATA[15:0];
+                            6'h09: frame_words1 <= HWDATA[15:0];
+                            6'h0A: frame_words2 <= HWDATA[15:0];
+                            6'h0B: burst_window_cycles <= HWDATA;
+                            6'h0C: burst_active_cycles <= HWDATA;
+                        6'h0D: max_chunks <= HWDATA[7:0];
+                            default: rejected_writes <= rejected_writes + 1'b1;
+                        endcase
+                    end else begin
+                        rejected_writes <= rejected_writes + 1'b1;
+                    end
+                end
+                if (accepted && !HWRITE) begin
+                    read_pending <= 1;
+                end
             end
         end
     end

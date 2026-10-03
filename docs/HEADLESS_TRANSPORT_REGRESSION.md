@@ -54,6 +54,13 @@ the diagnostic rejection counter. AG32 filters unaligned MCU accesses before
 they reach this slave; RTL decodes the word index `HADDR[7:2]` and does not
 duplicate alignment or transfer-size checks.
 
+Diagnostic reads latch the aligned address and insert one AHB wait state
+before returning the registered value. This separates the MCU address path
+from the wide register mux. Writes keep their normal address/data phases
+without a wait state. The read pipeline advances while its own `HREADYOUT`
+is LOW; the following transfer is accepted only when aggregate `HREADY`
+returns HIGH. This slave remains exclusive to the headless image.
+
 | Offset | Register |
 | --- | --- |
 | 0x00 | Measured XCLK period in SYSCLK cycles |
@@ -85,6 +92,12 @@ continue to record actual completed AHB chunks, including this fixed source
 latency; MCU latency checks use those timestamps rather than a pre-register
 source phase.
 
+Stream scheduling uses four one-hot slots: balanced capture cycles through
+0, 1, 2 and skips the fourth slot; skewed capture uses 0, 1, 2, 0. Each stream
+updates its own chunk/frame/LFSR state from a local grant, finite-limit check
+and frame boundary, avoiding dynamic state-write selection. The slot advances
+even when a finite stream has stopped, so other streams can finish.
+
 The MCU reduces the fractional remainder/denominator by their greatest common
 divisor before writing the registers. For example, at 160 MHz, 38 Mbps uses
 `7/19`, 40 Mbps uses `0/1`, 48 Mbps uses `1/3`, and 60 Mbps uses `2/3`.
@@ -92,15 +105,15 @@ Both fractional registers are 8 bits, with a maximum denominator of 255.
 Unsupported reduced fractions are
 rejected before configuration writes; accepted rates retain their exact value.
 
-To fit the AG32 fabric, frame lengths, finite chunk limits, producer chunk
-indices and frame-end counters are 16 bits. Completed-chunk counters retain
+To fit the AG32 fabric, frame lengths and frame-end counters are 16 bits.
+Finite chunk limits and producer chunk indices are 8 bits. Completed-chunk counters retain
 20 bits, burst durations retain 22 bits, and rejected-write count is 8 bits.
 Unused produced-halfword and frame-count diagnostic reads return zero, allowing
 their counters to be removed by synthesis. They remain producer simulation
 observables; the 30-bit produced-halfword observable wraps modulo `2^30`.
 The MCU verifies frames through payload reference and descriptor flags, and
 checks event loss through the retained per-stream completed-chunk counters.
-MMIO reads zero-extend these values. A finite epoch supports at most 65,535
+MMIO reads zero-extend these values. A finite epoch supports at most 255
 chunks per stream; zero selects continuous production. Continuous producer
 index wrap preserves the low-five-bit marker/LFSR pattern, while the separate
 20-bit completion counters cover the specified 300-second profiles.

@@ -32,7 +32,7 @@ module TB_HEADLESS_TEST;
 
     HEADLESS_MAIN dut(
         .sys_clock(clk), .resetn(resetn), .cam_stabilized(capture), .xclk_period(32'd8),
-        .mem_ahb_htrans(mem_trans), .mem_ahb_hready(1'b1), .mem_ahb_hwrite(mem_write),
+        .mem_ahb_htrans(mem_trans), .mem_ahb_hready(mem_ready), .mem_ahb_hwrite(mem_write),
         .mem_ahb_haddr(mem_address), .mem_ahb_hsize(3'd2), .mem_ahb_hwdata(mem_data),
         .mem_ahb_hreadyout(mem_ready), .mem_ahb_hresp(mem_response), .mem_ahb_hrdata(mem_read),
         .cambuf_int0_in(chunks[0]), .cambuf_int1_in(chunks[1]), .cambuf_int2_in(chunks[2]),
@@ -176,9 +176,40 @@ module TB_HEADLESS_TEST;
     endtask
 
     task automatic read_register(input integer offset, output logic [31:0] value);
+        integer stalls;
         begin
             @(negedge clk); mem_trans = 2'b10; mem_write = 0; mem_address = 32'h60000000 + offset;
-            @(negedge clk); value = mem_read; mem_trans = 0;
+            @(negedge clk); mem_trans = 0;
+            stalls = 0;
+            while (!mem_ready && stalls < 10) begin
+                @(negedge clk); stalls = stalls + 1;
+            end
+            if (!mem_ready || stalls != 1) $fatal(1, "diagnostic read wait state stalls=%d", stalls);
+            value = mem_read;
+        end
+    endtask
+
+    task automatic check_read_write_pipeline;
+        begin
+            // Present a following write while the prior read stalls. The read
+            // must retain its captured signature address, and the write must
+            // use its own subsequent data phase after HREADY returns HIGH.
+            @(negedge clk); mem_trans = 2'b10; mem_write = 0; mem_address = 32'h60000008;
+            @(negedge clk);
+            if (mem_ready) $fatal(1, "diagnostic read did not stall");
+            mem_trans = 2'b10; mem_write = 1; mem_address = 32'h60000010;
+            @(negedge clk);
+            if (!mem_ready || mem_read !== 32'h484C0001)
+                $fatal(1, "stalled read used following write address");
+            @(negedge clk); mem_trans = 0; mem_write = 0; mem_data = 32'd83;
+            @(negedge clk); mem_data = 0;
+            read_register('h10, value);
+            if (value !== 83) $fatal(1, "write after stalled read lost data phase");
+            write_register('h110, 32'd99);
+            read_register('h10, value);
+            if (value !== 83) $fatal(1, "unselected diagnostic write changed a register");
+            read_register('h108, value);
+            if (value !== 0) $fatal(1, "unselected diagnostic read aliased the signature");
         end
     endtask
 
@@ -238,6 +269,7 @@ module TB_HEADLESS_TEST;
         await_stopped(1);
         read_register('h00, value); if (value !== 8) $fatal(1, "XCLK register");
         read_register('h08, value); if (value !== 32'h484C0001) $fatal(1, "headless ABI register");
+        check_read_write_pipeline();
         // Retired diagnostic counters remain reserved zero reads.  Their
         // producer-side state is retained for focused simulation probes, but
         // the MCU regression no longer consumes these optional observables.
