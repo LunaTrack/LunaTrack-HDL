@@ -1,7 +1,9 @@
 #include "transport/internal/transport_backend.hpp"
 
+#include <array>
 #include <board.h>
 #include <crc.h>
+#include <cstring>
 #include <dmac.h>
 #include <interrupt.h>
 #include <peripherals.h>
@@ -11,6 +13,10 @@
 
 #include "transport/protocol/protocol_codec.hpp"
 
+#if defined(FT_CRC_BACKEND_HOST_TEST)
+std::uint32_t sdk_transport_test_address32(const volatile void* pointer);
+#endif
+
 namespace ft::transport::internal {
 namespace {
 
@@ -19,12 +25,24 @@ constexpr std::uint8_t k_gpio4_inputs =
 constexpr std::uint8_t k_gpio9_inputs = k_gpio9_frame_snapshot_mask;
 constexpr DMAC_ChannelNumTypeDef k_spi_dma_channel = DMAC_CHANNEL0;
 constexpr DMAC_ChannelNumTypeDef k_crc_dma_channel = DMAC_CHANNEL1;
+// Qualification has a fixed upper bound and uses small backend-owned chunks;
+// it intentionally does not probe the SDK's 4,092-byte transfer limit.
+constexpr std::size_t k_crc_qualification_stage_bytes = 256U;
+constexpr std::size_t k_crc_qualification_max_bytes = 16384U;
+constexpr std::uint32_t k_crc_qualification_timeout_us = 100000U;
+constexpr std::uint32_t k_crc_halt_timeout_us = 1000U;
 
 template <typename Pointer>
 std::uint32_t address32(Pointer pointer) {
+#if defined(FT_CRC_BACKEND_HOST_TEST)
+    return sdk_transport_test_address32(
+        reinterpret_cast<const volatile void*>(pointer)
+    );
+#else
     return static_cast<std::uint32_t>(
         reinterpret_cast<std::uintptr_t>(pointer)
     );
+#endif
 }
 
 class SdkTransportBackend final : public TransportBackend {
@@ -135,71 +153,98 @@ public:
         const std::uint8_t* payload,
         std::size_t payload_bytes
     ) override {
+        enter_critical();
+        if (crc_pending_) {
+            leave_critical();
+            return;
+        }
+        if ((metadata_bytes != 0U && metadata == nullptr) ||
+            (payload_bytes != 0U && payload == nullptr) ||
+            metadata_bytes > DMAC_MAX_TRANSFER_SIZE ||
+            payload_bytes > DMAC_MAX_TRANSFER_SIZE) {
+            crc_start_failed_ = true;
+            crc_pending_ = true;
+            leave_critical();
+            return;
+        }
+
+        reap_stuck_qualification_if_idle();
+        if (crc_owner_ != CrcOwner::NONE || !crc_channel_idle() ||
+            crc_qualification_active_) {
+            crc_start_failed_ = true;
+            crc_pending_ = true;
+            leave_critical();
+            return;
+        }
+        crc_owner_ = CrcOwner::RECORD;
         CRC_ResetData(CRC0);
         crc_dma_error_ = false;
         crc_dma_phase_ = CrcDmaPhase::IDLE;
         crc_payload_ = payload;
         crc_payload_bytes_ = payload_bytes;
+        crc_pending_ = true;
+        crc_start_failed_ = false;
+        DMAC_ClearChannelIntError(k_crc_dma_channel);
+        DMAC_ClearChannelIntTC(k_crc_dma_channel);
         if (metadata_bytes != 0U) {
             if (!start_crc_dma(metadata, metadata_bytes)) {
-                crc_dma_error_ = true;
+                fail_crc_start_without_dma();
             } else {
                 crc_dma_phase_ = CrcDmaPhase::METADATA;
             }
         } else if (payload_bytes != 0U) {
             if (!start_crc_dma(payload, payload_bytes)) {
-                crc_dma_error_ = true;
+                fail_crc_start_without_dma();
             } else {
                 crc_dma_phase_ = CrcDmaPhase::PAYLOAD;
             }
         }
-        crc_pending_ = true;
+        leave_critical();
     }
 
     BackendPoll poll_crc(std::uint32_t& value) override {
-        if (!crc_pending_) return BackendPoll::ERROR;
-        if (crc_dma_error_) {
+        if (crc_start_failed_) {
+            crc_start_failed_ = false;
             crc_pending_ = false;
-            crc_dma_phase_ = CrcDmaPhase::IDLE;
+            return BackendPoll::ERROR;
+        }
+        if (!crc_pending_ || crc_owner_ != CrcOwner::RECORD) {
+            return BackendPoll::ERROR;
+        }
+        if (crc_dma_error_ ||
+            DMAC_IsChannelMaskedIntErrorActive(k_crc_dma_channel)) {
             return BackendPoll::ERROR;
         }
         if (crc_dma_phase_ == CrcDmaPhase::IDLE) {
             // The CRC data register retains the previous result after reset;
             // the wire contract defines CRC(empty) as the IEEE final value.
             value = 0U;
-            crc_pending_ = false;
-            return BackendPoll::DONE;
+            return finish_record_crc()
+                ? BackendPoll::DONE
+                : BackendPoll::PENDING;
         }
-        if (DMAC_IsChannelMaskedIntErrorActive(k_crc_dma_channel)) {
-            DMAC_ClearChannelIntError(k_crc_dma_channel);
-            crc_pending_ = false;
-            crc_dma_phase_ = CrcDmaPhase::IDLE;
-            return BackendPoll::ERROR;
-        }
-        if (DMAC_IsEnabledChannel(k_crc_dma_channel)) {
+        if (!crc_channel_idle()) {
             return BackendPoll::PENDING;
         }
         if (crc_dma_phase_ == CrcDmaPhase::METADATA) {
             if (crc_payload_bytes_ == 0U) {
                 value = CRC_ReadData32(CRC0);
-                crc_pending_ = false;
-                crc_dma_phase_ = CrcDmaPhase::IDLE;
-                DMAC_ClearChannelIntTC(k_crc_dma_channel);
-                return BackendPoll::DONE;
+                return finish_record_crc()
+                    ? BackendPoll::DONE
+                    : BackendPoll::PENDING;
             }
+            DMAC_ClearChannelIntTC(k_crc_dma_channel);
             if (!start_crc_dma(crc_payload_, crc_payload_bytes_)) {
-                crc_pending_ = false;
-                crc_dma_phase_ = CrcDmaPhase::IDLE;
+                crc_dma_error_ = true;
                 return BackendPoll::ERROR;
             }
             crc_dma_phase_ = CrcDmaPhase::PAYLOAD;
             return BackendPoll::PENDING;
         }
         value = CRC_ReadData32(CRC0);
-        crc_pending_ = false;
-        crc_dma_phase_ = CrcDmaPhase::IDLE;
-        DMAC_ClearChannelIntTC(k_crc_dma_channel);
-        return BackendPoll::DONE;
+        return finish_record_crc()
+            ? BackendPoll::DONE
+            : BackendPoll::PENDING;
     }
 
     bool crc32_qualification(
@@ -207,30 +252,73 @@ public:
         std::size_t bytes,
         std::uint32_t& value
     ) override {
-        CRC_ResetData(CRC0);
-        if (bytes == 0U) {
-            // ISO-HDLC final XOR of the configured initial value.
-            value = 0U;
-            return true;
+        if ((bytes != 0U && data == nullptr) ||
+            bytes > k_crc_qualification_max_bytes) return false;
+
+        enter_critical();
+        reap_stuck_qualification_if_idle();
+        if (crc_pending_ || crc_owner_ != CrcOwner::NONE ||
+            !crc_channel_idle()) {
+            leave_critical();
+            return false;
         }
-        const std::uint8_t* cursor = data;
+        crc_owner_ = CrcOwner::QUALIFICATION;
+        crc_qualification_active_ = true;
+        DMAC_ClearChannelIntError(k_crc_dma_channel);
+        DMAC_ClearChannelIntTC(k_crc_dma_channel);
+        CRC_ResetData(CRC0);
+        leave_critical();
+
+        std::uint32_t cpu_crc = 0U;
+        if (bytes == 0U) {
+            // The ISO-HDLC empty vector is zero. The data register retains a
+            // stale value after reset, so neither path may read it here.
+            return finish_crc_qualification(true, 0U, value);
+        }
+
+        // First obtain an independent CPU-fed CRC0 result. The DMA result is
+        // never replaced by this value if the hardware DMA path fails.
+        for (std::size_t index = 0U; index < bytes; ++index) {
+            CRC_FeedData8(CRC0, data[index]);
+        }
+        cpu_crc = CRC_ReadData32(CRC0);
+
+        // Reset CRC0 before measuring the DMA path so both paths start from
+        // INIT; otherwise the second feed would continue the CPU calculation.
+        CRC_ResetData(CRC0);
+        const std::uint32_t qualification_start_us = now_us();
+        std::size_t offset = 0U;
         std::size_t remaining = bytes;
         while (remaining != 0U) {
-            const std::size_t transfer = remaining > DMAC_MAX_TRANSFER_SIZE
-                ? DMAC_MAX_TRANSFER_SIZE
+            const std::size_t transfer =
+                remaining > crc_qualification_scratch_.size()
+                ? crc_qualification_scratch_.size()
                 : remaining;
-            if (!start_crc_dma(cursor, transfer)) return false;
-            DMAC_WaitChannel(k_crc_dma_channel);
-            if (DMAC_IsChannelMaskedIntErrorActive(k_crc_dma_channel)) {
-                DMAC_ClearChannelIntError(k_crc_dma_channel);
-                return false;
+            std::memcpy(
+                crc_qualification_scratch_.data(),
+                data + offset,
+                transfer
+            );
+            if (!start_crc_dma(crc_qualification_scratch_.data(), transfer)) {
+                return finish_crc_qualification(false, 0U, value);
+            }
+            if (!wait_for_crc_dma(qualification_start_us) ||
+                DMAC_IsChannelMaskedIntErrorActive(k_crc_dma_channel)) {
+                const bool quiescent = halt_crc_dma_until_idle();
+                if (quiescent) clear_crc_dma_status();
+                return finish_crc_qualification(false, 0U, value);
             }
             DMAC_ClearChannelIntTC(k_crc_dma_channel);
-            cursor += transfer;
+            offset += transfer;
             remaining -= transfer;
         }
-        value = CRC_ReadData32(CRC0);
-        return true;
+        const std::uint32_t dma_crc = CRC_ReadData32(CRC0);
+        // The service layer additionally compares this result with its
+        // software-generated expected vector.
+        if (cpu_crc != dma_crc) {
+            return finish_crc_qualification(false, 0U, value);
+        }
+        return finish_crc_qualification(true, dma_crc, value);
     }
 
     bool start_wrdma(
@@ -319,11 +407,21 @@ public:
     }
 
     bool cancel_crc() override {
-        if (!halt_dma_if_idle(k_crc_dma_channel)) return false;
-        DMAC_ClearChannelIntError(k_crc_dma_channel);
-        DMAC_ClearChannelIntTC(k_crc_dma_channel);
+        if (crc_start_failed_) {
+            crc_start_failed_ = false;
+            crc_pending_ = false;
+            return true;
+        }
+        if (crc_owner_ == CrcOwner::NONE) return true;
+        if (crc_owner_ != CrcOwner::RECORD) return false;
+        if (!halt_crc_dma_until_idle()) return false;
+        clear_crc_dma_status();
         crc_pending_ = false;
+        crc_dma_error_ = false;
         crc_dma_phase_ = CrcDmaPhase::IDLE;
+        crc_payload_ = nullptr;
+        crc_payload_bytes_ = 0U;
+        crc_owner_ = CrcOwner::NONE;
         return true;
     }
 
@@ -384,6 +482,12 @@ public:
     }
 
 private:
+    enum class CrcOwner : std::uint8_t {
+        NONE = 0U,
+        RECORD = 1U,
+        QUALIFICATION = 2U
+    };
+
     enum class CrcDmaPhase : std::uint8_t {
         IDLE = 0U,
         METADATA = 1U,
@@ -414,6 +518,106 @@ private:
         return true;
     }
 
+    bool crc_channel_idle() const {
+        return !DMAC_IsEnabledChannel(k_crc_dma_channel) &&
+            !crc_channel_active();
+    }
+
+    bool crc_channel_active() const {
+        return (DMAC_GetConfiguration(k_crc_dma_channel) &
+                (1U << DMAC_CHANNEL_ACTIVE_OFFSET)) != 0U;
+    }
+
+    bool wait_for_crc_dma(std::uint32_t start_us) const {
+        while (!crc_channel_idle()) {
+            if (DMAC_IsChannelMaskedIntErrorActive(k_crc_dma_channel) ||
+                now_us() - start_us >= k_crc_qualification_timeout_us) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool halt_crc_dma_until_idle() {
+        if (crc_channel_active()) {
+            std::uint32_t configuration =
+                DMAC_GetConfiguration(k_crc_dma_channel);
+            configuration |= 1U << DMAC_CHANNEL_HALT_OFFSET;
+            DMAC_SetConfiguration(k_crc_dma_channel, configuration);
+            const std::uint32_t start_us = now_us();
+            while (crc_channel_active()) {
+                if (now_us() - start_us >= k_crc_halt_timeout_us) {
+                    return false;
+                }
+            }
+        }
+        DMAC_DisableChannel(k_crc_dma_channel);
+        const std::uint32_t start_us = now_us();
+        while (!crc_channel_idle()) {
+            if (now_us() - start_us >= k_crc_halt_timeout_us) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void clear_crc_dma_status() {
+        DMAC_ClearChannelIntError(k_crc_dma_channel);
+        DMAC_ClearChannelIntTC(k_crc_dma_channel);
+    }
+
+    void fail_crc_start_without_dma() {
+        crc_owner_ = CrcOwner::NONE;
+        crc_dma_phase_ = CrcDmaPhase::IDLE;
+        crc_payload_ = nullptr;
+        crc_payload_bytes_ = 0U;
+        crc_start_failed_ = true;
+    }
+
+    bool finish_record_crc() {
+        if (!crc_channel_idle()) return false;
+        clear_crc_dma_status();
+        crc_pending_ = false;
+        crc_dma_error_ = false;
+        crc_dma_phase_ = CrcDmaPhase::IDLE;
+        crc_payload_ = nullptr;
+        crc_payload_bytes_ = 0U;
+        crc_owner_ = CrcOwner::NONE;
+        return true;
+    }
+
+    void reap_stuck_qualification_if_idle() {
+        if (crc_owner_ != CrcOwner::QUALIFICATION ||
+            crc_qualification_active_ || crc_channel_active()) return;
+        // HALT may clear ACTIVE while leaving the channel enabled. Once
+        // inactive, it is safe to disable this retained qualification lease.
+        DMAC_DisableChannel(k_crc_dma_channel);
+        if (!crc_channel_idle()) return;
+        clear_crc_dma_status();
+        crc_owner_ = CrcOwner::NONE;
+    }
+
+    bool finish_crc_qualification(
+        bool success,
+        std::uint32_t crc,
+        std::uint32_t& value
+    ) {
+        enter_critical();
+        crc_qualification_active_ = false;
+        if (crc_channel_idle()) {
+            clear_crc_dma_status();
+            crc_owner_ = CrcOwner::NONE;
+        } else {
+            // The DMA may still read the persistent staging array. Keep the
+            // lease so no later CRC0/channel-1 user can reprogram it.
+            crc_owner_ = CrcOwner::QUALIFICATION;
+        }
+        leave_critical();
+        if (!success || crc_owner_ != CrcOwner::NONE) return false;
+        value = crc;
+        return true;
+    }
+
     bool halt_dma_if_idle(DMAC_ChannelNumTypeDef channel) {
         if (!DMAC_IsEnabledChannel(channel)) return true;
         std::uint32_t configuration = DMAC_GetConfiguration(channel);
@@ -438,10 +642,15 @@ private:
     }
 
     bool crc_pending_ = false;
+    bool crc_start_failed_ = false;
     bool crc_dma_error_ = false;
+    CrcOwner crc_owner_ = CrcOwner::NONE;
+    bool crc_qualification_active_ = false;
     CrcDmaPhase crc_dma_phase_ = CrcDmaPhase::IDLE;
     const std::uint8_t* crc_payload_ = nullptr;
     std::size_t crc_payload_bytes_ = 0U;
+    alignas(4) std::array<std::uint8_t, k_crc_qualification_stage_bytes>
+        crc_qualification_scratch_{};
     std::uint32_t critical_mstatus_ = 0U;
     std::uint32_t critical_depth_ = 0U;
     bool wrdma_pending_ = false;
