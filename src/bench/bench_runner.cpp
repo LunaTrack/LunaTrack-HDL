@@ -136,6 +136,13 @@ bool TransportBenchRunner::qualify_crc_paths() {
     if (!service_.crc32_hardware_qualification(
             text, sizeof(text) - 1U, 0xCBF43926U, actual)) return false;
 
+    std::array<std::uint8_t, 257U> all_zero{};
+    const std::uint32_t zero_crc = transport::protocol::ProtocolCodec::crc32_ieee(
+        all_zero.data(), all_zero.size()
+    );
+    if (!service_.crc32_hardware_qualification(
+            all_zero.data(), all_zero.size(), zero_crc, actual)) return false;
+
     std::array<std::uint8_t, 257U> all_ff{};
     all_ff.fill(0xFFU);
     const std::uint32_t ff_crc = transport::protocol::ProtocolCodec::crc32_ieee(

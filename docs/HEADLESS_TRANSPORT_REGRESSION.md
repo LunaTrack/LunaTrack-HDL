@@ -145,3 +145,19 @@ clock substitutes for `mcycle` and does not qualify AG32 ISR timing.
 AG32. It does not establish C5 receipt or QIO electrical behavior. Camera SCCB,
 C5 descriptor ownership, Wi-Fi/UDP recovery and physical camera input remain
 separate board acceptance requirements.
+
+CRC qualification compares CPU-fed CRC0 and DMA-fed CRC0 with the software
+reference vectors. The SDK backend stages qualification input through a
+persistent aligned 256-byte buffer, limits each call to 16,384 bytes, and uses
+a 100 ms DMA qualification deadline plus a 1 ms HALT deadline. A stuck ACTIVE
+channel retains its source buffer and exclusive CRC0/channel-1 lease; subsequent
+users cannot reprogram it until inactivity permits disable/release. Record CRC
+uses the existing direct metadata/SRAM path and worker deadlines.
+
+The staged qualification checks byte values and lengths, including a separate
+257-byte all-zero vector. An unaligned caller vector tests the staging copy,
+not an unaligned DMA source; neither staging nor host register-stub tests qualify
+the SDK 4,092-byte single-transfer boundary. Actual CRC byte ordering, DMA timing
+and physical SPI behavior still require the AG32/board acceptance stages.
+Run `scripts/test/test_sdk_crc_qualification.sh` for ownership, timeout, late
+completion, CPU/DMA mismatch and metadata/payload host register-stub coverage.
