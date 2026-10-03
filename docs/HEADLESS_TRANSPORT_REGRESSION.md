@@ -98,6 +98,16 @@ updates its own chunk/frame/LFSR state from a local grant, finite-limit check
 and frame boundary, avoiding dynamic state-write selection. The slot advances
 even when a finite stream has stopped, so other streams can finish.
 
+The producer refreshes cadence reloads, fractional settings and burst terminal
+counts on each SYSCLK while capture reset is held. During capture, reloads use
+precomputed short/long intervals and a registered burst-active flag changes at
+the active/window terminals. This preserves the first tick, fractional phase,
+and burst boundary cycles while separating configuration arithmetic from the
+producer enable path. Configuration must remain stable during capture; the
+STOPPED-only diagnostic write contract and lifecycle reset hold enforce this.
+The focused producer suite compares every valid cycle with an independent
+counter/fraction model, including reset-time configuration changes.
+
 The MCU reduces the fractional remainder/denominator by their greatest common
 divisor before writing the registers. For example, at 160 MHz, 38 Mbps uses
 `7/19`, 40 Mbps uses `0/1`, 48 Mbps uses `1/3`, and 60 Mbps uses `2/3`.

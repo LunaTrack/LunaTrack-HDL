@@ -16,7 +16,7 @@ usage() {
 Usage: test_lfsr_wrap.sh [--output-dir DIR] [--sv2v-path PATH]
                          [--iverilog-path PATH] [--vvp-path PATH]
 
-Run the focused 16-bit producer counter-wrap regression.
+Run focused producer counter-wrap, fractional cadence and burst-boundary regressions.
 USAGE
 }
 
@@ -68,32 +68,42 @@ sim_dir="$workspace_dir/logic/test/sim"
 sources=(
     "$rtl_dir/common.sv"
     "$test_rtl_dir/lfsr_test_producer.sv"
-    "$sim_dir/tb_lfsr_counter_wrap.sv"
 )
 for source in "${sources[@]}"; do
     script_require_file "$source"
 done
 
-flat_path="$output_dir/tb_lfsr_counter_wrap.flat.v"
-script_log 'sv2v LFSR counter-wrap test'
-if ! "$sv2v_bin" --exclude=SeverityTask --top=TB_LFSR_COUNTER_WRAP \
-    "${sources[@]}" > "$flat_path" \
-    2> "$output_dir/tb_lfsr_counter_wrap.sv2v.stderr.log"; then
-    script_die 'sv2v failed; see tb_lfsr_counter_wrap.sv2v.stderr.log'
-fi
-[[ -s "$flat_path" ]] || script_die 'sv2v produced no counter-wrap test RTL'
+run_bench() {
+    local top=$1
+    local bench_file=$2
+    local pass_marker=$3
+    local flat_path="$output_dir/$top.flat.v"
+    local vvp_path="$output_dir/$top.vvp"
+    local bench_sources=("${sources[@]}" "$sim_dir/$bench_file")
 
-vvp_path="$output_dir/tb_lfsr_counter_wrap.vvp"
-if ! "$iverilog_bin" -g2012 -s TB_LFSR_COUNTER_WRAP -o "$vvp_path" "$flat_path" \
-    > "$output_dir/iverilog.stdout.log" \
-    2> "$output_dir/iverilog.stderr.log"; then
-    script_die 'iverilog failed; see iverilog.stderr.log'
-fi
-if ! "$vvp_bin" "$vvp_path" > "$output_dir/vvp.stdout.log" \
-    2> "$output_dir/vvp.stderr.log"; then
-    script_die 'vvp failed; see vvp.stderr.log'
-fi
-grep -Fq 'LFSR COUNTER WRAP PASS:' "$output_dir/vvp.stdout.log" || \
-    script_die 'counter-wrap test did not report PASS; see vvp.stdout.log'
-cat "$output_dir/vvp.stdout.log"
-printf 'LFSR WRAP SIMULATION PASS: %s\n' "$output_dir"
+    script_require_file "$sim_dir/$bench_file"
+    script_log "sv2v $top"
+    if ! "$sv2v_bin" --exclude=SeverityTask --top="$top" \
+        "${bench_sources[@]}" > "$flat_path" \
+        2> "$output_dir/$top.sv2v.stderr.log"; then
+        script_die "sv2v failed; see $top.sv2v.stderr.log"
+    fi
+    [[ -s "$flat_path" ]] || script_die "sv2v produced no $top RTL"
+
+    if ! "$iverilog_bin" -g2012 -s "$top" -o "$vvp_path" "$flat_path" \
+        > "$output_dir/$top.iverilog.stdout.log" \
+        2> "$output_dir/$top.iverilog.stderr.log"; then
+        script_die "iverilog failed; see $top.iverilog.stderr.log"
+    fi
+    if ! "$vvp_bin" "$vvp_path" > "$output_dir/$top.vvp.stdout.log" \
+        2> "$output_dir/$top.vvp.stderr.log"; then
+        script_die "vvp failed; see $top.vvp.stderr.log"
+    fi
+    grep -Fq "$pass_marker" "$output_dir/$top.vvp.stdout.log" || \
+        script_die "$top did not report PASS; see $top.vvp.stdout.log"
+    cat "$output_dir/$top.vvp.stdout.log"
+}
+
+run_bench TB_LFSR_COUNTER_WRAP tb_lfsr_counter_wrap.sv 'LFSR COUNTER WRAP PASS:'
+run_bench TB_LFSR_TIMING_CONTROLS tb_lfsr_timing_controls.sv 'LFSR TIMING CONTROLS PASS:'
+printf 'LFSR FOCUSED SIMULATIONS PASS: %s\n' "$output_dir"
