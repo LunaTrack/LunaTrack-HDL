@@ -213,6 +213,49 @@ module TB_HEADLESS_TEST;
         end
     endtask
 
+    task automatic check_reversible_controls;
+        begin
+            // The diagnostic bank stores period and burst controls in the
+            // producer's reload/terminal representation. These endpoint
+            // round trips must preserve the original MMIO values exactly.
+            write_register('h10, 32'd0);
+            read_register('h10, value);
+            if (value !== 32'd0) $fatal(1, "period zero round trip");
+            write_register('h10, 32'd1);
+            read_register('h10, value);
+            if (value !== 32'd1) $fatal(1, "period one round trip");
+            write_register('h10, 32'd65535);
+            read_register('h10, value);
+            if (value !== 32'd65535) $fatal(1, "period 65535 round trip");
+
+            write_register('h2C, 32'd0);
+            write_register('h30, 32'd0);
+            read_register('h2C, value);
+            if (value !== 32'd0) $fatal(1, "zero burst window round trip");
+            read_register('h30, value);
+            if (value !== 32'd0) $fatal(1, "zero burst active round trip");
+
+            write_register('h2C, 32'd1);
+            write_register('h30, 32'd1);
+            read_register('h2C, value);
+            if (value !== 32'd1) $fatal(1, "unit burst window round trip");
+            read_register('h30, value);
+            if (value !== 32'd1) $fatal(1, "unit burst active round trip");
+
+            write_register('h2C, 32'h003fffff);
+            write_register('h30, 32'h003fffff);
+            read_register('h2C, value);
+            if (value !== 32'h003fffff) $fatal(1, "maximum burst window round trip");
+            read_register('h30, value);
+            if (value !== 32'h003fffff) $fatal(1, "maximum burst active round trip");
+
+            // Restore the default unlimited continuous-burst setting. The
+            // next profile will set its cadence and stream controls explicitly.
+            write_register('h2C, 32'd0);
+            write_register('h30, 32'd0);
+        end
+    endtask
+
     task automatic await_stopped(input logic expected);
         integer cycles;
         begin
@@ -277,6 +320,7 @@ module TB_HEADLESS_TEST;
         read_register('h58, value); if (value !== 0) $fatal(1, "retired frame-count0 register");
         read_register('h5C, value); if (value !== 0) $fatal(1, "retired frame-count1 register");
         read_register('h60, value); if (value !== 0) $fatal(1, "retired frame-count2 register");
+        check_reversible_controls();
         configure(4, 0, 701, 1400, 1399);
         run_complete(4);
         configure(17, 1, 10501, 14000, 17500);

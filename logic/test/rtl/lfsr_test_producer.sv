@@ -2,15 +2,15 @@
 module LFSR_TEST_PRODUCER(
     input logic SYSCLK,
     input logic nRST,
-    input logic [15:0] period_cycles,
+    input logic [15:0] cadence_reload_short,
     input logic [7:0] rate_remainder,
     input logic [7:0] rate_denominator,
     input logic stream_skew,
     input logic [15:0] frame_words0,
     input logic [15:0] frame_words1,
     input logic [15:0] frame_words2,
-    input logic [21:0] burst_window_cycles,
-    input logic [21:0] burst_active_cycles,
+    input logic [21:0] burst_window_last,
+    input logic [21:0] burst_active_last,
     // Finite test epochs are bounded to 255 chunks.  Continuous 300-second
     // profiles use zero (unlimited); chunk_index wraps without changing its
     // low-five-bit payload pattern.
@@ -22,14 +22,9 @@ module LFSR_TEST_PRODUCER(
     output logic [15:0] frame_count2
 );
     logic [15:0] cadence;
+    logic extra_hold;
     logic [7:0] rate_phase;
     logic [21:0] burst_cycle;
-    logic [15:0] cadence_reload_short;
-    logic [15:0] cadence_reload_long;
-    logic [7:0] cadence_rate_remainder;
-    logic [7:0] cadence_rate_denominator;
-    logic [21:0] burst_active_last;
-    logic [21:0] burst_window_last;
     logic burst_window_enabled;
     logic burst_active_nonzero;
     logic burst_active;
@@ -58,11 +53,10 @@ module LFSR_TEST_PRODUCER(
     // writer-facing input.  The registered bundle prevents the stream-select
     // cone from reaching the AHB pending-data enables in the same cycle.
     packed16_t raw_word;
-    wire [15:0] effective_period = period_cycles == 0 ? 16'd1 : period_cycles;
-    wire [8:0] phase_sum = {1'b0, rate_phase} + {1'b0, cadence_rate_remainder};
-    wire extra_cycle = cadence_rate_denominator != 0 &&
-                       phase_sum >= {1'b0, cadence_rate_denominator};
-    wire tick = nRST && burst_active && cadence == 0;
+    wire [8:0] phase_sum = {1'b0, rate_phase} + {1'b0, rate_remainder};
+    wire extra_cycle = rate_denominator != 0 &&
+                       phase_sum >= {1'b0, rate_denominator};
+    wire tick = nRST && burst_active && cadence == 0 && !extra_hold;
     wire slot3 = schedule[3] && stream_skew;
     wire slot0 = schedule[0];
     wire slot1 = schedule[1];
@@ -81,22 +75,17 @@ module LFSR_TEST_PRODUCER(
     assign local_frame_end1 = frame_word[1] == frame_words1 - 1'b1;
     assign local_frame_end2 = frame_word[2] == frame_words2 - 1'b1;
 
-    // Configuration is writable only while capture reset is held. Mirror it
-    // on every stopped SYSCLK so a write made during STOP is ready before the
-    // first raw tick after START. The registered burst-active flag toggles at
-    // the active and window terminals; rollover takes priority when the
-    // active duration equals or exceeds the window.
+    // Configuration is writable only while capture reset is held. Cache the
+    // two burst predicates on every stopped SYSCLK so a write made during STOP
+    // is ready before the first raw tick after START. The diagnostic bank
+    // stores reversible terminal encodings, so the long comparisons stay off
+    // the producer's per-cycle enable path without duplicating 44 config bits.
     always_ff @(posedge SYSCLK) begin
         if (!nRST) begin
-            cadence_reload_short <= effective_period - 1'b1;
-            cadence_reload_long <= effective_period;
-            cadence_rate_remainder <= rate_remainder;
-            cadence_rate_denominator <= rate_denominator;
-            burst_active_last <= burst_active_cycles - 1'b1;
-            burst_window_last <= burst_window_cycles - 1'b1;
-            burst_window_enabled <= burst_window_cycles != 0;
-            burst_active_nonzero <= burst_active_cycles != 0;
-            burst_active <= burst_window_cycles == 0 || burst_active_cycles != 0;
+            burst_window_enabled <= burst_window_last != 22'h3fffff;
+            burst_active_nonzero <= burst_active_last != 22'h3fffff;
+            burst_active <= burst_window_last == 22'h3fffff ||
+                            burst_active_last != 22'h3fffff;
         end else if (!burst_window_enabled) begin
             burst_active <= 1'b1;
         end else if (burst_cycle == burst_window_last) begin
@@ -171,6 +160,7 @@ module LFSR_TEST_PRODUCER(
     always_ff @(posedge SYSCLK or negedge nRST) begin
         if (!nRST) begin
             cadence <= 0;
+            extra_hold <= 0;
             rate_phase <= 0;
             burst_cycle <= 0;
             schedule <= 4'b0001;
@@ -187,13 +177,15 @@ module LFSR_TEST_PRODUCER(
                 burst_cycle <= burst_cycle == burst_window_last ?
                                22'd0 : burst_cycle + 1'b1;
             end
-            if (cadence != 0) cadence <= cadence - 1'b1;
+            if (extra_hold) extra_hold <= 1'b0;
+            else if (cadence != 0) cadence <= cadence - 1'b1;
             // The round robin also advances after a finite stream reaches its
             // limit, so one stream cannot prevent the others from finishing.
             if (tick) begin
-                cadence <= extra_cycle ? cadence_reload_long : cadence_reload_short;
+                cadence <= cadence_reload_short;
+                extra_hold <= extra_cycle;
                 rate_phase <= extra_cycle ?
-                              phase_sum[7:0] - cadence_rate_denominator : phase_sum[7:0];
+                              phase_sum[7:0] - rate_denominator : phase_sum[7:0];
                 // Balanced mode uses the first three slots and returns
                 // directly after slot 2.  Skew mode visits the fourth slot
                 // for its additional stream-0 grant.

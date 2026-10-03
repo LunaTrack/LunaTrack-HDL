@@ -36,11 +36,11 @@ module HEADLESS_MAIN(
     logic [2:0] chunk_events, frame_events;
     logic capture_nrst, writer_nrst, stop_request, capture_running, drain_done;
     logic [1:0] capture_state;
-    logic [15:0] period_cycles;
+    logic [15:0] cadence_reload_short;
     logic [7:0] rate_remainder, rate_denominator;
     logic stream_skew;
     logic [15:0] frame_words0, frame_words1, frame_words2;
-    logic [21:0] burst_window_cycles, burst_active_cycles;
+    logic [21:0] burst_window_last, burst_active_last;
     logic [7:0] max_chunks;
     logic [31:0] produced_words;
     logic [15:0] frame_count0, frame_count1, frame_count2;
@@ -75,20 +75,20 @@ module HEADLESS_MAIN(
         .capture_stopped(capture_stopped_in), .writer_resetn(writer_nrst),
         .chunk_events(chunk_events), .produced_words(produced_words),
         .frame_count0(frame_count0), .frame_count1(frame_count1), .frame_count2(frame_count2),
-        .period_cycles(period_cycles), .rate_remainder(rate_remainder),
+        .cadence_reload_short(cadence_reload_short), .rate_remainder(rate_remainder),
         .rate_denominator(rate_denominator), .stream_skew(stream_skew),
         .frame_words0(frame_words0), .frame_words1(frame_words1), .frame_words2(frame_words2),
-        .burst_window_cycles(burst_window_cycles), .burst_active_cycles(burst_active_cycles),
+        .burst_window_last(burst_window_last), .burst_active_last(burst_active_last),
         .max_chunks(max_chunks), .HREADYOUT(mem_ahb_hreadyout),
         .HRESP(mem_ahb_hresp), .HRDATA(mem_ahb_hrdata)
     );
 
     LFSR_TEST_PRODUCER producer(
         .SYSCLK(sys_clock), .nRST(capture_nrst),
-        .period_cycles(period_cycles), .rate_remainder(rate_remainder),
+        .cadence_reload_short(cadence_reload_short), .rate_remainder(rate_remainder),
         .rate_denominator(rate_denominator), .stream_skew(stream_skew),
         .frame_words0(frame_words0), .frame_words1(frame_words1), .frame_words2(frame_words2),
-        .burst_window_cycles(burst_window_cycles), .burst_active_cycles(burst_active_cycles),
+        .burst_window_last(burst_window_last), .burst_active_last(burst_active_last),
         .max_chunks(max_chunks), .word_out(word_in), .produced_words(produced_words),
         .frame_count0(frame_count0), .frame_count1(frame_count1), .frame_count2(frame_count2)
     );

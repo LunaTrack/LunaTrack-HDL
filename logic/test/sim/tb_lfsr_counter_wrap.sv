@@ -13,6 +13,10 @@ module TB_LFSR_COUNTER_WRAP;
     logic [15:0] frame_words2 = 16'd15833;
     logic [21:0] burst_window_cycles = 22'd0;
     logic [21:0] burst_active_cycles = 22'd0;
+    wire [15:0] cadence_reload_short =
+        (period_cycles == 0 ? 16'd1 : period_cycles) - 16'd1;
+    wire [21:0] burst_window_last = burst_window_cycles - 22'd1;
+    wire [21:0] burst_active_last = burst_active_cycles - 22'd1;
     logic [7:0] max_chunks = 8'd0;
     packed16_t word_out;
     logic [31:0] produced_words;
@@ -24,15 +28,15 @@ module TB_LFSR_COUNTER_WRAP;
     LFSR_TEST_PRODUCER dut (
         .SYSCLK(SYSCLK),
         .nRST(nRST),
-        .period_cycles(period_cycles),
+        .cadence_reload_short(cadence_reload_short),
         .rate_remainder(rate_remainder),
         .rate_denominator(rate_denominator),
         .stream_skew(stream_skew),
         .frame_words0(frame_words0),
         .frame_words1(frame_words1),
         .frame_words2(frame_words2),
-        .burst_window_cycles(burst_window_cycles),
-        .burst_active_cycles(burst_active_cycles),
+        .burst_window_last(burst_window_last),
+        .burst_active_last(burst_active_last),
         .max_chunks(max_chunks),
         .word_out(word_out),
         .produced_words(produced_words),
@@ -48,8 +52,7 @@ module TB_LFSR_COUNTER_WRAP;
     endfunction
 
     task automatic fail(input string message);
-        $display("FAIL: %s", message);
-        $finish(1);
+        $fatal(1, "%s", message);
     endtask
 
     // The writer-facing bundle must be the raw source bundle sampled on the

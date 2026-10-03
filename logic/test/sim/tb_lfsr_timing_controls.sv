@@ -11,6 +11,10 @@ module TB_LFSR_TIMING_CONTROLS;
     logic [15:0] frame_words2 = 16'd15833;
     logic [21:0] burst_window_cycles = 22'd0;
     logic [21:0] burst_active_cycles = 22'd0;
+    wire [15:0] cadence_reload_short =
+        (period_cycles == 0 ? 16'd1 : period_cycles) - 16'd1;
+    wire [21:0] burst_window_last = burst_window_cycles - 22'd1;
+    wire [21:0] burst_active_last = burst_active_cycles - 22'd1;
     logic [7:0] max_chunks = 8'd0;
     packed16_t word_out;
     logic [31:0] produced_words;
@@ -19,15 +23,15 @@ module TB_LFSR_TIMING_CONTROLS;
     LFSR_TEST_PRODUCER dut (
         .SYSCLK(SYSCLK),
         .nRST(nRST),
-        .period_cycles(period_cycles),
+        .cadence_reload_short(cadence_reload_short),
         .rate_remainder(rate_remainder),
         .rate_denominator(rate_denominator),
         .stream_skew(stream_skew),
         .frame_words0(frame_words0),
         .frame_words1(frame_words1),
         .frame_words2(frame_words2),
-        .burst_window_cycles(burst_window_cycles),
-        .burst_active_cycles(burst_active_cycles),
+        .burst_window_last(burst_window_last),
+        .burst_active_last(burst_active_last),
         .max_chunks(max_chunks),
         .word_out(word_out),
         .produced_words(produced_words),
@@ -88,6 +92,13 @@ module TB_LFSR_TIMING_CONTROLS;
             ref_burst_cycle = 0;
             @(negedge SYSCLK);
             nRST = 1'b1;
+            // Exercise the largest 22-bit terminal without a four-million
+            // cycle simulation. The independent reference is seeded with the
+            // raw cycle value, while the DUT sees the encoded terminal input.
+            if (window_value == 22'h3fffff && active_value == window_value) begin
+                ref_burst_cycle = window_value - 2;
+                dut.burst_cycle = window_value - 2;
+            end
 
             for (integer cycle = 0; cycle < cycles; cycle++) begin
                 @(posedge SYSCLK);
@@ -124,6 +135,13 @@ module TB_LFSR_TIMING_CONTROLS;
                     ref_cadence = expected_period;
                     ref_phase = phase_sum - (extra_cycle ? denominator_value : 0);
                 end
+                if (dut.cadence + dut.extra_hold !== ref_cadence[15:0]) begin
+                    $display("profile=%s cycle=%0d encoded cadence got=%0d expected=%0d hold=%b",
+                             profile_name, cycle, dut.cadence, ref_cadence, dut.extra_hold);
+                    fail("short reload plus extra hold changed raw cadence");
+                end
+                if (dut.rate_phase !== ref_phase[7:0])
+                    fail("raw fractional phase changed after reload");
             end
 
             @(negedge SYSCLK);
@@ -138,11 +156,13 @@ module TB_LFSR_TIMING_CONTROLS;
         run_profile(0, 0, 0, 0, 0, 32, "period0-window0-active0");
         run_profile(1, 1, 2, 0, 0, 96, "period1-carry1of2");
         run_profile(1, 7, 19, 0, 0, 240, "period1-carry7of19");
+        run_profile(65535, 0, 1, 0, 0, 8, "period-ffff-reload");
         run_profile(4, 7, 19, 7, 3, 560, "active-prefix");
         run_profile(3, 1, 2, 5, 5, 360, "active-equals-window");
         run_profile(4, 7, 19, 4, 7, 360, "active-exceeds-window");
         run_profile(0, 7, 19, 1, 0, 64, "window1-active0");
         run_profile(1, 1, 2, 1, 1, 96, "window1-active1");
+        run_profile(2, 7, 19, 22'h3fffff, 22'h3fffff, 12, "max-window-wrap");
         $display("LFSR TIMING CONTROLS PASS: fractional cadence, burst endpoints, reset refresh and first tick");
         $finish(0);
     end
