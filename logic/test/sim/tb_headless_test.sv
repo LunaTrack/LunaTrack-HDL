@@ -176,7 +176,7 @@ module TB_HEADLESS_TEST;
             while (!mem_ready && stalls < 10) begin
                 @(negedge clk); stalls = stalls + 1;
             end
-            if (!mem_ready || stalls != 1) $fatal(1, "diagnostic read wait state stalls=%d", stalls);
+            if (!mem_ready || stalls != 2) $fatal(1, "diagnostic read wait states stalls=%d", stalls);
             value = mem_read;
         end
     endtask
@@ -191,12 +191,41 @@ module TB_HEADLESS_TEST;
             if (mem_ready) $fatal(1, "diagnostic read did not stall");
             mem_trans = 2'b10; mem_write = 1; mem_address = 32'h60000010;
             @(negedge clk);
+            if (mem_ready) $fatal(1, "diagnostic read did not retain its second wait state");
+            @(negedge clk);
             if (!mem_ready || mem_read !== 32'h484C0001)
                 $fatal(1, "stalled read used following write address");
             @(negedge clk); mem_trans = 0; mem_write = 0; mem_data = 32'd83;
             @(negedge clk); mem_data = 0;
             read_register('h10, value);
             if (value !== 83) $fatal(1, "write after stalled read lost data phase");
+
+            // A read address can follow a write address without a bubble.
+            // The write's HWDATA must update the period before the read's
+            // first data stage snapshots it, while a later address held
+            // through both wait states must not replace the read offset.
+            @(negedge clk); mem_trans = 2'b10; mem_write = 1;
+            mem_address = 32'h60000010;
+            @(negedge clk); mem_trans = 2'b10; mem_write = 0;
+            mem_address = 32'h60000010; mem_data = 32'd85;
+            @(negedge clk);
+            if (mem_ready) $fatal(1, "back-to-back read did not enter its first wait state");
+            mem_trans = 2'b10; mem_write = 1; mem_address = 32'h60000120;
+            mem_data = 32'd99;
+            @(negedge clk);
+            if (mem_ready) $fatal(1, "back-to-back read did not retain its second wait state");
+            @(negedge clk);
+            if (!mem_ready || mem_read !== 32'd85)
+                $fatal(1, "read lost the preceding write data or used the following address");
+            @(negedge clk); // Let the held following address be accepted.
+            mem_trans = 0; mem_write = 0;
+            @(negedge clk); // Keep its HWDATA stable through the data phase.
+            mem_data = 0;
+            read_register('h10, value);
+            if (value !== 85) $fatal(1, "preceding write HWDATA was not paired with its address");
+            read_register('h20, value);
+            if (value !== 99) $fatal(1, "following write HWDATA was not paired with its address");
+
             // Upper address bits alias inside the SoC-selected FPGA window;
             // the diagnostic slave keeps only HADDR[7:2].
             write_register('h110, 32'd99);
@@ -222,6 +251,38 @@ module TB_HEADLESS_TEST;
                 $fatal(1, "unaccepted IDLE read changed the diagnostic response");
             read_register('h10, value);
             if (value !== 99) $fatal(1, "unaccepted IDLE/BUSY write changed a register");
+
+            write_register('h1FC, 32'd77);
+            read_register('h3C, value);
+            if (value !== 32'd1) $fatal(1, "invalid offset write was not rejected");
+            read_register('h1FC, value);
+            if (value !== 32'd0) $fatal(1, "invalid offset read was not zero");
+        end
+    endtask
+
+    task automatic check_dynamic_read_snapshot;
+        logic [31:0] previous_data;
+        logic [31:0] captured_cycle;
+        begin
+            previous_data = mem_read;
+            @(negedge clk); mem_trans = 2'b10; mem_write = 0;
+            mem_address = 32'h6000000C;
+            @(posedge clk); // Accept the cycle-counter read address.
+            @(negedge clk); mem_trans = 2'b00;
+            if (dut.diagnostic.read_stage1_pending !== 1'b1)
+                $fatal(1, "cycle-counter read address was not accepted");
+            @(posedge clk); // Capture the dynamic register in read stage one.
+            @(negedge clk); // Observe the registered stage after nonblocking updates.
+            captured_cycle = dut.diagnostic.read_encoded_data;
+            if (dut.diagnostic.read_stage2_pending !== 1'b1 ||
+                mem_read !== previous_data) begin
+                $fatal(1, "read data changed before the final reconstruction stage");
+            end
+            @(posedge clk); // Reconstruct and publish the captured value.
+            @(negedge clk); // Observe the final HRDATA update after nonblocking updates.
+            if (mem_read !== captured_cycle || !mem_ready ||
+                dut.diagnostic.cycle_count <= captured_cycle)
+                $fatal(1, "dynamic register snapshot changed across read stages");
         end
     endtask
 
@@ -345,6 +406,7 @@ module TB_HEADLESS_TEST;
         read_register('h00, value); if (value !== 8) $fatal(1, "XCLK register");
         read_register('h08, value); if (value !== 32'h484C0001) $fatal(1, "headless ABI register");
         check_read_write_pipeline();
+        check_dynamic_read_snapshot();
         // Retired diagnostic counters remain reserved zero reads.  Their
         // producer-side state is retained for focused simulation probes, but
         // the MCU regression no longer consumes these optional observables.
@@ -363,7 +425,7 @@ module TB_HEADLESS_TEST;
         capture = 1; await_stopped(0);
         write_register('h10, 128);
         read_register('h10, value); if (value != 64) $fatal(1, "active config write was accepted");
-        read_register('h3C, value); if (value != 1) $fatal(1, "active write rejection counter");
+        read_register('h3C, value); if (value != 2) $fatal(1, "active write rejection counter");
         wait (pending_write);
         @(negedge clk); force_stall = 1; capture = 0;
         repeat (40) begin

@@ -54,9 +54,10 @@ the diagnostic rejection counter. AG32 filters unaligned MCU accesses before
 they reach this slave; RTL decodes the word index `HADDR[7:2]` and does not
 duplicate alignment or transfer-size checks.
 
-Diagnostic reads latch only the word offset HADDR[7:2] and insert one AHB wait state
-before returning the registered value. This separates the MCU address path
-from the wide register mux. Writes keep their normal address/data phases
+Diagnostic reads latch only the word offset `HADDR[7:2]` and insert two AHB wait states
+before returning the registered value. The first stage selects and snapshots
+the encoded register value; the second reconstructs period/burst readback.
+Writes keep their normal address/data phases
 without a wait state. The read pipeline advances while its own `HREADYOUT`
 is LOW; the following transfer is accepted only when aggregate `HREADY`
 returns HIGH. This slave remains exclusive to the headless image.

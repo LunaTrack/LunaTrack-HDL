@@ -19,6 +19,7 @@ module TB_LFSR_TIMING_CONTROLS;
     packed16_t word_out;
     logic [31:0] produced_words;
     logic [15:0] frame_count0, frame_count1, frame_count2;
+    logic [7:0] forced_phase;
 
     LFSR_TEST_PRODUCER dut (
         .SYSCLK(SYSCLK),
@@ -45,6 +46,58 @@ module TB_LFSR_TIMING_CONTROLS;
     task automatic fail(input string message);
         begin
             $fatal(1, "%s", message);
+        end
+    endtask
+
+    // Exhaustively compare the shared subtract/borrow form used by the
+    // producer with the original unsigned compare for every possible 9-bit
+    // phase sum and 8-bit denominator. This includes denominator zero,
+    // equality, underflow, and both sides of the 8-bit phase wrap.
+    task automatic check_phase_arithmetic;
+        integer sum_value;
+        integer denominator_value;
+        integer expected_extra_integer;
+        integer expected_next_integer;
+        logic [7:0] test_remainder;
+        logic expected_extra;
+        logic [7:0] expected_next;
+        logic [9:0] expected_delta;
+        begin
+            forced_phase = 0;
+            force dut.rate_phase = forced_phase;
+            for (sum_value = 0; sum_value <= 510; sum_value = sum_value + 1) begin
+                if (sum_value > 255) begin
+                    forced_phase = 8'd255;
+                    test_remainder = sum_value - 255;
+                end else begin
+                    forced_phase = sum_value;
+                    test_remainder = 0;
+                end
+                rate_remainder = test_remainder;
+                for (denominator_value = 0; denominator_value <= 255;
+                     denominator_value = denominator_value + 1) begin
+                    rate_denominator = denominator_value;
+                    #0.001;
+                    expected_extra_integer = denominator_value != 0 &&
+                                             sum_value >= denominator_value;
+                    expected_next_integer = (sum_value -
+                        (expected_extra_integer ? denominator_value : 0)) & 255;
+                    expected_extra = expected_extra_integer[0];
+                    expected_next = expected_next_integer[7:0];
+                    expected_delta = (sum_value - denominator_value) & 1023;
+                    if (dut.phase_sum !== sum_value[8:0] ||
+                        dut.phase_delta !== expected_delta ||
+                        dut.extra_cycle !== expected_extra ||
+                        dut.phase_next !== expected_next) begin
+                        $display("phase arithmetic sum=%0d denominator=%0d delta=%0d extra=%b next=%0d expected delta=%0d extra=%b next=%0d",
+                                 sum_value, denominator_value, dut.phase_delta,
+                                 dut.extra_cycle, dut.phase_next, expected_delta,
+                                 expected_extra, expected_next);
+                        fail("subtraction-based phase arithmetic diverged from the original model");
+                    end
+                end
+            end
+            release dut.rate_phase;
         end
     endtask
 
@@ -147,12 +200,13 @@ module TB_LFSR_TIMING_CONTROLS;
             @(negedge SYSCLK);
             nRST = 1'b0;
             #1;
-            if (word_out.valid !== 1'b0)
-                fail("asynchronous reset did not discard a queued source word");
+            if (word_out !== '0)
+                fail("asynchronous reset did not clear the complete producer output bundle");
         end
     endtask
 
     initial begin
+        check_phase_arithmetic();
         run_profile(0, 0, 0, 0, 0, 32, "period0-window0-active0");
         run_profile(1, 1, 2, 0, 0, 96, "period1-carry1of2");
         run_profile(1, 7, 19, 0, 0, 240, "period1-carry7of19");

@@ -55,9 +55,10 @@ module LFSR_TEST_PRODUCER(
     // cone from reaching the AHB pending-data enables in the same cycle.
     packed16_t raw_word;
     wire [8:0] phase_sum = {1'b0, rate_phase} + {1'b0, rate_remainder};
-    wire extra_cycle = rate_denominator != 0 &&
-                       phase_sum >= {1'b0, rate_denominator};
-    wire tick = nRST && burst_active && cadence == 0 && !extra_hold;
+    wire [9:0] phase_delta = {1'b0, phase_sum} - {2'b00, rate_denominator};
+    wire extra_cycle = rate_denominator != 0 && !phase_delta[9];
+    wire [7:0] phase_next = extra_cycle ? phase_delta[7:0] : phase_sum[7:0];
+    wire tick = burst_active && cadence == 0 && !extra_hold;
     wire slot3 = schedule[3] && stream_skew;
     wire slot0 = schedule[0];
     wire slot1 = schedule[1];
@@ -203,8 +204,7 @@ module LFSR_TEST_PRODUCER(
             if (tick) begin
                 cadence <= cadence_reload_short;
                 extra_hold <= extra_cycle;
-                rate_phase <= extra_cycle ?
-                              phase_sum[7:0] - rate_denominator : phase_sum[7:0];
+                rate_phase <= phase_next;
                 // Balanced mode uses the first three slots and returns
                 // directly after slot 2.  Skew mode visits the fourth slot
                 // for its additional stream-0 grant.

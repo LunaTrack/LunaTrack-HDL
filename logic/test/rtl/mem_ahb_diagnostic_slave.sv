@@ -39,55 +39,78 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     output logic [31:0] HRDATA
 );
     logic write_pending;
-    logic read_pending;
+    logic read_stage1_pending;
+    logic read_stage2_pending;
     // The SoC selects the FPGA window upstream. The test bank intentionally
     // decodes only the register offset, matching that selected-slave contract.
     logic [5:0] transfer_offset;
     logic [31:0] cycle_count;
     logic period_was_zero;
+    logic [31:0] read_encoded_data;
+    logic [1:0] read_conversion;
+    logic read_period_zero;
     logic [19:0] completed_chunks [0:2];
     logic [23:0] completed_at [0:2];
     logic [2:0] previous_chunks;
     logic [7:0] rejected_writes;
     wire accepted = HREADY && HTRANS[1];
+    localparam logic [1:0] READ_CONVERT_NONE = 2'd0;
+    localparam logic [1:0] READ_CONVERT_PERIOD = 2'd1;
+    localparam logic [1:0] READ_CONVERT_BURST = 2'd2;
 
-    // One read wait state separates the MCU address path from the wide data
-    // mux. Writes retain their ordinary address/data pairing and no wait state.
-    assign HREADYOUT = !read_pending;
+    // Two read wait states keep register selection and reversible-value
+    // reconstruction in separate stages. Writes retain their ordinary
+    // address/data pairing and no wait state.
+    assign HREADYOUT = !(read_stage1_pending || read_stage2_pending);
     assign HRESP = 1'b0;
 
-    function automatic logic [31:0] read_register(input logic [5:0] offset);
+    function automatic logic [31:0] read_register_encoded(input logic [5:0] offset);
         begin
             case (offset)
-                6'h00: read_register = XCLK_PERIOD;
-                6'h01: read_register = {30'd0, capture_state};
-                6'h02: read_register = 32'h484C0001;
-                6'h03: read_register = cycle_count;
-                6'h04: read_register = period_was_zero ? 32'd0 :
-                                       {16'd0, cadence_reload_short + 16'd1};
-                6'h05: read_register = {24'd0, rate_remainder};
-                6'h06: read_register = {24'd0, rate_denominator};
-                6'h07: read_register = {31'd0, stream_skew};
-                6'h08: read_register = {8'd0, frame_words0};
-                6'h09: read_register = {8'd0, frame_words1};
-                6'h0A: read_register = {8'd0, frame_words2};
-                6'h0B: read_register = {10'd0, burst_window_last + 22'd1};
-                6'h0C: read_register = {10'd0, burst_active_last + 22'd1};
-                6'h0D: read_register = {24'd0, max_chunks};
+                6'h00: read_register_encoded = XCLK_PERIOD;
+                6'h01: read_register_encoded = {30'd0, capture_state};
+                6'h02: read_register_encoded = 32'h484C0001;
+                6'h03: read_register_encoded = cycle_count;
+                6'h04: read_register_encoded = {16'd0, cadence_reload_short};
+                6'h05: read_register_encoded = {24'd0, rate_remainder};
+                6'h06: read_register_encoded = {24'd0, rate_denominator};
+                6'h07: read_register_encoded = {31'd0, stream_skew};
+                6'h08: read_register_encoded = {8'd0, frame_words0};
+                6'h09: read_register_encoded = {8'd0, frame_words1};
+                6'h0A: read_register_encoded = {8'd0, frame_words2};
+                6'h0B: read_register_encoded = {10'd0, burst_window_last};
+                6'h0C: read_register_encoded = {10'd0, burst_active_last};
+                6'h0D: read_register_encoded = {24'd0, max_chunks};
                 // 0x0E is reserved.  The producer counter remains a
                 // simulation-visible port for focused RTL probes, but no
                 // MCU regression consumes it and omitting the read cone lets
                 // synthesis discard its counter state.
-                6'h0F: read_register = rejected_writes;
-                6'h10: read_register = completed_chunks[0];
-                6'h11: read_register = completed_chunks[1];
-                6'h12: read_register = completed_chunks[2];
-                6'h13: read_register = completed_at[0];
-                6'h14: read_register = completed_at[1];
-                6'h15: read_register = completed_at[2];
+                6'h0F: read_register_encoded = rejected_writes;
+                6'h10: read_register_encoded = completed_chunks[0];
+                6'h11: read_register_encoded = completed_chunks[1];
+                6'h12: read_register_encoded = completed_chunks[2];
+                6'h13: read_register_encoded = completed_at[0];
+                6'h14: read_register_encoded = completed_at[1];
+                6'h15: read_register_encoded = completed_at[2];
                 // 0x16..0x18 are reserved for the same reason.  Keep the
                 // input ports so simulation can still observe frame counts.
-                default: read_register = 32'd0;
+                default: read_register_encoded = 32'd0;
+            endcase
+        end
+    endfunction
+
+    function automatic logic [31:0] reconstruct_read(
+        input logic [31:0] encoded_data,
+        input logic [1:0] conversion,
+        input logic zero_period
+    );
+        begin
+            case (conversion)
+                READ_CONVERT_PERIOD: reconstruct_read = zero_period ? 32'd0 :
+                    {16'd0, encoded_data[15:0] + 16'd1};
+                READ_CONVERT_BURST: reconstruct_read =
+                    {10'd0, encoded_data[21:0] + 22'd1};
+                default: reconstruct_read = encoded_data;
             endcase
         end
     endfunction
@@ -118,8 +141,12 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     always_ff @(posedge SYSCLK or negedge nRST) begin
         if (!nRST) begin
             write_pending <= 0;
-            read_pending <= 0;
+            read_stage1_pending <= 0;
+            read_stage2_pending <= 0;
             transfer_offset <= 0;
+            read_encoded_data <= 0;
+            read_conversion <= READ_CONVERT_NONE;
+            read_period_zero <= 0;
             HRDATA <= 0;
             cadence_reload_short <= 16'd2559;
             period_was_zero <= 1'b0;
@@ -134,11 +161,25 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
             max_chunks <= 0;
             rejected_writes <= 0;
         end else begin
-            // Advance the read pipeline even while HREADY is LOW because our
-            // own wait state is holding the AHB data phase.
-            if (read_pending) begin
-                HRDATA <= read_register(transfer_offset);
-                read_pending <= 0;
+            // Both read stages advance independently of HREADY while their
+            // wait states hold the AHB data phase.
+            if (read_stage2_pending) begin
+                HRDATA <= reconstruct_read(
+                    read_encoded_data, read_conversion, read_period_zero
+                );
+                read_stage2_pending <= 0;
+            end
+            if (read_stage1_pending) begin
+                read_encoded_data <= read_register_encoded(transfer_offset);
+                read_conversion <= READ_CONVERT_NONE;
+                case (transfer_offset)
+                    6'h04: read_conversion <= READ_CONVERT_PERIOD;
+                    6'h0B, 6'h0C: read_conversion <= READ_CONVERT_BURST;
+                    default: begin end
+                endcase
+                read_period_zero <= period_was_zero;
+                read_stage1_pending <= 0;
+                read_stage2_pending <= 1;
             end
             if (HREADY) begin
                 write_pending <= accepted && HWRITE;
@@ -168,7 +209,7 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
                     end
                 end
                 if (accepted && !HWRITE) begin
-                    read_pending <= 1;
+                    read_stage1_pending <= 1;
                 end
             end
         end
