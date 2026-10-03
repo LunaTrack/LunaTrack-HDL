@@ -296,8 +296,10 @@ bool TransportBenchRunner::configure(
     );
     if (!fraction.fits_registers()) return false;
 
-    diagnostics_.write(HeadlessDiagnostics::PERIOD_CYCLES,
-                       static_cast<std::uint32_t>(period));
+    const std::uint32_t cadence_reload = HeadlessDiagnostics::encode_cadence_reload(
+        static_cast<std::uint32_t>(period)
+    );
+    diagnostics_.write(HeadlessDiagnostics::CADENCE_RELOAD, cadence_reload);
     diagnostics_.write(
         HeadlessDiagnostics::RATE_REMAINDER,
         fraction.remainder
@@ -317,8 +319,14 @@ bool TransportBenchRunner::configure(
         static_cast<std::uint32_t>(
             static_cast<std::uint64_t>(burst_window) * 38000000ULL / rate
         ) : 0U;
-    diagnostics_.write(HeadlessDiagnostics::BURST_WINDOW, burst_window);
-    diagnostics_.write(HeadlessDiagnostics::BURST_ACTIVE, burst_active);
+    diagnostics_.write(
+        HeadlessDiagnostics::BURST_WINDOW_LAST,
+        HeadlessDiagnostics::encode_burst_last(burst_window)
+    );
+    diagnostics_.write(
+        HeadlessDiagnostics::BURST_ACTIVE_LAST,
+        HeadlessDiagnostics::encode_burst_last(burst_active)
+    );
     diagnostics_.write(HeadlessDiagnostics::MAX_CHUNKS, 0U);
 
     observer_.reset();
@@ -333,7 +341,7 @@ bool TransportBenchRunner::configure(
     last_stop_completed_.fill(0U);
     last_stop_enqueued_.fill(0U);
     last_stop_cycle_ = 0U;
-    return diagnostics_.read(HeadlessDiagnostics::PERIOD_CYCLES) == period &&
+    return diagnostics_.read(HeadlessDiagnostics::CADENCE_RELOAD) == cadence_reload &&
            diagnostics_.read(HeadlessDiagnostics::RATE_REMAINDER) == fraction.remainder &&
            diagnostics_.read(HeadlessDiagnostics::RATE_DENOMINATOR) == fraction.denominator;
 }
@@ -372,9 +380,9 @@ bool TransportBenchRunner::run_profile(
                           last_stop_completed_[1] > before[1] ||
                           last_stop_completed_[2] > before[2];
     const std::uint64_t next_same_chunk_interval =
-        static_cast<std::uint64_t>(diagnostics_.read(
-            HeadlessDiagnostics::PERIOD_CYCLES
-        )) * 700ULL * (config.stream_skew ? 2ULL : 3ULL);
+        (static_cast<std::uint64_t>(diagnostics_.read(
+            HeadlessDiagnostics::CADENCE_RELOAD
+        )) + 1ULL) * 700ULL * (config.stream_skew ? 2ULL : 3ULL);
     const bool timing_bound =
         (std::uint64_t) observer_.max_hw_completion_lag_cycles() +
             observer_.max_isr_cycles() < next_same_chunk_interval;

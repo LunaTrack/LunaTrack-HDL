@@ -47,7 +47,7 @@ suite; software CRC is never used to conceal peripheral qualification failures.
 
 ## Diagnostic ABI
 
-The test-only slave is at `0x60000000`, with signature `0x484C0001` at offset
+The test-only slave is at `0x60000000`, with signature `0x484C0002` at offset
 `0x08`. Registers are aligned 32-bit accesses. Configuration writes are accepted
 only in STOPPED after the GPIO completion handshake. Rejected writes increment
 the diagnostic rejection counter. AG32 filters unaligned MCU accesses before
@@ -57,16 +57,27 @@ duplicate alignment or transfer-size checks.
 Diagnostic reads decode only the word offset `HADDR[7:2]`, register the bank
 selection at address acceptance, and insert two AHB wait states
 before returning the registered value. The first stage selects and snapshots
-the encoded register value; the second reconstructs period/burst readback.
-Writes keep their normal address/data phases
-without a wait state. The read pipeline advances while its own `HREADYOUT`
-is LOW; the following transfer is accepted only when aggregate `HREADY`
-returns HIGH. This slave remains exclusive to the headless image.
+the stored register value; the second publishes it without reconstruction.
+Writes also insert two wait states, capturing raw HWDATA in the shared
+transaction buffer before updating the selected configuration register. A write commits
+or increments the rejection counter only on its response edge with aggregate
+`HREADY` HIGH; STOPPED permission is checked on that edge. The internal stages
+advance while their own `HREADYOUT` is LOW, and the following transfer is accepted
+only when aggregate `HREADY` returns HIGH. This slave remains exclusive to the
+headless image.
 
 The AG32 SoC forwards selected FPGA accesses through active HTRANS; this test
 slave deliberately ignores upper HADDR bits and aliases offsets modulo 256
 bytes (for example 0x10 and 0x110). IDLE/BUSY phases do not accept an access.
 No new select input or package pin is added.
+
+ABI v2 moves preload encoding to the MCU. The cadence register stores
+`max(period_cycles, 1) - 1`; the two burst registers store
+`(cycles - 1) & 0x3FFFFF`. Reads return these stored values directly. Raw periods
+zero and one both mean one-cycle cadence and share reload zero; a zero burst
+value becomes the existing all-ones sentinel. MCU configuration validates the
+raw ranges before writing, and the ISR deadline uses `cadence_reload + 1`.
+The signature prevents using firmware with the previous raw-value register ABI.
 
 | Offset | Register |
 | --- | --- |
@@ -74,10 +85,10 @@ No new select input or package pin is added.
 | 0x04 | Shared controller state: STOPPED=0, STARTING=1, RUNNING=2, STOPPING=3 |
 | 0x08 | ABI signature |
 | 0x0C | Free-running SYSCLK counter |
-| 0x10 / 0x14 / 0x18 | Integer interval, fractional remainder, denominator |
+| 0x10 / 0x14 / 0x18 | Cadence reload, fractional remainder, denominator |
 | 0x1C | Stream distribution: balanced=0, 2:1:1=1 |
 | 0x20 / 0x24 / 0x28 | Frame length in halfwords, streams 0–2 |
-| 0x2C / 0x30 | Burst window and active duration in SYSCLK cycles |
+| 0x2C / 0x30 | Burst window and active terminal counts |
 | 0x34 | Per-stream finite chunk limit; zero means continuous |
 | 0x38 / 0x3C | Reserved, reads zero / rejected configuration writes |
 | 0x40 / 0x44 / 0x48 | Completed chunks, streams 0–2 |

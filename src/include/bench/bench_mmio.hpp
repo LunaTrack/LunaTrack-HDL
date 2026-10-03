@@ -11,22 +11,30 @@ public:
     explicit HeadlessDiagnostics(volatile std::uint32_t* registers =
         reinterpret_cast<volatile std::uint32_t*>(k_base))
         : registers_(registers) {}
-    static constexpr std::uint32_t k_signature = 0x484C0001U;
+    static constexpr std::uint32_t k_signature = 0x484C0002U;
+
+    static constexpr std::uint32_t encode_cadence_reload(std::uint32_t cycles) {
+        return cycles == 0U ? 0U : cycles - 1U;
+    }
+
+    static constexpr std::uint32_t encode_burst_last(std::uint32_t cycles) {
+        return (cycles - 1U) & 0x3FFFFFU;
+    }
 
     enum Offset : std::uint32_t {
         XCLK_PERIOD = 0x00U,
         CAPTURE_STATE = 0x04U,
         SIGNATURE = 0x08U,
         CYCLE = 0x0CU,
-        PERIOD_CYCLES = 0x10U,
+        CADENCE_RELOAD = 0x10U,
         RATE_REMAINDER = 0x14U,
         RATE_DENOMINATOR = 0x18U,
         STREAM_SKEW = 0x1CU,
         FRAME_WORDS0 = 0x20U,
         FRAME_WORDS1 = 0x24U,
         FRAME_WORDS2 = 0x28U,
-        BURST_WINDOW = 0x2CU,
-        BURST_ACTIVE = 0x30U,
+        BURST_WINDOW_LAST = 0x2CU,
+        BURST_ACTIVE_LAST = 0x30U,
         MAX_CHUNKS = 0x34U,
         RESERVED38 = 0x38U,
         REJECTED_WRITES = 0x3CU,
