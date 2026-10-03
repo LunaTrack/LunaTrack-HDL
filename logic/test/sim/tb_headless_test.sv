@@ -6,6 +6,7 @@ module TB_HEADLESS_TEST;
     logic [1:0] mem_trans = 0;
     logic mem_write = 0;
     logic [31:0] mem_address = 0, mem_data = 0;
+    logic [31:0] value;
     wire [31:0] mem_read;
     wire mem_ready, mem_response;
     wire [2:0] chunks, frames;
@@ -181,6 +182,19 @@ module TB_HEADLESS_TEST;
         end
     endtask
 
+    task automatic check_word_register(
+        input integer word_index,
+        input logic [31:0] expected_value
+    );
+        logic [31:0] actual_value;
+        begin
+            read_register(word_index * 4, actual_value);
+            if (actual_value !== expected_value)
+                $fatal(1, "diagnostic word offset %02h got=%h expected=%h",
+                       word_index, actual_value, expected_value);
+        end
+    endtask
+
     task automatic check_read_write_pipeline;
         begin
             // Present a following write while the prior read stalls. The read
@@ -257,6 +271,63 @@ module TB_HEADLESS_TEST;
             if (value !== 32'd1) $fatal(1, "invalid offset write was not rejected");
             read_register('h1FC, value);
             if (value !== 32'd0) $fatal(1, "invalid offset read was not zero");
+        end
+    endtask
+
+    task automatic check_back_to_back_config_writes;
+        begin
+            // Three different addresses remain contiguous. Each data phase
+            // must use the selector captured with its preceding address.
+            @(negedge clk); mem_trans = 2'b10; mem_write = 1;
+            mem_address = 32'h60000010;
+            @(negedge clk); mem_trans = 2'b10; mem_address = 32'h60000014;
+            mem_data = 32'd64;
+            @(negedge clk); mem_trans = 2'b10; mem_address = 32'h60000018;
+            mem_data = 32'd7;
+            @(negedge clk); mem_trans = 0; mem_write = 0; mem_data = 32'd19;
+            @(negedge clk); mem_data = 0;
+
+            check_word_register('h04, 32'd64);
+            check_word_register('h05, 32'd7);
+            check_word_register('h06, 32'd19);
+        end
+    endtask
+
+    task automatic check_diagnostic_read_map;
+        integer word_index;
+        logic [31:0] actual_value;
+        begin
+            // Check each implemented bank through its public byte address.
+            check_word_register('h00, 32'd8);
+            check_word_register('h01, 32'd0);
+            check_word_register('h02, 32'h484C0001);
+            read_register('h0C, actual_value);
+            if (actual_value == 0)
+                $fatal(1, "cycle counter register did not return live data");
+            check_word_register('h04, 32'd64);
+            check_word_register('h05, 32'd7);
+            check_word_register('h06, 32'd19);
+            check_word_register('h07, 32'd0);
+            check_word_register('h08, 32'd99);
+            check_word_register('h09, 32'd15833);
+            check_word_register('h0A, 32'd15833);
+            check_word_register('h0B, 32'd0);
+            check_word_register('h0C, 32'd0);
+            check_word_register('h0D, 32'd0);
+            check_word_register('h0F, 32'd1);
+            check_word_register('h10, 32'd0);
+            check_word_register('h11, 32'd0);
+            check_word_register('h12, 32'd0);
+            check_word_register('h13, 32'd0);
+            check_word_register('h14, 32'd0);
+            check_word_register('h15, 32'd0);
+
+            // 0x0E and the entire 0x16..0x3F tail are reserved. These checks
+            // deliberately sweep addresses and expected values without
+            // inspecting the selector encoding.
+            check_word_register('h0E, 32'd0);
+            for (word_index = 'h16; word_index <= 'h3F; word_index = word_index + 1)
+                check_word_register(word_index, 32'd0);
         end
     endtask
 
@@ -367,6 +438,16 @@ module TB_HEADLESS_TEST;
             write_register('h1C, skew);
             write_register('h20, frame0); write_register('h24, frame1); write_register('h28, frame2);
             write_register('h34, limit);
+            read_register('h1C, value);
+            if (value !== skew) $fatal(1, "stream skew register readback");
+            read_register('h20, value);
+            if (value !== frame0) $fatal(1, "frame words0 register readback");
+            read_register('h24, value);
+            if (value !== frame1) $fatal(1, "frame words1 register readback");
+            read_register('h28, value);
+            if (value !== frame2) $fatal(1, "frame words2 register readback");
+            read_register('h34, value);
+            if (value !== limit) $fatal(1, "max chunks register readback");
         end
     endtask
 
@@ -397,7 +478,6 @@ module TB_HEADLESS_TEST;
         end
     endtask
 
-    logic [31:0] value;
     initial begin
         frame_words[0] = 15833; frame_words[1] = 15833; frame_words[2] = 15833;
         repeat (8) @(negedge clk);
@@ -406,14 +486,9 @@ module TB_HEADLESS_TEST;
         read_register('h00, value); if (value !== 8) $fatal(1, "XCLK register");
         read_register('h08, value); if (value !== 32'h484C0001) $fatal(1, "headless ABI register");
         check_read_write_pipeline();
+        check_back_to_back_config_writes();
         check_dynamic_read_snapshot();
-        // Retired diagnostic counters remain reserved zero reads.  Their
-        // producer-side state is retained for focused simulation probes, but
-        // the MCU regression no longer consumes these optional observables.
-        read_register('h38, value); if (value !== 0) $fatal(1, "retired produced-words register");
-        read_register('h58, value); if (value !== 0) $fatal(1, "retired frame-count0 register");
-        read_register('h5C, value); if (value !== 0) $fatal(1, "retired frame-count1 register");
-        read_register('h60, value); if (value !== 0) $fatal(1, "retired frame-count2 register");
+        check_diagnostic_read_map();
         check_reversible_controls();
         configure(1, 0, 701, 1400, 1399);
         run_complete(1);
