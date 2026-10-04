@@ -92,9 +92,10 @@ No new select input or package pin is added.
 
 ABI v3 retains the MCU preload encoding introduced in v2. The cadence register stores
 `max(period_cycles, 1) - 1`; the two burst registers store
-`(cycles - 1) & 0x3FFFFF`. Reads return these stored values directly. Raw periods
-zero and one both mean one-cycle cadence and share reload zero; a zero burst
-value becomes the existing all-ones sentinel. MCU configuration validates the
+`(cycles - 1) & 0x3FFFFF`. Reads return these stored values directly. The encoding
+helper maps zero and one to reload zero, but valid RAM-producer workloads require
+periods from eight through 65535 cycles. A zero burst value becomes the existing
+all-ones sentinel. MCU configuration validates the
 raw ranges before writing, and the ISR deadline uses `cadence_reload + 1`.
 Frame registers now store `(halfword_count - 1) & 0xFFFF`, removing per-lane
 subtraction from the source's frame-boundary comparison. MCU profiles still
@@ -129,28 +130,25 @@ Normal payload halfword at offset 3 through 699 is
 `0x1D0F`, `0x2A5B`, and `0x5A31`. The offset includes marker positions.
 This reuses the chunk counter and removes the LFSR state. Python/zlib supplies
 the regenerated CRC fixtures independently of the RTL and MCU byte reference.
-A lane caches its final-chunk prediction and updates its allow flag only after
-word 699, preserving exact finite limits at minimum cadence.
+The producer captures a finite terminal while reset is held and marks a stream
+done only when its last chunk's word 699 has been emitted and written back.
 
-The synthetic source registers the complete payload/stream/valid/frame-end
-bundle once before the shared AHB writer. This adds one SYSCLK of source
-latency without changing payload order or steady-state input intervals. The
-register updates every SYSCLK and capture-local reset clears it asynchronously,
-so STOP cannot leave a valid word for the next epoch. Completion timestamps
-continue to record actual completed AHB chunks, including this fixed source
-latency; MCU latency checks use those timestamps rather than a pre-register
-source phase.
+The RAM source publishes the complete payload/stream/valid/frame-end bundle
+four SYSCLK edges after its scheduled request. The output register updates every
+SYSCLK and capture-local reset clears it asynchronously, so STOP cannot leave a
+valid word for the next epoch. Completion timestamps record actual completed
+AHB chunks; MCU latency checks use those timestamps rather than a request phase.
 
 Stream scheduling uses four one-hot slots: balanced capture cycles through
 0, 1, 2 and skips the fourth slot; skewed capture uses 0, 1, 2, 0. Each stream
-updates its own chunk/frame state from a local grant, finite-limit check
-and frame boundary, avoiding dynamic state-write selection. The slot advances
+has its own chunk/frame record in RAM. A single owned token sequences the
+selected record through shared comparisons, payload and update arithmetic. The slot advances
 even when a finite stream has stopped, so other streams can finish.
 
 The diagnostic bank stores the short cadence reload and reversible burst
 terminal encodings directly, avoiding duplicate raw/shadow configuration.
-MMIO still reads the original period and burst values, including zero and the
-maximum values. The producer uses a one-cycle hold bit for a fractional extra
+MMIO reads the stored preload/terminal encodings directly. The producer uses a
+one-cycle hold bit for a fractional extra
 cycle and a registered burst-active flag that changes at the active/window
 terminals. This preserves the first tick, fractional phase and burst boundaries
 while separating configuration arithmetic from the producer enable path.
@@ -213,14 +211,13 @@ and physical SPI behavior still require the AG32/board acceptance stages.
 Run `scripts/test/test_sdk_crc_qualification.sh` for ownership, timeout, late
 completion, CPU/DMA mismatch and metadata/payload host register-stub coverage.
 
-## RAM producer prototype and next integration gate
+## RAM producer architecture and qualification gates
 
-`logic/test/rtl/ram_test_producer.sv` is a test-only prototype. It is not yet
-instantiated by `HEADLESS_MAIN`; the current mapped headless image still uses
-the previously qualified counter producer. Prototype unit results do not
-qualify an integrated image or establish 160 MHz closure.
+`logic/test/rtl/ram_test_producer.sv` is the test-only source used by
+`HEADLESS_MAIN`. Unit and integrated simulation results establish functional
+behavior; they do not establish 160 MHz closure or hardware qualification.
 
-The prototype stores three 34-bit stream records in one additional x36 M9K.
+The producer stores three 34-bit stream records in one additional x36 M9K.
 Each record contains a 10-bit chunk position, an 8-bit chunk index and a
 16-bit frame position. One shared working register sequences the RAM read,
 frame/finite comparisons, payload generation and writeback. The supported
@@ -234,10 +231,10 @@ E5 writes the next record. Output latency is exactly four SYSCLK edges.
 Burst activity qualifies requests; a request accepted near a burst boundary
 can therefore publish after the active interval ends.
 
-The proposed caller contract requires nominal cadence of at least eight
+The caller contract requires nominal cadence of at least eight
 SYSCLK cycles. Existing 38/40/48/60 Mbps profiles have ample spacing at
-160 MHz. Before integration, firmware must reject smaller periods and tests
-must preserve exact fractional request timing. ABI3 register encodings remain
+160 MHz. Firmware rejects smaller periods, and the reference tests preserve
+exact fractional request timing. ABI3 register encodings remain
 unchanged. Legacy period-one tests cover only the old producer.
 
 STOP asynchronously cancels ownership and output validity, gates RAM writes,
@@ -250,6 +247,6 @@ Run `scripts/test/test_ram_producer.sh` for the independent request/payload
 oracle, fixed latency, poisoned RAM, finite limits, wrap and reset fixtures.
 Simulation monitors are enabled explicitly before sv2v conversion with
 `RAM_PRODUCER_SIM_CHECKS`; synthesis conversion leaves them absent. Preserve
-the old producer runner as reference coverage. Integrate only after the new
-unit suite passes, then run full headless and shared regression, update the
-firmware caller guard, and prepare/map to measure actual area before one fit.
+the old producer runner as reference coverage. Run the unit suite, full headless
+and shared regression before Prepare/map. Measure actual area before one fit,
+and inspect the full compressed setup/hold reports in addition to `fmax.rpt`.

@@ -17,6 +17,10 @@ public:
         return cycles == 0U ? 0U : cycles - 1U;
     }
 
+    static constexpr bool valid_cadence_cycles(std::uint64_t cycles) {
+        return cycles >= 8U && cycles <= 0xFFFFU;
+    }
+
     static constexpr std::uint32_t encode_burst_last(std::uint32_t cycles) {
         return (cycles - 1U) & 0x3FFFFFU;
     }

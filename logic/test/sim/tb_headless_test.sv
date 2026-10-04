@@ -128,10 +128,8 @@ module TB_HEADLESS_TEST;
         producer_nrst_before_edge = dut.producer_nrst;
 
 
-    // The producer now has a deliberate one-SYSCLK boundary register.  It must
-    // forward the preceding source bundle after reset is released and clear a
-    // queued valid word as soon as capture reset asserts for STOP.  Record the
-    // raw bundle at each edge after checking the previously sampled bundle.
+    // Retain the raw_word-to-word_out register boundary check as a structural
+    // assertion. The focused producer bench owns request-to-output timing.
     always @(posedge clk) begin : producer_boundary_check
         packed16_t current_raw_word;
         current_raw_word = dut.producer.raw_word;
@@ -146,6 +144,30 @@ module TB_HEADLESS_TEST;
                    dut.producer.word_out);
         end
     end
+
+    task automatic check_public_quiet(input integer quiet_cycles, input string label);
+        integer completed_snapshot [0:2];
+        integer written_snapshot [0:2];
+        begin
+            for (integer stream = 0; stream < 3; stream++) begin
+                completed_snapshot[stream] = completed[stream];
+                written_snapshot[stream] = written[stream];
+            end
+            repeat (quiet_cycles) begin
+                @(negedge clk);
+                if (dut.producer.word_out[3])
+                    $fatal(1, "%0s produced an extra public word", label);
+                for (integer stream = 0; stream < 3; stream++) begin
+                    if (completed[stream] !== completed_snapshot[stream])
+                        $fatal(1, "%0s produced an extra public chunk stream=%0d",
+                               label, stream);
+                    if (written[stream] !== written_snapshot[stream])
+                        $fatal(1, "%0s wrote extra public payload stream=%0d",
+                               label, stream);
+                end
+            end
+        end
+    endtask
 
     always @(posedge clk) begin
         #0.2;
@@ -492,7 +514,7 @@ module TB_HEADLESS_TEST;
             valid_words = 0;
             repeat (4000) begin
                 @(posedge clk); #0.1;
-                if (dut.producer.raw_word[3]) valid_words = valid_words + 1;
+                if (dut.producer.word_out[3]) valid_words = valid_words + 1;
             end
             if (valid_words != 32)
                 $fatal(1, "ACK/START burst cache was stale: observed %0d words, expected 32", valid_words);
@@ -547,13 +569,7 @@ module TB_HEADLESS_TEST;
                 if (completed[0] != 1 || completed[1] != 1 || completed[2] != 1)
                     $fatal(1, "ACK/START finite cache did not complete exactly one chunk per stream");
             end
-            repeat (128) @(negedge clk);
-            for (integer stream = 0; stream < 3; stream++) begin
-                if (dut.producer.chunk_index[stream] !== 8'd1 ||
-                    dut.producer.chunk_word[stream] !== 10'd0 ||
-                    dut.producer.allow_chunk[stream] !== 1'b0)
-                    $fatal(1, "ACK/START finite cache overran stream %0d", stream);
-            end
+            check_public_quiet(128, "ACK/START finite cache");
             @(negedge clk); capture = 0;
             await_stopped(1);
             write_register('h34, 0);
@@ -602,14 +618,7 @@ module TB_HEADLESS_TEST;
             if (completed[0] != limit || completed[1] != limit || completed[2] != limit)
                 $fatal(1, "finite producer completion mismatch");
             if (limit != 0) begin
-                repeat (16) @(negedge clk);
-                for (integer stream = 0; stream < 3; stream++) begin
-                    if (dut.producer.allow_chunk[stream] !== 1'b0 ||
-                        dut.producer.chunk_index[stream] !== limit[7:0] ||
-                        dut.producer.chunk_word[stream] !== 10'd0)
-                        $fatal(1, "finite producer emitted beyond limit stream=%0d limit=%0d",
-                               stream, limit);
-                end
+                check_public_quiet(128, "finite producer completion");
             end
             @(negedge clk); capture = 0;
             await_stopped(1);

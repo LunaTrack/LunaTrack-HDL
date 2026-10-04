@@ -97,7 +97,7 @@ module HEADLESS_MAIN(
         .HRESP(mem_ahb_hresp), .HRDATA(mem_ahb_hrdata)
     );
 
-    LFSR_TEST_PRODUCER producer(
+    RAM_TEST_PRODUCER producer(
         .SYSCLK(sys_clock), .nRST(producer_nrst),
         .cadence_reload_short(cadence_reload_short), .rate_remainder(rate_remainder),
         .rate_denominator(rate_denominator), .stream_skew(stream_skew),

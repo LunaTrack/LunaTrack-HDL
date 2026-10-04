@@ -290,7 +290,7 @@ bool TransportBenchRunner::configure(
     const std::uint64_t numerator =
         static_cast<std::uint64_t>(SYS_GetPLLFreq()) * 16ULL;
     const std::uint64_t period = numerator / rate;
-    if (period == 0U || period > 0xFFFFU) return false;
+    if (!HeadlessDiagnostics::valid_cadence_cycles(period)) return false;
     const RateFraction fraction = reduce_rate_fraction(
         (std::uint32_t) (numerator % rate), rate
     );
