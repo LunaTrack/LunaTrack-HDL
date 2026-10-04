@@ -28,7 +28,10 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
     logic [8:0] write_enable;
     logic [1:0] read_stream;
     logic [19:0] read_snapshot;
-    logic [19:0] completed_chunks [0:2];
+    logic [9:0] completed_low [0:2];
+    logic [9:0] completed_high [0:2];
+    logic [2:0] carry_at_wrap;
+    wire [19:0] completed_chunks [0:2];
     logic [2:0] previous_chunks;
     logic previous_writer_active;
     wire accepted = HREADY && HTRANS[1];
@@ -36,23 +39,43 @@ module MEM_AHB_DIAGNOSTIC_SLAVE(
 
     assign HRESP = 1'b0;
 
+    genvar stream_index;
+    generate
+        for (stream_index = 0; stream_index < 3; stream_index++) begin : g_completed_count
+            assign completed_chunks[stream_index] = {
+                completed_high[stream_index], completed_low[stream_index]
+            };
+        end
+    endgenerate
+
     always_ff @(posedge SYSCLK or negedge nRST) begin
         if (!nRST) begin
             previous_chunks <= 0;
             previous_writer_active <= 0;
-            for (integer stream = 0; stream < 3; stream++)
-                completed_chunks[stream] <= 0;
+            carry_at_wrap <= 0;
+            for (integer stream = 0; stream < 3; stream++) begin
+                completed_low[stream] <= 0;
+                completed_high[stream] <= 0;
+            end
         end else begin
             // Continuously rebaseline during reset: reset-to-zero toggles
             // are never chunk completions and STOP never erases evidence.
             previous_chunks <= chunk_events;
             previous_writer_active <= writer_resetn;
             for (integer stream = 0; stream < 3; stream++) begin
-                if (clear_counts)
-                    completed_chunks[stream] <= 0;
-                else if (writer_resetn && previous_writer_active &&
-                         chunk_events[stream] != previous_chunks[stream])
-                    completed_chunks[stream] <= completed_chunks[stream] + 1'b1;
+                if (clear_counts) begin
+                    completed_low[stream] <= 0;
+                    completed_high[stream] <= 0;
+                    carry_at_wrap[stream] <= 1'b0;
+                end else if (writer_resetn && previous_writer_active &&
+                             chunk_events[stream] != previous_chunks[stream]) begin
+                    completed_low[stream] <= completed_low[stream] + 1'b1;
+                    if (carry_at_wrap[stream])
+                        completed_high[stream] <= completed_high[stream] + 1'b1;
+                    carry_at_wrap[stream] <= completed_low[stream] == 10'd1022;
+                end else begin
+                    carry_at_wrap[stream] <= completed_low[stream] == 10'd1023;
+                end
             end
         end
     end

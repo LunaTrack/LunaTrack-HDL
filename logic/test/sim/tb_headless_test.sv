@@ -439,6 +439,28 @@ module TB_HEADLESS_TEST;
         end
     endtask
 
+    task automatic bank_check_carry_invariants;
+        begin
+            for (integer stream = 0; stream < 3; stream++) begin
+                if (counter_fixture.carry_at_wrap[stream] !==
+                    (counter_fixture.completed_low[stream] == 10'd1023))
+                    $fatal(1, "counter fixture carry invariant stream=%0d", stream);
+            end
+        end
+    endtask
+
+    always begin
+        @(posedge clk);
+        #1;
+        if (bank_resetn) begin
+            for (integer stream = 0; stream < 3; stream++) begin
+                if (counter_fixture.carry_at_wrap[stream] !==
+                    (counter_fixture.completed_low[stream] == 10'd1023))
+                    $fatal(1, "continuous counter carry invariant stream=%0d", stream);
+            end
+        end
+    end
+
     initial begin : counter_bus_fixture
         repeat (4) @(negedge clk);
         bank_resetn = 1; bank_writer_active = 1;
@@ -475,20 +497,95 @@ module TB_HEADLESS_TEST;
         bank_chunks = 3'b010;
         repeat (2) @(negedge clk);
         bank_check_count(0, 3); bank_check_count(1, 2); bank_check_count(2, 1);
-        // Explicit full-width boundary fixture, without a million chunks.
-        counter_fixture.completed_chunks[2] = 20'hfffff;
+
+        // Consecutive events cross the low-half wrap without a delayed carry.
+        counter_fixture.completed_low[0] = 10'd1021;
+        counter_fixture.completed_high[0] = 10'd5;
+        counter_fixture.carry_at_wrap[0] = 1'b0;
+        bank_check_carry_invariants();
+        @(negedge clk); bank_chunks[0] = ~bank_chunks[0];
+        @(posedge clk); #1;
+        if (counter_fixture.completed_low[0] !== 10'd1022 ||
+            counter_fixture.completed_high[0] !== 10'd5)
+            $fatal(1, "counter fixture 1021 to 1022 step");
+        bank_check_carry_invariants();
+        @(negedge clk); bank_chunks[0] = ~bank_chunks[0];
+        @(posedge clk); #1;
+        if (counter_fixture.completed_low[0] !== 10'd1023 ||
+            counter_fixture.completed_high[0] !== 10'd5 ||
+            counter_fixture.carry_at_wrap[0] !== 1'b1)
+            $fatal(1, "counter fixture 1022 to 1023 did not arm carry");
+        bank_check_carry_invariants();
+        @(negedge clk); bank_writer_active = 0; bank_chunks[0] = 1;
+        repeat (3) @(negedge clk);
+        if (counter_fixture.completed_low[0] !== 10'd1023 ||
+            counter_fixture.completed_high[0] !== 10'd5 ||
+            counter_fixture.carry_at_wrap[0] !== 1'b1)
+            $fatal(1, "counter fixture reset did not retain an armed carry");
+        bank_check_carry_invariants();
+        bank_writer_active = 1;
+        repeat (2) @(negedge clk);
+        @(negedge clk); bank_chunks[0] = ~bank_chunks[0];
+        @(posedge clk); #1;
+        if (counter_fixture.completed_low[0] !== 10'd0 ||
+            counter_fixture.completed_high[0] !== 10'd6 ||
+            counter_fixture.carry_at_wrap[0] !== 1'b0)
+            $fatal(1, "counter fixture consecutive 1023 to 0 carry");
+        bank_check_carry_invariants();
+        bank_check_count(0, 6144);
+
+        // The public read snapshot stays wholly old when its edge coincides
+        // with a low/high rollover; the live aggregate becomes wholly new.
+        counter_fixture.completed_low[1] = 10'd1023;
+        counter_fixture.completed_high[1] = 10'd7;
+        counter_fixture.carry_at_wrap[1] = 1'b1;
+        bank_check_carry_invariants();
+        @(negedge clk); bank_trans = 2; bank_address = 'h28;
+        @(posedge clk); @(negedge clk);
+        bank_trans = 0; bank_chunks[1] = ~bank_chunks[1];
+        @(posedge clk); #1;
+        if (counter_fixture.read_snapshot !== 20'd8191 ||
+            counter_fixture.completed_chunks[1] !== 20'd8192)
+            $fatal(1, "counter read snapshot tore during rollover");
+        @(negedge clk); while (!bank_ready) @(negedge clk);
+        if (bank_read !== 20'd8191)
+            $fatal(1, "counter rollover read did not publish old coherent value");
+        @(posedge clk); @(negedge clk);
+        bank_check_count(1, 8192);
+
+        // Explicit full-width wrap remains modulo 2^20 through the public port.
+        counter_fixture.completed_low[2] = 10'h3ff;
+        counter_fixture.completed_high[2] = 10'h3ff;
+        counter_fixture.carry_at_wrap[2] = 1'b1;
+        bank_check_carry_invariants();
         bank_chunks[2] = 1;
         repeat (2) @(negedge clk);
         bank_check_count(2, 0);
+
+        // Clear wins over an event at the armed low-half boundary and clears
+        // both halves plus the carry state.
         bank_writer_active = 0; bank_chunks = 0;
         repeat (3) @(negedge clk);
+        bank_writer_active = 1;
+        counter_fixture.completed_low[2] = 10'd1023;
+        counter_fixture.completed_high[2] = 10'd9;
+        counter_fixture.carry_at_wrap[2] = 1'b1;
+        bank_check_carry_invariants();
         bank_trans = 2; bank_write = 1; bank_address = 'h20;
-        @(posedge clk); @(negedge clk); bank_trans = 0; bank_write = 0; bank_data = 32'hdeadbeef;
+        @(posedge clk); @(negedge clk);
+        bank_trans = 0; bank_write = 0; bank_data = 32'hdeadbeef;
+        bank_chunks[2] = 1;
+        @(posedge clk); #1;
+        if (counter_fixture.completed_low[2] !== 10'd0 ||
+            counter_fixture.completed_high[2] !== 10'd0 ||
+            counter_fixture.carry_at_wrap[2] !== 1'b0)
+            $fatal(1, "counter clear boundary did not clear both halves and carry");
+        bank_check_carry_invariants();
+        @(negedge clk); bank_data = 0;
         while (!bank_ready) @(negedge clk);
-        @(posedge clk); @(negedge clk); bank_data = 0;
         bank_check_count(0, 0); bank_check_count(1, 0); bank_check_count(2, 0);
         bank_test_done = 1;
-        $display("COUNTER FIXTURE PASS: coherent concurrent snapshot, held response, independent increments, reset-edge suppression, modulo-20-bit wrap, explicit clear");
+        $display("COUNTER FIXTURE PASS: split carry boundary, consecutive rollover, coherent read, reset suppression, modulo-20-bit wrap, clear priority");
     end
 
     initial begin
