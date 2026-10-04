@@ -3,20 +3,89 @@
 // Small tests for semantics a two-state simulator cannot prove. Exhaustive and
 // golden workloads run in C++; historical SV benches are preserved in Git.
 module TB_FOUR_STATE;
-    wire med_done, dvp_done, main_done, ram_done, pending_done;
+    wire med_done, dvp_done, main_done, ram_done, pending_done, chunk_done;
     FOUR_STATE_MED med(med_done);
     FOUR_STATE_DVP dvp(dvp_done);
     FOUR_STATE_MAIN main_pins(main_done);
     FOUR_STATE_RAM ram(ram_done);
     FOUR_STATE_AHB_PENDING pending_control(pending_done);
+    FOUR_STATE_AHB_CHUNK chunk_control(chunk_done);
     initial begin
-        wait (med_done && dvp_done && main_done && ram_done && pending_done);
-        $display("PASS TB_FOUR_STATE: MED X/borders/invalid/reset, DVP CDC startup, MAIN Z, RAM reference, AHB pending control");
+        wait (med_done && dvp_done && main_done && ram_done && pending_done && chunk_done);
+        $display("PASS TB_FOUR_STATE: MED X/borders/invalid/reset, DVP CDC startup, MAIN Z, RAM reference, AHB pending/chunk control");
         $finish;
     end
     initial begin
         #100000;
         $fatal(1, "four-state suite timeout");
+    end
+endmodule
+
+// Compare the registered terminal selection with the former direct ternary.
+// Deposits isolate X/Z semantics; public native workloads prove reservations.
+module FOUR_STATE_AHB_CHUNK(output logic done = 0);
+    logic clk = 0, nrst = 1;
+    packed16_t word_in = '0;
+    ahb_master_if bus(), reset_bus();
+    // These values truncate to two and one in the stored 10-bit counter.
+    AHB_MEM32_PIPELINE #(.CHUNK_BYTES(2052)) dut(
+        .SYSCLK(clk), .nRST(nrst), .stop_request(1'b0), .word_in(word_in),
+        .ahb(bus), .interrupts_out(), .frame_end_out(), .drain_done());
+    AHB_MEM32_PIPELINE #(.CHUNK_BYTES(2050)) reset_one(
+        .SYSCLK(clk), .nRST(nrst), .stop_request(1'b0), .word_in(word_in),
+        .ahb(reset_bus), .interrupts_out(), .frame_end_out(), .drain_done());
+
+    function automatic logic [9:0] remaining_value(input integer index);
+        case (index)
+            0: remaining_value = 10'd0;
+            1: remaining_value = 10'd1;
+            2: remaining_value = 10'd2;
+            3: remaining_value = 10'd3;
+            4: remaining_value = 10'd4;
+            5: remaining_value = 10'd700;
+            6: remaining_value = 10'bxxxxxxxxx1;
+            7: remaining_value = 10'bxxxxxxxx10;
+            8: remaining_value = 10'bzzzzzzzzz1;
+            default: remaining_value = 10'bxxxxxxxx00;
+        endcase
+    endfunction
+
+    initial begin
+        bus.hreadyout = 0; bus.hresp = 0; bus.hrdata = 0;
+        reset_bus.hreadyout = 0; reset_bus.hresp = 0; reset_bus.hrdata = 0;
+        #0.1; nrst = 0; #0.1;
+        if (dut.chunk_remaining0 !== 10'd2 ||
+            {dut.chunk_one0, dut.chunk_one1, dut.chunk_one2} !== 3'b000 ||
+            {dut.chunk_two0, dut.chunk_two1, dut.chunk_two2} !== 3'b111 ||
+            reset_one.chunk_remaining0 !== 10'd1 ||
+            {reset_one.chunk_one0, reset_one.chunk_one1, reset_one.chunk_one2} !== 3'b111 ||
+            {reset_one.chunk_two0, reset_one.chunk_two1, reset_one.chunk_two2} !== 3'b000)
+            $fatal(1, "AHB chunk predicates differ from truncated reset count");
+        nrst = 1;
+        for (integer value = 0; value < 10; value++) begin
+            dut.chunk_remaining0 = remaining_value(value);
+            dut.chunk_remaining1 = remaining_value((value + 1) % 10);
+            dut.chunk_remaining2 = remaining_value((value + 2) % 10);
+            #0.1; clk = 1; #0.1; clk = 0; #0.1;
+            for (integer selector = 0; selector < 4; selector++) begin
+                case (selector)
+                    0: dut.dispatch_word.single = 1'b0;
+                    1: dut.dispatch_word.single = 1'b1;
+                    2: dut.dispatch_word.single = 1'bx;
+                    3: dut.dispatch_word.single = 1'bz;
+                endcase
+                #0.1;
+                if (dut.chunk_end0 !== (dut.dispatch_word.single ?
+                    dut.chunk_remaining0 == 10'd1 : dut.chunk_remaining0 == 10'd2) ||
+                    dut.chunk_end1 !== (dut.dispatch_word.single ?
+                    dut.chunk_remaining1 == 10'd1 : dut.chunk_remaining1 == 10'd2) ||
+                    dut.chunk_end2 !== (dut.dispatch_word.single ?
+                    dut.chunk_remaining2 == 10'd1 : dut.chunk_remaining2 == 10'd2))
+                    $fatal(1, "AHB chunk ternary mismatch value=%0d selector=%0d", value, selector);
+            end
+        end
+        $display("PASS AHB chunk predicates: truncated reset 1/2, 120 lane X/Z ternary comparisons");
+        done = 1;
     end
 endmodule
 
