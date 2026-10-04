@@ -126,3 +126,58 @@ fi
 grep -Fq 'RAM PRODUCER REFERENCE PASS:' "$output_dir/$top.vvp.stdout.log" || \
     script_die "$top did not report PASS; see $top.vvp.stdout.log"
 cat "$output_dir/$top.vvp.stdout.log"
+
+run_expected_failure() {
+    local variant=$1
+    local define_name=$2
+    local plusarg=$3
+    local expected_diagnostic=$4
+    local body_path="$output_dir/$top.$variant.body.v"
+    local flat_path="$output_dir/$top.$variant.flat.v"
+    local vvp_path="$output_dir/$top.$variant.vvp"
+    local log_path="$output_dir/$top.$variant.expected_failure.log"
+
+    script_log "sv2v $top negative=$variant"
+    if ! "$sv2v_bin" -D RAM_PRODUCER_SIM_CHECKS -D "$define_name" \
+        --exclude=SeverityTask --top="$top" \
+        "${sources[@]}" > "$body_path" \
+        2> "$output_dir/$top.$variant.sv2v.stderr.log"; then
+        script_die "sv2v failed for negative control $variant"
+    fi
+    [[ -s "$body_path" ]] || script_die "sv2v produced no RTL for negative control $variant"
+    for monitor in \
+        'requires cadence_reload_short >= 7' \
+        'cadence_due/countdown invariant failed' \
+        'tick collided with an owned RAM token'; do
+        grep -Fq "$monitor" "$body_path" || \
+            script_die "sv2v output omitted simulation monitor for negative control $variant: $monitor"
+    done
+
+    {
+        printf '%s\n' '`timescale 1ns/1ps'
+        cat "$body_path"
+    } > "$flat_path"
+
+    if ! "$iverilog_bin" -g2012 -DRAM_PRODUCER_SIM_CHECKS -D"$define_name" \
+        -s "$top" -o "$vvp_path" "$flat_path" "$ram_model" \
+        > "$output_dir/$top.$variant.iverilog.stdout.log" \
+        2> "$output_dir/$top.$variant.iverilog.stderr.log"; then
+        script_die "iverilog failed for negative control $variant"
+    fi
+    if "$vvp_bin" "$vvp_path" "+$plusarg" > "$log_path" 2>&1; then
+        script_die "negative control $variant unexpectedly passed"
+    fi
+    grep -Fq "$expected_diagnostic" "$log_path" || \
+        script_die "negative control $variant failed without expected diagnostic '$expected_diagnostic'; see $log_path"
+    printf 'RAM PRODUCER NEGATIVE CONTROL PASS: %s\n' "$variant"
+}
+
+run_expected_failure \
+    output_latency RAM_PRODUCER_NEG_LATENCY NEG_LATENCY \
+    'public producer output differs from the independent four-edge reference'
+run_expected_failure \
+    invalid_slot_bypass RAM_PRODUCER_NEG_BYPASS_INVALID NEG_BYPASS_INVALID \
+    'E3 did not capture the owned RAM record and local flags'
+run_expected_failure \
+    unsupported_cadence RAM_PRODUCER_NEG_UNSUPPORTED_CADENCE NEG_UNSUPPORTED_CADENCE \
+    'RAM_TEST_PRODUCER requires cadence_reload_short >= 7'

@@ -95,10 +95,7 @@ module TB_RAM_TEST_PRODUCER;
     logic [33:0] align_new_record;
     logic [15:0] align_terminal;
 
-    packed16_t forced_bad_packet;
     packed16_t previous_public_sample;
-    packed16_t delayed_observation;
-    integer latency_mismatch_seen;
     integer loop_index;
     integer slot_index;
     integer raw_frame_value;
@@ -247,12 +244,72 @@ module TB_RAM_TEST_PRODUCER;
         end
     endtask
 
+    task automatic seed_public_counters(
+        input logic [29:0] produced_value,
+        input logic [15:0] frame0_value,
+        input logic [15:0] frame1_value,
+        input logic [15:0] frame2_value
+    );
+        begin
+            if (dut.token_stage !== 3'd0 || dut.ram_read !== 1'b0 ||
+                dut.ram_write !== 1'b0 || word_out.valid !== 1'b0 ||
+                expected_due_valid !== 5'b00000)
+                fail("counter-wrap fixture was not applied at an idle drained boundary");
+            dut.produced_words_count = produced_value;
+            dut.frame_count[0] = frame0_value;
+            dut.frame_count[1] = frame1_value;
+            dut.frame_count[2] = frame2_value;
+            ref_produced_count = produced_value;
+            ref_frame_count[0] = frame0_value;
+            ref_frame_count[1] = frame1_value;
+            ref_frame_count[2] = frame2_value;
+        end
+    endtask
+
+    task automatic seed_burst_cycle(
+        input logic [21:0] cycle_value,
+        input logic active_value
+    );
+        begin
+            if (dut.token_stage !== 3'd0 || dut.ram_read !== 1'b0 ||
+                dut.ram_write !== 1'b0 || word_out.valid !== 1'b0 ||
+                expected_due_valid !== 5'b00000)
+                fail("burst-wrap fixture was not applied at an idle drained boundary");
+            dut.burst_cycle = cycle_value;
+            dut.burst_active = active_value;
+            ref_burst_cycle = cycle_value;
+            ref_burst_active = active_value;
+        end
+    endtask
+
     task automatic run_cycles(input integer cycle_count);
         begin
             for (integer cycle = 0; cycle < cycle_count; cycle = cycle + 1) begin
                 @(posedge SYSCLK);
                 #2;
             end
+        end
+    endtask
+
+    task automatic run_finite_epoch(
+        input logic [7:0] chunk_limit,
+        input logic skew_value
+    );
+        logic [31:0] expected_total;
+        begin
+            begin_epoch(16'd7, 8'd0, 8'd1, skew_value, chunk_limit,
+                        16'hffff, 16'hffff, 16'hffff,
+                        22'h3fffff, 22'h3fffff);
+            run_cycles(48000);
+            expected_total = 32'd2100 * chunk_limit;
+            if (produced_words !== expected_total || dut.slot_done !== 3'b111 ||
+                ref_slot_done[0] != 1 || ref_slot_done[1] != 1 ||
+                ref_slot_done[2] != 1)
+                fail("finite 1/2-chunk epoch did not exhaust all streams exactly");
+            run_cycles(32);
+            if (produced_words !== expected_total || word_out.valid !== 1'b0 ||
+                expected_due_valid !== 5'b00000 || dut.token_stage !== 3'd0)
+                fail("finite exhausted streams emitted output after their final chunk");
         end
     endtask
 
@@ -303,7 +360,6 @@ module TB_RAM_TEST_PRODUCER;
         sim_cycle = sim_cycle + 1;
         expected_now = '0;
         expected_due_now = '0;
-        delayed_observation = previous_public_sample;
         expected_slot = sim_cycle % 5;
 
         if (!nRST) begin
@@ -493,19 +549,25 @@ module TB_RAM_TEST_PRODUCER;
             frame_count2 !== ref_frame_count[2])
             fail("public emitted counters differ from the independent output queue");
 
-        if (expected_due_now.valid &&
-            output_differs(delayed_observation, expected_due_now))
-            latency_mismatch_seen = 1;
         previous_public_sample = word_out;
     end
 
     integer reset_phase;
     initial begin
         sim_cycle = 0;
-        latency_mismatch_seen = 0;
         previous_public_sample = '0;
         align_active = 0;
         repeat (3) @(posedge SYSCLK);
+
+`ifdef RAM_PRODUCER_NEG_UNSUPPORTED_CADENCE
+        if ($test$plusargs("NEG_UNSUPPORTED_CADENCE")) begin
+            @(negedge SYSCLK);
+            cadence_reload_short = 16'd6;
+            nRST = 1'b1;
+            repeat (4) @(posedge SYSCLK);
+            fail("unsupported cadence negative control did not reject cadence_reload_short 6");
+        end
+`endif
 
         // Poison is deliberately present before the first access. Invalid slots
         // must emit from zero records, then become valid only after E5 writeback.
@@ -540,6 +602,34 @@ module TB_RAM_TEST_PRODUCER;
         seed_slot(0, 16'hffff, 8'd9, 10'd5);
         run_cycles(60);
 
+        // Seed only at an idle epoch boundary to exercise the public 30-bit
+        // produced-word counter and all three 16-bit frame counters wrapping.
+        begin_epoch(16'd7, 8'd0, 8'd1, 1'b0, 8'd0,
+                    16'd12, 16'd14, 16'd16,
+                    22'h3fffff, 22'h3fffff);
+        seed_slot(0, 16'd12, 8'd0, 10'd10);
+        seed_slot(1, 16'd14, 8'd0, 10'd10);
+        seed_slot(2, 16'd16, 8'd0, 10'd10);
+        seed_public_counters(30'h3ffffffe, 16'hffff, 16'hffff, 16'hffff);
+        run_cycles(22);
+        if (produced_words !== 32'd1 || frame_count0 !== 16'd0 ||
+            frame_count1 !== 16'd0 || frame_count2 !== 16'd0)
+            fail("produced-word or per-stream frame counters did not wrap at their declared widths");
+
+        // A short high-end terminal exercises burst-cycle rollover without
+        // waiting for the full 22-bit counter range.
+        begin_epoch(16'd7, 8'd0, 8'd1, 1'b0, 8'd0,
+                    16'd699, 16'd699, 16'd699,
+                    22'h3ffffe, 22'h3ffffd);
+        seed_burst_cycle(22'h3ffffd, 1'b1);
+        run_cycles(1);
+        if (dut.burst_cycle !== 22'h3ffffe || dut.burst_active !== 1'b0)
+            fail("burst active terminal did not enter the final declared window cycle");
+        run_cycles(1);
+        if (dut.burst_cycle !== 22'd0 || dut.burst_active !== 1'b1)
+            fail("burst-cycle counter did not wrap at the declared window terminal");
+        run_cycles(80);
+
         // Seed the last word of chunk 31 and chunk 255. The output is checked
         // from the pre-update record; RAM contents are checked only after E5.
         begin_epoch(16'd7, 8'd0, 8'd1, 1'b0, 8'd0,
@@ -563,17 +653,37 @@ module TB_RAM_TEST_PRODUCER;
         if (dut.slot_done[0] !== 1'b1 || ref_slot_done[0] !== 1)
             fail("finite 255th chunk did not stop stream zero after E5");
 
-        // Full 255-chunk balanced epoch proves finite-cache arithmetic and
-        // fairness without hierarchy-derived expectations.
-        begin_epoch(16'd7, 8'd0, 8'd1, 1'b0, 8'd255,
-                    16'd65535, 16'd65535, 16'd65535,
-                    22'h3fffff, 22'h3fffff);
+        // Short finite limits exercise both schedule modes and prove that no
+        // stream emits after its last chunk has drained through E5.
+        run_finite_epoch(8'd1, 1'b0);
+        run_finite_epoch(8'd2, 1'b0);
+        run_finite_epoch(8'd1, 1'b1);
+        run_finite_epoch(8'd2, 1'b1);
+
         if ($test$plusargs("SKIP_FULL255")) begin
-            $display("RAM PRODUCER LIMITATION: full finite-255 epoch skipped by +SKIP_FULL255");
+            $display("RAM PRODUCER LIMITATION: full finite-255 epochs skipped by +SKIP_FULL255");
         end else begin
+            // Full balanced and skewed epochs prove finite-cache arithmetic
+            // and schedule fairness with strict independent output checking.
+            begin_epoch(16'd7, 8'd0, 8'd1, 1'b0, 8'd255,
+                        16'd65535, 16'd65535, 16'd65535,
+                        22'h3fffff, 22'h3fffff);
             run_cycles(4300000);
-            if (ref_produced_count < 30'd535500 || dut.slot_done !== 3'b111)
-                fail("full finite 255-chunk epoch did not complete all lanes");
+            if (ref_produced_count !== 30'd535500 ||
+                produced_words !== 32'd535500 || dut.slot_done !== 3'b111)
+                fail("full balanced finite 255-chunk epoch did not complete all lanes");
+
+            begin_epoch(16'd7, 8'd0, 8'd1, 1'b1, 8'd255,
+                        16'd65535, 16'd65535, 16'd65535,
+                        22'h3fffff, 22'h3fffff);
+            run_cycles(5720000);
+            if (ref_produced_count !== 30'd535500 ||
+                produced_words !== 32'd535500 || dut.slot_done !== 3'b111)
+                fail("full skewed finite 255-chunk epoch did not complete exactly");
+            run_cycles(32);
+            if (produced_words !== 32'd535500 || word_out.valid !== 1'b0 ||
+                expected_due_valid !== 5'b00000 || dut.token_stage !== 3'd0)
+                fail("full skewed exhausted streams emitted output after drain");
         end
 
         // Reset each E0..E5 ownership phase. E4 specifically verifies that
@@ -582,24 +692,36 @@ module TB_RAM_TEST_PRODUCER;
             cancel_at_pipeline_phase(reset_phase);
 
         $display("RAM PRODUCER POSITIVE CASES PASS: cadence/fraction/burst, x36 latency, poison, finite limit, wraps and reset cancellation");
-        if (!latency_mismatch_seen)
-            fail("one-cycle-late observation comparator check was not exercised");
-        // This checks the same oracle predicate with the previous cycle's
-        // public output sample; it does not mutate the DUT pipeline.
-        expected_now = '0;
-        expected_now.sel = 2'd0;
-        expected_now.valid = 1'b1;
-        expected_now.d = 16'hD000;
-        forced_bad_packet = previous_public_sample;
-        if (!output_differs(forced_bad_packet, expected_now))
-            fail("one-cycle-late empty observation was accepted by the comparator");
-        $display("RAM PRODUCER ORACLE SELF-TEST PASS: prior public sample rejected at due edge");
-        $display("RAM PRODUCER REFERENCE PASS: independent reference scenarios and oracle self-test");
+        $display("RAM PRODUCER REFERENCE PASS: independent reference scenarios");
         $finish(0);
     end
 
+`ifdef RAM_PRODUCER_NEG_LATENCY
     initial begin
-        #100000000;
+        if ($test$plusargs("NEG_LATENCY")) begin
+            wait (nRST && dut.token_stage == 3'd4 && dut.token_emit);
+            @(negedge SYSCLK);
+            force dut.word_out = previous_public_sample;
+            $display("RAM PRODUCER NEGATIVE INJECT: public output held at the previous cycle");
+        end
+    end
+`endif
+
+`ifdef RAM_PRODUCER_NEG_BYPASS_INVALID
+    initial begin
+        if ($test$plusargs("NEG_BYPASS_INVALID")) begin
+            wait (nRST && dut.token_stage == 3'd3 && dut.token_invalid === 1'b1);
+            force dut.token_invalid = 1'b0;
+            $display("RAM PRODUCER NEGATIVE INJECT: invalid-slot protection bypassed");
+            @(posedge SYSCLK);
+            #0.2;
+            release dut.token_invalid;
+        end
+    end
+`endif
+
+    initial begin
+        #300000000;
         fail("RAM producer unit test timeout");
     end
 endmodule
