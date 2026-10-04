@@ -78,17 +78,23 @@ run_bench() {
     local bench_file=$2
     local pass_marker=$3
     local flat_path="$output_dir/$top.flat.v"
+    local flat_body_path="$output_dir/$top.body.v"
     local vvp_path="$output_dir/$top.vvp"
     local bench_sources=("${sources[@]}" "$sim_dir/$bench_file")
 
     script_require_file "$sim_dir/$bench_file"
     script_log "sv2v $top"
     if ! "$sv2v_bin" --exclude=SeverityTask --top="$top" \
-        "${bench_sources[@]}" > "$flat_path" \
+        "${bench_sources[@]}" > "$flat_body_path" \
         2> "$output_dir/$top.sv2v.stderr.log"; then
         script_die "sv2v failed; see $top.sv2v.stderr.log"
     fi
-    [[ -s "$flat_path" ]] || script_die "sv2v produced no $top RTL"
+    [[ -s "$flat_body_path" ]] || script_die "sv2v produced no $top RTL"
+    # sv2v strips the source timescale; preserve fractional settle delays.
+    {
+        printf '%s\n' '`timescale 1ns/1ps'
+        cat "$flat_body_path"
+    } > "$flat_path"
 
     if ! "$iverilog_bin" -g2012 -s "$top" -o "$vvp_path" "$flat_path" \
         > "$output_dir/$top.iverilog.stdout.log" \

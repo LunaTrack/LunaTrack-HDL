@@ -34,12 +34,14 @@ module HEADLESS_MAIN(
     ahb_master_if ahb();
     packed16_t word_in;
     logic [2:0] chunk_events, frame_events;
-    logic capture_nrst, writer_nrst, stop_request, capture_running, drain_done;
+    logic capture_nrst, producer_nrst, writer_nrst, stop_request, capture_running, drain_done;
+    logic producer_config_settled;
+    logic producer_admission_nrst;
     logic [1:0] capture_state;
     logic [15:0] cadence_reload_short;
     logic [7:0] rate_remainder, rate_denominator;
     logic stream_skew;
-    logic [15:0] frame_words0, frame_words1, frame_words2;
+    logic [15:0] frame_last0, frame_last1, frame_last2;
     logic [21:0] burst_window_last, burst_active_last;
     logic [7:0] max_chunks;
     logic [31:0] produced_words;
@@ -67,6 +69,17 @@ module HEADLESS_MAIN(
         .capture_state(capture_state)
     );
 
+    // Capture reset asserts immediately for STOP. Start release waits until
+    // any accepted configuration write has applied and producer-side cached
+    // predicates have sampled the new settings for one SYSCLK edge.
+    always_ff @(posedge sys_clock or negedge capture_nrst) begin
+        if (!capture_nrst)
+            producer_admission_nrst <= 1'b0;
+        else if (!producer_admission_nrst && producer_config_settled)
+            producer_admission_nrst <= 1'b1;
+    end
+    assign producer_nrst = capture_nrst && producer_admission_nrst;
+
     MEM_AHB_DIAGNOSTIC_SLAVE diagnostic(
         .SYSCLK(sys_clock), .nRST(resetn), .HTRANS(mem_ahb_htrans),
         .HREADY(mem_ahb_hready), .HWRITE(mem_ahb_hwrite),
@@ -75,19 +88,20 @@ module HEADLESS_MAIN(
         .capture_stopped(capture_stopped_in), .writer_resetn(writer_nrst),
         .chunk_events(chunk_events), .produced_words(produced_words),
         .frame_count0(frame_count0), .frame_count1(frame_count1), .frame_count2(frame_count2),
+        .producer_config_settled(producer_config_settled),
         .cadence_reload_short(cadence_reload_short), .rate_remainder(rate_remainder),
         .rate_denominator(rate_denominator), .stream_skew(stream_skew),
-        .frame_words0(frame_words0), .frame_words1(frame_words1), .frame_words2(frame_words2),
+        .frame_last0(frame_last0), .frame_last1(frame_last1), .frame_last2(frame_last2),
         .burst_window_last(burst_window_last), .burst_active_last(burst_active_last),
         .max_chunks(max_chunks), .HREADYOUT(mem_ahb_hreadyout),
         .HRESP(mem_ahb_hresp), .HRDATA(mem_ahb_hrdata)
     );
 
     LFSR_TEST_PRODUCER producer(
-        .SYSCLK(sys_clock), .nRST(capture_nrst),
+        .SYSCLK(sys_clock), .nRST(producer_nrst),
         .cadence_reload_short(cadence_reload_short), .rate_remainder(rate_remainder),
         .rate_denominator(rate_denominator), .stream_skew(stream_skew),
-        .frame_words0(frame_words0), .frame_words1(frame_words1), .frame_words2(frame_words2),
+        .frame_last0(frame_last0), .frame_last1(frame_last1), .frame_last2(frame_last2),
         .burst_window_last(burst_window_last), .burst_active_last(burst_active_last),
         .max_chunks(max_chunks), .word_out(word_in), .produced_words(produced_words),
         .frame_count0(frame_count0), .frame_count1(frame_count1), .frame_count2(frame_count2)

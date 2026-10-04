@@ -6,9 +6,9 @@ module LFSR_TEST_PRODUCER(
     input logic [7:0] rate_remainder,
     input logic [7:0] rate_denominator,
     input logic stream_skew,
-    input logic [15:0] frame_words0,
-    input logic [15:0] frame_words1,
-    input logic [15:0] frame_words2,
+    input logic [15:0] frame_last0,
+    input logic [15:0] frame_last1,
+    input logic [15:0] frame_last2,
     input logic [21:0] burst_window_last,
     input logic [21:0] burst_active_last,
     // Finite test epochs are bounded to 255 chunks.  Continuous 300-second
@@ -70,9 +70,9 @@ module LFSR_TEST_PRODUCER(
     assign local_fire0 = tick && grant0 && allow_chunk[0];
     assign local_fire1 = tick && grant1 && allow_chunk[1];
     assign local_fire2 = tick && grant2 && allow_chunk[2];
-    assign local_frame_end0 = frame_word[0] == frame_words0 - 1'b1;
-    assign local_frame_end1 = frame_word[1] == frame_words1 - 1'b1;
-    assign local_frame_end2 = frame_word[2] == frame_words2 - 1'b1;
+    assign local_frame_end0 = frame_word[0] == frame_last0;
+    assign local_frame_end1 = frame_word[1] == frame_last1;
+    assign local_frame_end2 = frame_word[2] == frame_last2;
 
     // Configuration is writable only while capture reset is held. Cache the
     // two burst predicates on every stopped SYSCLK so a write made during STOP

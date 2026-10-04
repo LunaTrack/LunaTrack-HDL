@@ -26,6 +26,12 @@ programming its binary. The actual headless SYSCLK must meet 160 MHz. The
 production image additionally requires all three camera PCLK constraints.
 Do not replace the production `logic/board.bin` with a headless candidate.
 
+The headless and producer simulation runners restore `1ns/1ps` after sv2v,
+which removes source timescale directives. The integrated bench checks that
+its `#0.2` settling delay advances time and that SYSCLK has a 6.25 ns period.
+A missing timebase must fail the test rather than silently rounding delays or
+sampling registers before nonblocking updates.
+
 The default suite runs mandatory 38 and 40 Mbps payload profiles for 300 seconds
 each with balanced and 2:1:1 stream distributions. It also exercises 50 fps
 bursts with 60 Mbps production and idle periods averaging 38 Mbps, exploratory
@@ -47,37 +53,54 @@ suite; software CRC is never used to conceal peripheral qualification failures.
 
 ## Diagnostic ABI
 
-The test-only slave is at `0x60000000`, with signature `0x484C0002` at offset
+The test-only slave is at `0x60000000`, with signature `0x484C0003` at offset
 `0x08`. Registers are aligned 32-bit accesses. Configuration writes are accepted
 only in STOPPED after the GPIO completion handshake. Rejected writes increment
 the diagnostic rejection counter. AG32 filters unaligned MCU accesses before
 they reach this slave; RTL decodes the word index `HADDR[7:2]` and does not
 duplicate alignment or transfer-size checks.
 
-Diagnostic reads decode only the word offset `HADDR[7:2]`, register the bank
-selection at address acceptance, and insert two AHB wait states
-before returning the registered value. The first stage selects and snapshots
-the stored register value; the second publishes it without reconstruction.
-Writes also insert two wait states, capturing raw HWDATA in the shared
-transaction buffer before updating the selected configuration register. A write commits
-or increments the rejection counter only on its response edge with aggregate
-`HREADY` HIGH; STOPPED permission is checked on that edge. The internal stages
-advance while their own `HREADYOUT` is LOW, and the following transfer is accepted
-only when aggregate `HREADY` returns HIGH. This slave remains exclusive to the
-headless image.
+Diagnostic accesses capture the word offset `HADDR[7:2]` and decode it on the
+following local stage. Reads insert three AHB wait states: decode, simultaneous
+snapshots of the narrow and wide register banks, and registered result
+publication. Both banks sample on the same edge, so a dynamic 32-bit value is
+never assembled from samples taken on different cycles. Read data remains
+stable through an external response stall.
+
+Writes insert two wait states and capture raw HWDATA in the shared 32-bit
+transaction buffer. On the true response edge with aggregate `HREADY` HIGH,
+the slave records the live STOPPED permission and retires the response once.
+The selected configuration register or rejection counter changes on the next
+SYSCLK edge, using a local application pulse. A following address may be
+accepted on the response edge; its decode and write-data capture cannot replace
+the preceding command before application. A following read snapshots after
+application and therefore sees the new value. Reset aborts pending application.
+Internal stages advance while their own registered `HREADYOUT` is LOW; address
+acceptance and response retirement still require aggregate `HREADY` HIGH.
+
+A headless-only producer reset admission register keeps the synthetic source
+in reset through pending configuration application and one cache-refresh
+cycle. It releases synchronously after settlement and asserts asynchronously
+on capture STOP. This protects configuration followed immediately by START,
+including response/START coincidence. The shared lifecycle and production
+writer reset paths are unchanged. This slave remains exclusive to headless.
 
 The AG32 SoC forwards selected FPGA accesses through active HTRANS; this test
 slave deliberately ignores upper HADDR bits and aliases offsets modulo 256
 bytes (for example 0x10 and 0x110). IDLE/BUSY phases do not accept an access.
 No new select input or package pin is added.
 
-ABI v2 moves preload encoding to the MCU. The cadence register stores
+ABI v3 retains the MCU preload encoding introduced in v2. The cadence register stores
 `max(period_cycles, 1) - 1`; the two burst registers store
 `(cycles - 1) & 0x3FFFFF`. Reads return these stored values directly. Raw periods
 zero and one both mean one-cycle cadence and share reload zero; a zero burst
 value becomes the existing all-ones sentinel. MCU configuration validates the
 raw ranges before writing, and the ISR deadline uses `cadence_reload + 1`.
-The signature prevents using firmware with the previous raw-value register ABI.
+Frame registers now store `(halfword_count - 1) & 0xFFFF`, removing per-lane
+subtraction from the source's frame-boundary comparison. MCU profiles still
+validate raw frame lengths from 700 through 65535 and pass raw lengths to the
+independent observer. Reads return stored terminal values. The signature
+rejects firmware/images using either previous register ABI.
 
 | Offset | Register |
 | --- | --- |
@@ -87,7 +110,7 @@ The signature prevents using firmware with the previous raw-value register ABI.
 | 0x0C | Free-running SYSCLK counter |
 | 0x10 / 0x14 / 0x18 | Cadence reload, fractional remainder, denominator |
 | 0x1C | Stream distribution: balanced=0, 2:1:1=1 |
-| 0x20 / 0x24 / 0x28 | Frame length in halfwords, streams 0–2 |
+| 0x20 / 0x24 / 0x28 | Frame terminal halfword index, streams 0–2 |
 | 0x2C / 0x30 | Burst window and active terminal counts |
 | 0x34 | Per-stream finite chunk limit; zero means continuous |
 | 0x38 / 0x3C | Reserved, reads zero / rejected configuration writes |

@@ -9,6 +9,9 @@ module TB_LFSR_TIMING_CONTROLS;
     logic [15:0] frame_words0 = 16'd15833;
     logic [15:0] frame_words1 = 16'd15833;
     logic [15:0] frame_words2 = 16'd15833;
+    wire [15:0] frame_last0 = frame_words0 - 16'd1;
+    wire [15:0] frame_last1 = frame_words1 - 16'd1;
+    wire [15:0] frame_last2 = frame_words2 - 16'd1;
     logic [21:0] burst_window_cycles = 22'd0;
     logic [21:0] burst_active_cycles = 22'd0;
     wire [15:0] cadence_reload_short =
@@ -28,9 +31,9 @@ module TB_LFSR_TIMING_CONTROLS;
         .rate_remainder(rate_remainder),
         .rate_denominator(rate_denominator),
         .stream_skew(stream_skew),
-        .frame_words0(frame_words0),
-        .frame_words1(frame_words1),
-        .frame_words2(frame_words2),
+        .frame_last0(frame_last0),
+        .frame_last1(frame_last1),
+        .frame_last2(frame_last2),
         .burst_window_last(burst_window_last),
         .burst_active_last(burst_active_last),
         .max_chunks(max_chunks),

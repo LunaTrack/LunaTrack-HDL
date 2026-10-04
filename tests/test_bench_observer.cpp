@@ -18,6 +18,11 @@ static_assert(HeadlessDiagnostics::encode_cadence_reload(65535U) == 65534U);
 static_assert(HeadlessDiagnostics::encode_burst_last(0U) == 0x3FFFFFU);
 static_assert(HeadlessDiagnostics::encode_burst_last(1U) == 0U);
 static_assert(HeadlessDiagnostics::encode_burst_last(0x3FFFFFU) == 0x3FFFFEU);
+static_assert(HeadlessDiagnostics::encode_frame_last(0U) == 0xFFFFU);
+static_assert(HeadlessDiagnostics::encode_frame_last(1U) == 0U);
+static_assert(HeadlessDiagnostics::encode_frame_last(700U) == 699U);
+static_assert(HeadlessDiagnostics::encode_frame_last(65535U) == 65534U);
+static_assert(HeadlessDiagnostics::encode_frame_last(65536U) == 65535U);
 
 namespace {
 
@@ -102,6 +107,8 @@ int main() {
     registers[HeadlessDiagnostics::SIGNATURE / 4U] = 0x484C0001U;
     assert(!diagnostics.valid());
     registers[HeadlessDiagnostics::SIGNATURE / 4U] = 0x484C0002U;
+    assert(!diagnostics.valid());
+    registers[HeadlessDiagnostics::SIGNATURE / 4U] = 0x484C0003U;
     assert(diagnostics.valid());
     registers[HeadlessDiagnostics::CYCLE / 4U] = 0x01000005U;
     for (unsigned int stream = 0U; stream < 3U; ++stream) {

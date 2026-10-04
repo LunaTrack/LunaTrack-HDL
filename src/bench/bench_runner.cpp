@@ -309,9 +309,10 @@ bool TransportBenchRunner::configure(
         HeadlessDiagnostics::STREAM_SKEW,
         config.stream_skew ? 1U : 0U
     );
-    diagnostics_.write(HeadlessDiagnostics::FRAME_WORDS0, frame_words);
-    diagnostics_.write(HeadlessDiagnostics::FRAME_WORDS1, frame_words);
-    diagnostics_.write(HeadlessDiagnostics::FRAME_WORDS2, frame_words);
+    const std::uint32_t frame_last = HeadlessDiagnostics::encode_frame_last(frame_words);
+    diagnostics_.write(HeadlessDiagnostics::FRAME_LAST0, frame_last);
+    diagnostics_.write(HeadlessDiagnostics::FRAME_LAST1, frame_last);
+    diagnostics_.write(HeadlessDiagnostics::FRAME_LAST2, frame_last);
     const std::uint32_t burst_window = config.burst ?
         SYS_GetPLLFreq() / 50U : 0U;
     if (burst_window > 0x3FFFFFU) return false;

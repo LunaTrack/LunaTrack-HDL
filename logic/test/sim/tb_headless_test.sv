@@ -26,9 +26,7 @@ module TB_HEADLESS_TEST;
     logic [2:0] previous_chunks = 0, previous_frames = 0;
     logic [15:0] memory [0:31499];
     integer restarts = 0;
-    packed16_t prior_raw_word;
-    logic capture_nrst_before_edge;
-    logic prior_raw_word_valid;
+    logic producer_nrst_before_edge;
 
     HEADLESS_MAIN dut(
         .sys_clock(clk), .resetn(resetn), .cam_stabilized(capture), .xclk_period(32'd8),
@@ -70,9 +68,9 @@ module TB_HEADLESS_TEST;
         end
     endtask
 
-    // Test software independently encodes ABI2's registered control values:
-    // cadence cycles become max(cycles, 1) - 1, while burst counts use a
-    // modulo-22-bit terminal. Reads return these encoded values directly.
+    // Test software independently encodes ABI3's registered control values:
+    // cadence cycles become max(cycles, 1) - 1, burst counts use a modulo-
+    // 22-bit terminal, and frame lengths use a modulo-16-bit terminal.
     function automatic logic [31:0] encode_mmio_value(
         input integer byte_offset,
         input logic [31:0] raw_value
@@ -81,6 +79,8 @@ module TB_HEADLESS_TEST;
             case (byte_offset & 8'hFF)
                 8'h10: encode_mmio_value = raw_value[15:0] == 0 ? 32'd0 :
                     {16'd0, raw_value[15:0] - 16'd1};
+                8'h20, 8'h24, 8'h28:
+                    encode_mmio_value = {16'd0, raw_value[15:0] - 16'd1};
                 8'h2C, 8'h30: encode_mmio_value =
                     {10'd0, raw_value[21:0] - 22'd1};
                 default: encode_mmio_value = raw_value;
@@ -122,12 +122,11 @@ module TB_HEADLESS_TEST;
         end
     end
 
-    // Capture reset can release on a SYSCLK edge.  Record whether it was
-    // already released before the following producer clock edge, so the
-    // registered-bundle assertion does not treat reset release as a source
-    // sample.
+    // Producer admission releases on a SYSCLK edge after configuration
+    // settles. Record its pre-edge state for the registered-bundle check.
     always @(negedge clk)
-        capture_nrst_before_edge = dut.capture_nrst;
+        producer_nrst_before_edge = dut.producer_nrst;
+
 
     // The producer now has a deliberate one-SYSCLK boundary register.  It must
     // forward the preceding source bundle after reset is released and clear a
@@ -137,17 +136,14 @@ module TB_HEADLESS_TEST;
         packed16_t current_raw_word;
         current_raw_word = dut.producer.raw_word;
         #0.2;
-        if (!dut.capture_nrst) begin
+        if (!dut.producer_nrst) begin
             if (dut.producer.word_out[3])
                 $fatal(1, "queued producer word survived capture reset");
-            prior_raw_word_valid = 1'b0;
         end else begin
-            if (capture_nrst_before_edge && prior_raw_word_valid &&
-                dut.producer.word_out !== prior_raw_word)
-                $fatal(1, "producer boundary mismatch raw=%h output=%h", prior_raw_word,
+            if (producer_nrst_before_edge &&
+                dut.producer.word_out !== current_raw_word)
+                $fatal(1, "producer boundary mismatch raw=%h output=%h", current_raw_word,
                    dut.producer.word_out);
-            prior_raw_word = current_raw_word;
-            prior_raw_word_valid = capture_nrst_before_edge;
         end
     end
 
@@ -168,7 +164,7 @@ module TB_HEADLESS_TEST;
                     if (written[stream] != completed[stream] * 700)
                         $fatal(1, "chunk published before last SRAM write");
                     if (frames[stream] !== ((completed[stream] * 700 / frame_words[stream]) % 2))
-                        $fatal(1, "frame snapshot mismatch stream=%0d chunk=%0d", stream, completed[stream]);
+                        $fatal(1, "frame snapshot mismatch stream=%0d chunk=%0d frames=%0d expected=%0d frame_words=%0d", stream, completed[stream], frames[stream], ((completed[stream] * 700 / frame_words[stream]) % 2), frame_words[stream]);
                 end else if (frames[stream] != previous_frames[stream]) begin
                     $fatal(1, "frame snapshot changed without chunk completion");
                 end
@@ -186,7 +182,7 @@ module TB_HEADLESS_TEST;
             @(negedge clk); mem_trans = 0; mem_write = 0;
             mem_data = encode_mmio_value(offset, value);
             while (!mem_ready) @(negedge clk);
-            @(posedge clk); #0.2; // Buffered write commits on aggregate HREADY.
+            @(posedge clk); #0.2; // Write ACK; the following edge applies it locally.
             @(negedge clk); mem_data = 0;
         end
     endtask
@@ -202,7 +198,7 @@ module TB_HEADLESS_TEST;
             while (!mem_ready && stalls < 10) begin
                 @(negedge clk); stalls = stalls + 1;
             end
-            if (!mem_ready || stalls != 2) $fatal(1, "diagnostic read wait states stalls=%d", stalls);
+            if (!mem_ready || stalls != 3) $fatal(1, "diagnostic read wait states stalls=%d", stalls);
             value = mem_read;
         end
     endtask
@@ -223,20 +219,19 @@ module TB_HEADLESS_TEST;
     task automatic check_read_write_pipeline;
         begin
             // Hold the following write address while the read owns HREADYOUT
-            // low. It must be accepted only after the read returns its
+            // low. It must be accepted only after the read publishes its
             // captured signature, then capture its own data in stage one.
             while (!mem_ready) @(negedge clk);
             @(negedge clk); mem_trans = 2'b10; mem_write = 0; mem_address = 32'h60000008;
-            @(posedge clk); #0.2;
-            @(negedge clk);
+            @(posedge clk); @(negedge clk);
             if (mem_ready) $fatal(1, "diagnostic read did not stall");
             mem_trans = 2'b10; mem_write = 1; mem_address = 32'h60000010;
-            @(posedge clk); #0.2;
-            @(negedge clk);
+            @(posedge clk); @(negedge clk);
             if (mem_ready) $fatal(1, "diagnostic read did not retain its second wait state");
-            @(posedge clk); #0.2;
-            @(negedge clk);
-            if (!mem_ready || mem_read !== 32'h484C0002)
+            @(posedge clk); @(negedge clk);
+            if (mem_ready) $fatal(1, "diagnostic read did not retain its third wait state");
+            @(posedge clk); @(negedge clk);
+            if (!mem_ready || mem_read !== 32'h484C0003)
                 $fatal(1, "stalled read used following write address");
             @(posedge clk); #0.2; // Accept the held write address.
             @(negedge clk); mem_trans = 0; mem_write = 0;
@@ -259,8 +254,9 @@ module TB_HEADLESS_TEST;
             read_register('h10, value);
             if (value !== 98) $fatal(1, "high-address register alias was not decoded");
             write_register('h20, 32'd99);
+            frame_words[0] = 99;
             read_register('h108, value);
-            if (value !== 32'h484C0002) $fatal(1, "high-address signature alias was not decoded");
+            if (value !== 32'h484C0003) $fatal(1, "high-address signature alias was not decoded");
 
             // IDLE and BUSY phases do not select the diagnostic slave even
             // when HADDR/HWRITE/HWDATA look like an otherwise valid access.
@@ -270,12 +266,12 @@ module TB_HEADLESS_TEST;
             mem_address = 32'h60000110; mem_data = 32'd1234;
             @(negedge clk); mem_trans = 2'b00; mem_write = 0; mem_data = 0;
             repeat (2) @(negedge clk);
-            if (!mem_ready || mem_read !== 32'h484C0002)
+            if (!mem_ready || mem_read !== 32'h484C0003)
                 $fatal(1, "unaccepted IDLE/BUSY phase changed diagnostic read state");
             @(negedge clk); mem_trans = 2'b00; mem_write = 0;
             mem_address = 32'h60000110;
             repeat (2) @(negedge clk);
-            if (!mem_ready || mem_read !== 32'h484C0002)
+            if (!mem_ready || mem_read !== 32'h484C0003)
                 $fatal(1, "unaccepted IDLE read changed the diagnostic response");
             read_register('h10, value);
             if (value !== 98) $fatal(1, "unaccepted IDLE/BUSY write changed a register");
@@ -309,7 +305,7 @@ module TB_HEADLESS_TEST;
             // Check each implemented bank through its public byte address.
             check_word_register('h00, 32'd8);
             check_word_register('h01, 32'd0);
-            check_word_register('h02, 32'h484C0002);
+            check_word_register('h02, 32'h484C0003);
             read_register('h0C, actual_value);
             if (actual_value == 0)
                 $fatal(1, "cycle counter register did not return live data");
@@ -317,9 +313,9 @@ module TB_HEADLESS_TEST;
             check_word_register('h05, 32'd7);
             check_word_register('h06, 32'd19);
             check_word_register('h07, 32'd0);
-            check_word_register('h08, 32'd99);
-            check_word_register('h09, 32'd15833);
-            check_word_register('h0A, 32'd15833);
+            check_word_register('h08, 32'd98);
+            check_word_register('h09, 32'd15832);
+            check_word_register('h0A, 32'd15832);
             check_word_register('h0B, 32'h003fffff);
             check_word_register('h0C, 32'h003fffff);
             check_word_register('h0D, 32'd0);
@@ -353,12 +349,16 @@ module TB_HEADLESS_TEST;
                 $fatal(1, "cycle-counter read address was not accepted");
             @(posedge clk); // Capture the dynamic register in read stage one.
             @(negedge clk); // Observe the registered stage after nonblocking updates.
-            captured_cycle = dut.diagnostic.read_encoded_data;
             if (dut.diagnostic.transfer_stage2_pending !== 1'b1 ||
                 mem_read !== previous_data) begin
-                $fatal(1, "read data changed before the final reconstruction stage");
+                $fatal(1, "read did not reach the local snapshot stage");
             end
-            @(posedge clk); // Reconstruct and publish the captured value.
+            while (!dut.diagnostic.response_publish_pending)
+                @(negedge clk);
+            captured_cycle = dut.diagnostic.shared_data_buffer;
+            if (mem_read !== previous_data || !dut.diagnostic.response_publish_pending)
+                $fatal(1, "read data changed before the final publish stage");
+            @(posedge clk); // Publish the captured value.
             @(negedge clk); // Observe the final HRDATA update after nonblocking updates.
             if (mem_read !== captured_cycle || !mem_ready ||
                 dut.diagnostic.cycle_count <= captured_cycle)
@@ -370,7 +370,7 @@ module TB_HEADLESS_TEST;
         begin
             // The diagnostic bank stores period and burst controls in the
             // producer's reload/terminal representation. These endpoint
-            // round trips must preserve the independent ABI2 encodings.
+            // round trips must preserve the ABI3 terminal encodings.
             write_register('h10, 32'd0);
             read_register('h10, value);
             if (value !== 32'd0) $fatal(1, "period zero round trip");
@@ -430,6 +430,136 @@ module TB_HEADLESS_TEST;
         end
     endtask
 
+    task automatic start_with_config_write(input integer offset, input logic [31:0] raw_value);
+        integer cycles;
+        begin
+            await_stopped(1);
+            while (!mem_ready) @(negedge clk);
+            @(negedge clk);
+            mem_trans = 2'b10;
+            mem_write = 1;
+            mem_address = 32'h60000000 + offset;
+            mem_data = encode_mmio_value(offset, raw_value);
+            if (!mem_ready || !dut.diagnostic.HREADY ||
+                dut.diagnostic.HTRANS[1] !== 1'b1 ||
+                dut.diagnostic.transfer_stage1_pending ||
+                dut.diagnostic.transfer_stage2_pending ||
+                dut.diagnostic.response_publish_pending)
+                $fatal(1, "coincident START/config pre-edge state ready=%b hready=%b trans=%b s1=%b s2=%b publish=%b", mem_ready, dut.diagnostic.HREADY, dut.diagnostic.HTRANS, dut.diagnostic.transfer_stage1_pending, dut.diagnostic.transfer_stage2_pending, dut.diagnostic.response_publish_pending);
+            @(posedge clk); @(negedge clk);
+            if (dut.producer_nrst || mem_ready)
+                $fatal(1, "coincident START/config address state producer_nrst=%b ready=%b settled=%b trans=%b hready=%b accept=%b stage1=%b stage2=%b write=%b rst=%b", dut.producer_nrst, mem_ready, dut.producer_config_settled, dut.diagnostic.HTRANS, dut.diagnostic.HREADY, dut.diagnostic.accepted, dut.diagnostic.transfer_stage1_pending, dut.diagnostic.transfer_stage2_pending, dut.diagnostic.transfer_is_write, resetn);
+            mem_trans = 0; mem_write = 0; capture = 1;
+            while (!mem_ready) @(negedge clk);
+            @(posedge clk); @(negedge clk);
+            if (dut.diagnostic.write_apply_pending !== 1'b1 || dut.producer_nrst)
+                $fatal(1, "ACK/START edge released producer before local apply");
+            @(posedge clk); @(negedge clk);
+            if (dut.producer_nrst || dut.diagnostic.config_settle_pending !== 1'b1)
+                $fatal(1, "producer admission fence ended before cache refresh");
+            @(negedge clk); mem_data = 0;
+            cycles = 0;
+            while (!dut.producer_nrst && cycles < 16) begin
+                @(negedge clk); cycles = cycles + 1;
+            end
+            if (!dut.producer_nrst || cycles >= 16)
+                $fatal(1, "producer admission did not release after configuration settled");
+            await_stopped(0);
+        end
+    endtask
+
+    task automatic check_start_admission_fence;
+        integer valid_words;
+        begin
+            capture = 0;
+            await_stopped(1);
+            // The preceding alias/readback check deliberately wrote a short
+            // raw frame length of 99. Restore safe capture geometry before
+            // any admission-cache capture fixture begins.
+            frame_words[0] = 15833; frame_words[1] = 15833; frame_words[2] = 15833;
+            write_register('h20, 15833);
+            write_register('h24, 15833);
+            write_register('h28, 15833);
+
+            // Start on the ACK edge that changes an unbounded burst window
+            // into a finite one. The cached active duration is already 2000
+            // cycles; stale window-enable state would keep the stream active.
+            write_register('h10, 64);
+            write_register('h2C, 0);
+            write_register('h30, 2000);
+            write_register('h34, 0);
+            start_with_config_write('h2C, 4000);
+            valid_words = 0;
+            repeat (4000) begin
+                @(posedge clk); #0.1;
+                if (dut.producer.raw_word[3]) valid_words = valid_words + 1;
+            end
+            if (valid_words != 32)
+                $fatal(1, "ACK/START burst cache was stale: observed %0d words, expected 32", valid_words);
+            @(negedge clk); capture = 0;
+            await_stopped(1);
+
+            // Stop while a finite configuration is waiting at its delayed
+            // apply edge. Capture reset must assert before producer admission
+            // can release, while the acknowledged value remains committed.
+            write_register('h34, 0);
+            while (!mem_ready) @(negedge clk);
+            @(negedge clk);
+            mem_trans = 2'b10;
+            mem_write = 1;
+            mem_address = 32'h60000034;
+            mem_data = 2;
+            @(posedge clk); @(negedge clk);
+            mem_trans = 0; mem_write = 0; capture = 1;
+            while (!mem_ready) @(negedge clk);
+            @(posedge clk); @(negedge clk);
+            if (!dut.diagnostic.write_apply_pending || dut.producer_nrst)
+                $fatal(1, "STOP-fence setup missed the post-ACK/pre-apply phase");
+            capture = 0;
+            @(posedge clk); @(negedge clk);
+            if (dut.producer_nrst || dut.diagnostic.max_chunks !== 8'd2)
+                $fatal(1, "STOP during admission fence lost the acknowledged write");
+            begin : stop_fence_wait
+                integer cycles;
+                cycles = 0;
+                while (!stopped && cycles < 100) begin
+                    @(negedge clk); cycles = cycles + 1;
+                    if (dut.producer_nrst)
+                        $fatal(1, "producer admission released during STOP fence");
+                end
+                if (!stopped || dut.producer_admission_nrst)
+                    $fatal(1, "STOP did not asynchronously clear producer admission");
+            end
+
+            // Reset burst operation, then change unlimited to one finite
+            // chunk on the ACK/START edge. Stale unlimited state overruns it.
+            write_register('h2C, 0);
+            write_register('h30, 0);
+            write_register('h34, 0);
+            start_with_config_write('h34, 1);
+            begin : finite_wait
+                integer cycles;
+                cycles = 0;
+                while ((completed[0] < 1 || completed[1] < 1 || completed[2] < 1) &&
+                       cycles < 250000) begin
+                    @(negedge clk); cycles = cycles + 1;
+                end
+                if (completed[0] != 1 || completed[1] != 1 || completed[2] != 1)
+                    $fatal(1, "ACK/START finite cache did not complete exactly one chunk per stream");
+            end
+            repeat (128) @(negedge clk);
+            for (integer stream = 0; stream < 3; stream++) begin
+                if (dut.producer.chunk_index[stream] !== 8'd1 ||
+                    dut.producer.chunk_word[stream] !== 10'd0 ||
+                    dut.producer.allow_chunk[stream] !== 1'b0)
+                    $fatal(1, "ACK/START finite cache overran stream %0d", stream);
+            end
+            @(negedge clk); capture = 0;
+            await_stopped(1);
+            write_register('h34, 0);
+        end
+    endtask
+
     task automatic configure(input integer limit, input integer skew,
                              input integer frame0, input integer frame1, input integer frame2);
         begin
@@ -450,11 +580,11 @@ module TB_HEADLESS_TEST;
             read_register('h1C, value);
             if (value !== skew) $fatal(1, "stream skew register readback");
             read_register('h20, value);
-            if (value !== frame0) $fatal(1, "frame words0 register readback");
+            if (value !== ((frame0 - 1) & 16'hFFFF)) $fatal(1, "frame terminal0 register readback");
             read_register('h24, value);
-            if (value !== frame1) $fatal(1, "frame words1 register readback");
+            if (value !== ((frame1 - 1) & 16'hFFFF)) $fatal(1, "frame terminal1 register readback");
             read_register('h28, value);
-            if (value !== frame2) $fatal(1, "frame words2 register readback");
+            if (value !== ((frame2 - 1) & 16'hFFFF)) $fatal(1, "frame terminal2 register readback");
             read_register('h34, value);
             if (value !== limit) $fatal(1, "max chunks register readback");
         end
@@ -493,12 +623,13 @@ module TB_HEADLESS_TEST;
         resetn = 1;
         await_stopped(1);
         read_register('h00, value); if (value !== 8) $fatal(1, "XCLK register");
-        read_register('h08, value); if (value !== 32'h484C0002) $fatal(1, "headless ABI register");
+        read_register('h08, value); if (value !== 32'h484C0003) $fatal(1, "headless ABI register");
         check_read_write_pipeline();
         check_back_to_back_config_writes();
         check_dynamic_read_snapshot();
         check_diagnostic_read_map();
         check_reversible_controls();
+        check_start_admission_fence();
         configure(1, 0, 701, 1400, 1399);
         run_complete(1);
         configure(4, 0, 701, 1400, 1399);
@@ -528,5 +659,24 @@ module TB_HEADLESS_TEST;
     initial begin
         #200000000;
         $fatal(1, "headless simulation global timeout");
+    end
+
+    initial begin : timebase_guard
+        realtime first_edge;
+        realtime after_fractional_delay;
+        realtime second_edge;
+        @(posedge clk);
+        first_edge = $realtime;
+        #0.2;
+        after_fractional_delay = $realtime;
+        if (after_fractional_delay - first_edge < 0.199 ||
+            after_fractional_delay - first_edge > 0.201)
+            $fatal(1, "headless simulation time precision lost: fractional step=%0.6f ns",
+                   after_fractional_delay - first_edge);
+        @(posedge clk);
+        second_edge = $realtime;
+        if (second_edge - first_edge < 6.249 || second_edge - first_edge > 6.251)
+            $fatal(1, "headless 160 MHz period incorrect: edge step=%0.6f ns",
+                   second_edge - first_edge);
     end
 endmodule

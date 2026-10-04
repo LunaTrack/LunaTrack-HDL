@@ -11,6 +11,9 @@ module TB_LFSR_COUNTER_WRAP;
     logic [15:0] frame_words0 = 16'd15833;
     logic [15:0] frame_words1 = 16'd15833;
     logic [15:0] frame_words2 = 16'd15833;
+    wire [15:0] frame_last0 = frame_words0 - 16'd1;
+    wire [15:0] frame_last1 = frame_words1 - 16'd1;
+    wire [15:0] frame_last2 = frame_words2 - 16'd1;
     logic [21:0] burst_window_cycles = 22'd0;
     logic [21:0] burst_active_cycles = 22'd0;
     wire [15:0] cadence_reload_short =
@@ -32,9 +35,9 @@ module TB_LFSR_COUNTER_WRAP;
         .rate_remainder(rate_remainder),
         .rate_denominator(rate_denominator),
         .stream_skew(stream_skew),
-        .frame_words0(frame_words0),
-        .frame_words1(frame_words1),
-        .frame_words2(frame_words2),
+        .frame_last0(frame_last0),
+        .frame_last1(frame_last1),
+        .frame_last2(frame_last2),
         .burst_window_last(burst_window_last),
         .burst_active_last(burst_active_last),
         .max_chunks(max_chunks),
@@ -232,7 +235,7 @@ module TB_LFSR_COUNTER_WRAP;
         dut.schedule = 4'b0001;
         dut.chunk_index[0] = 8'd12;
         dut.chunk_word[0] = 10'd3;
-        dut.frame_word[0] = frame_words0 - 1'b1;
+        dut.frame_word[0] = frame_last0;
         dut.frame_count[0] = 16'hffff;
         #1;
         if (!dut.raw_word[3] || !dut.raw_word[2] ||
