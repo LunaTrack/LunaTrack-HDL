@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "bench/bench_mmio.hpp"
 #include "transport/internal/transport_backend.hpp"
 
 namespace ft::bench {
@@ -82,6 +83,7 @@ public:
 
 private:
     transport::internal::TransportBackend& delegate_;
+    HeadlessProducerRegisters producer_registers_{};
     std::uint32_t crc_started_us_ = 0U;
     std::uint32_t spi_started_us_ = 0U;
     std::uint32_t wrdone_started_us_ = 0U;

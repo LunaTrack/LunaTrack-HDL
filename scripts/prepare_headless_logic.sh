@@ -77,7 +77,6 @@ sources=(
     "$rtl_dir/common.sv"
     "$rtl_dir/capture_lifecycle.sv"
     "$rtl_dir/ahb_mem32_pipeline.sv"
-    "$test_rtl_dir/xclk_period_monitor.sv"
     "$test_rtl_dir/mem_ahb_diagnostic_slave.sv"
     "$test_rtl_dir/ram_test_producer.sv"
     "$test_rtl_dir/headless_main.sv"

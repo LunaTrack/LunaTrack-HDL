@@ -62,13 +62,14 @@ private:
     BenchSdkBackend backend_{sdk_backend_};
     BenchObserver observer_{};
     transport::TransportService service_{backend_, &observer_};
-    HeadlessDiagnostics diagnostics_{};
+    HeadlessProducerRegisters producer_registers_{};
     bool initialized_ = false;
     bool suite_failed_ = false;
     std::array<std::uint32_t, 3U> pending_highwater_{};
     std::array<std::uint32_t, 3U> last_stop_completed_{};
+    std::array<std::uint32_t, 3U> last_stop_running_completed_{};
     std::array<std::uint32_t, 3U> last_stop_enqueued_{};
-    std::uint32_t last_stop_cycle_ = 0U;
+    bool last_stop_loss_check_passed_ = false;
 };
 
 }  // namespace ft::bench

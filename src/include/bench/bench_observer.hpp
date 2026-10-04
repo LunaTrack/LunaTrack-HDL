@@ -5,15 +5,12 @@
 #include <cstdint>
 
 #include "bench/bench_payload_crc.hpp"
-#include "bench/bench_mmio.hpp"
 #include "transport/internal/transport_backend.hpp"
 
 namespace ft::bench {
 
 class BenchObserver final : public transport::internal::TransportObserver {
 public:
-    explicit BenchObserver(HeadlessDiagnostics diagnostics = HeadlessDiagnostics{})
-        : diagnostics_(diagnostics) {}
     void reset();
     void begin_epoch();
     void synchronize_epoch(std::uint16_t epoch);
@@ -54,18 +51,13 @@ public:
     std::uint32_t last_complete_us() const;
     std::uint32_t max_descriptor_gap_cycles() const;
     std::uint32_t max_record_latency_us() const;
-    std::uint32_t max_hw_completion_lag_cycles() const;
-    std::uint32_t max_hw_descriptor_gap_cycles() const;
     std::uint32_t max_observer_callback_cycles() const;
     std::uint32_t descriptors_for_stream(std::uint8_t stream) const;
     std::uint32_t epoch_descriptors_for_stream(std::uint8_t stream) const;
 
 private:
     void fail(const char* message);
-    void finish_descriptor_timing(
-        std::uint8_t stream,
-        std::uint32_t entry_cycle
-    );
+    void finish_descriptor_timing(std::uint32_t entry_cycle);
     static std::uint32_t cycle_counter();
 
     std::array<std::uint32_t, 3U> frame_words_{};
@@ -73,7 +65,6 @@ private:
     std::array<std::uint32_t, 3U> descriptors_by_stream_{};
     std::array<std::uint32_t, 3U> epoch_descriptors_by_stream_{};
     std::array<std::uint32_t, 3U> last_descriptor_cycle_by_stream_{};
-    std::array<std::uint32_t, 3U> last_hw_descriptor_cycle_by_stream_{};
     bool combine_validation_ = false;
     bool full_bytes_validation_ = false;
     std::uint32_t payload_stride_ = 1U;
@@ -92,10 +83,7 @@ private:
     std::uint32_t max_descriptor_gap_cycles_ = 0U;
     std::uint32_t max_record_latency_us_ = 0U;
     std::uint32_t max_isr_cycles_ = 0U;
-    std::uint32_t max_hw_completion_lag_cycles_ = 0U;
-    std::uint32_t max_hw_descriptor_gap_cycles_ = 0U;
     std::uint32_t max_observer_callback_cycles_ = 0U;
-    HeadlessDiagnostics diagnostics_{};
 };
 
 }  // namespace ft::bench

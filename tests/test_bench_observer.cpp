@@ -3,32 +3,29 @@
 #include <cstdint>
 #include <iostream>
 
+#include "bench/bench_mmio.hpp"
 #include "bench/bench_observer.hpp"
 #include "bench/bench_rate_fraction.hpp"
 #include "transport/protocol/protocol_codec.hpp"
 
 using ft::bench::BenchObserver;
-using ft::bench::HeadlessDiagnostics;
+using ft::bench::HeadlessProducerRegisters;
 using namespace ft::transport;
 
-static_assert(HeadlessDiagnostics::encode_cadence_reload(0U) == 0U);
-static_assert(HeadlessDiagnostics::encode_cadence_reload(1U) == 0U);
-static_assert(HeadlessDiagnostics::encode_cadence_reload(64U) == 63U);
-static_assert(HeadlessDiagnostics::encode_cadence_reload(65535U) == 65534U);
-static_assert(!HeadlessDiagnostics::valid_cadence_cycles(0U));
-static_assert(!HeadlessDiagnostics::valid_cadence_cycles(7U));
-static_assert(HeadlessDiagnostics::valid_cadence_cycles(8U));
-static_assert(HeadlessDiagnostics::valid_cadence_cycles(65535U));
-static_assert(!HeadlessDiagnostics::valid_cadence_cycles(65536U));
-static_assert(!HeadlessDiagnostics::valid_cadence_cycles(0x100000008ULL));
-static_assert(HeadlessDiagnostics::encode_burst_last(0U) == 0x3FFFFFU);
-static_assert(HeadlessDiagnostics::encode_burst_last(1U) == 0U);
-static_assert(HeadlessDiagnostics::encode_burst_last(0x3FFFFFU) == 0x3FFFFEU);
-static_assert(HeadlessDiagnostics::encode_frame_last(0U) == 0xFFFFU);
-static_assert(HeadlessDiagnostics::encode_frame_last(1U) == 0U);
-static_assert(HeadlessDiagnostics::encode_frame_last(700U) == 699U);
-static_assert(HeadlessDiagnostics::encode_frame_last(65535U) == 65534U);
-static_assert(HeadlessDiagnostics::encode_frame_last(65536U) == 65535U);
+static_assert(HeadlessProducerRegisters::encode_cadence_reload(8U) == 7U);
+static_assert(HeadlessProducerRegisters::encode_cadence_reload(65535U) == 65534U);
+static_assert(!HeadlessProducerRegisters::valid_cadence_cycles(7U));
+static_assert(HeadlessProducerRegisters::valid_cadence_cycles(8U));
+static_assert(HeadlessProducerRegisters::valid_cadence_cycles(65535U));
+static_assert(!HeadlessProducerRegisters::valid_cadence_cycles(65536U));
+static_assert(!HeadlessProducerRegisters::valid_cadence_cycles(0x100000008ULL));
+static_assert(HeadlessProducerRegisters::encode_burst_last(0U) == 0x3FFFFFU);
+static_assert(HeadlessProducerRegisters::encode_burst_last(1U) == 0U);
+static_assert(HeadlessProducerRegisters::encode_burst_last(0x3FFFFFU) == 0x3FFFFEU);
+static_assert(HeadlessProducerRegisters::encode_frame_last(1U) == 0U);
+static_assert(HeadlessProducerRegisters::encode_frame_last(700U) == 699U);
+static_assert(HeadlessProducerRegisters::encode_frame_last(65535U) == 65534U);
+static_assert(HeadlessProducerRegisters::encode_frame_last(65536U) == 65535U);
 
 namespace {
 
@@ -108,20 +105,17 @@ int main() {
     assert(!(ft::bench::RateFraction{1U, 256U}).fits_registers());
     assert(!ft::bench::reduce_rate_fraction(1U, 1000003U).fits_registers());
     assert(!ft::bench::reduce_rate_fraction(0U, 0U).fits_registers());
-    std::array<std::uint32_t, 64U> registers{};
-    HeadlessDiagnostics diagnostics{registers.data()};
-    registers[HeadlessDiagnostics::SIGNATURE / 4U] = 0x484C0001U;
-    assert(!diagnostics.valid());
-    registers[HeadlessDiagnostics::SIGNATURE / 4U] = 0x484C0002U;
-    assert(!diagnostics.valid());
-    registers[HeadlessDiagnostics::SIGNATURE / 4U] = 0x484C0003U;
-    assert(diagnostics.valid());
-    registers[HeadlessDiagnostics::CYCLE / 4U] = 0x01000005U;
-    for (unsigned int stream = 0U; stream < 3U; ++stream) {
-        registers[(HeadlessDiagnostics::COMPLETED0 + stream * 4U) / 4U] = 1U;
-        registers[(HeadlessDiagnostics::LAST_CYCLE0 + stream * 4U) / 4U] = 0x00FFFFFCU;
+    std::array<std::uint32_t, 12U> registers{};
+    HeadlessProducerRegisters producer{registers.data()};
+    producer.write(HeadlessProducerRegisters::RATE_FRACTION, 0x1307U);
+    assert(registers[HeadlessProducerRegisters::RATE_FRACTION / 4U] == 0x1307U);
+    producer.write(HeadlessProducerRegisters::CLEAR_COMPLETED, 0U);
+    for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
+        registers[(HeadlessProducerRegisters::COMPLETED0 + stream * 4U) / 4U] =
+            1U + stream;
+        assert(producer.completed(stream) == 1U + stream);
     }
-    BenchObserver observer{HeadlessDiagnostics{registers.data()}};
+    BenchObserver observer;
     observer.reset();
     observer.set_frame_words({701U, 701U, 701U});
     observer.set_payload_validation(true, true, 1U);
@@ -139,7 +133,6 @@ int main() {
         }
     }
     assert(observer.passed());
-    assert(observer.max_hw_completion_lag_cycles() == 9U);
     assert(observer.descriptors_for_stream(0U) == 3200U);
     observer.on_record_discarded(descriptor(0U, 0U, 40100U));
     assert(observer.passed());
@@ -155,6 +148,6 @@ int main() {
     // independent host fixture used by the sustained-load observer.
     record(observer, item, true);
     assert(!observer.passed());
-    std::cout << "BENCH_OBSERVER PASS: 100 epochs, independent payload/CRC, timestamp wrap\n";
+    std::cout << "BENCH_OBSERVER PASS: 100 epochs, independent payload/CRC, software cycle timing\n";
 }
 

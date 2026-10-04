@@ -62,7 +62,6 @@ void BenchObserver::reset() {
     descriptors_by_stream_.fill(0U);
     epoch_descriptors_by_stream_.fill(0U);
     last_descriptor_cycle_by_stream_.fill(0U);
-    last_hw_descriptor_cycle_by_stream_.fill(0U);
     combine_validation_ = false;
     full_bytes_validation_ = false;
     payload_stride_ = 1U;
@@ -80,8 +79,6 @@ void BenchObserver::reset() {
     last_complete_us_ = 0U;
     max_descriptor_gap_cycles_ = 0U;
     max_record_latency_us_ = 0U;
-    max_hw_completion_lag_cycles_ = 0U;
-    max_hw_descriptor_gap_cycles_ = 0U;
     max_observer_callback_cycles_ = 0U;
 }
 
@@ -124,7 +121,7 @@ void BenchObserver::on_descriptor(
 
     if (descriptor.stream_id >= frame_words_.size()) {
         fail("descriptor stream id out of range");
-        finish_descriptor_timing(0xFFU, entry_cycle);
+        finish_descriptor_timing(entry_cycle);
         return;
     }
     synchronize_epoch(descriptor.capture_epoch);
@@ -137,17 +134,6 @@ void BenchObserver::on_descriptor(
     next_sequence_[descriptor.stream_id] = descriptor.sequence + 1U;
     ++descriptors_by_stream_[descriptor.stream_id];
     ++epoch_descriptors_by_stream_[descriptor.stream_id];
-    const std::uint32_t hw_entry_cycle = diagnostics_.read(
-        HeadlessDiagnostics::CYCLE
-    );
-    if (epoch_descriptors_by_stream_[descriptor.stream_id] > 1U) {
-        const std::uint32_t gap = hw_entry_cycle -
-            last_hw_descriptor_cycle_by_stream_[descriptor.stream_id];
-        if (gap > max_hw_descriptor_gap_cycles_) {
-            max_hw_descriptor_gap_cycles_ = gap;
-        }
-    }
-    last_hw_descriptor_cycle_by_stream_[descriptor.stream_id] = hw_entry_cycle;
     const std::uint32_t previous =
         last_descriptor_cycle_by_stream_[descriptor.stream_id];
     if (epoch_descriptors_by_stream_[descriptor.stream_id] > 1U) {
@@ -175,7 +161,7 @@ void BenchObserver::on_descriptor(
     }
     const std::uint32_t words = frame_words_[descriptor.stream_id];
     if (words == 0U) {
-        finish_descriptor_timing(descriptor.stream_id, entry_cycle);
+        finish_descriptor_timing(entry_cycle);
         return;
     }
     const std::uint64_t start_word =
@@ -196,7 +182,7 @@ void BenchObserver::on_descriptor(
         expected_end) {
         fail("missing descriptor frame end");
     }
-    finish_descriptor_timing(descriptor.stream_id, entry_cycle);
+    finish_descriptor_timing(entry_cycle);
 }
 
 void BenchObserver::on_record_started(
@@ -346,14 +332,6 @@ std::uint32_t BenchObserver::max_record_latency_us() const {
     return max_record_latency_us_;
 }
 
-std::uint32_t BenchObserver::max_hw_completion_lag_cycles() const {
-    return max_hw_completion_lag_cycles_;
-}
-
-std::uint32_t BenchObserver::max_hw_descriptor_gap_cycles() const {
-    return max_hw_descriptor_gap_cycles_;
-}
-
 std::uint32_t BenchObserver::max_observer_callback_cycles() const {
     return max_observer_callback_cycles_;
 }
@@ -368,27 +346,11 @@ void BenchObserver::fail(const char* message) {
     passed_ = false;
 }
 
-void BenchObserver::finish_descriptor_timing(
-    std::uint8_t stream,
-    std::uint32_t entry_cycle
-) {
+void BenchObserver::finish_descriptor_timing(std::uint32_t entry_cycle) {
     const std::uint32_t exit_cycle = cycle_counter();
     const std::uint32_t duration = exit_cycle - entry_cycle;
     if (duration > max_observer_callback_cycles_) {
         max_observer_callback_cycles_ = duration;
-    }
-    if (stream >= 3U || diagnostics_.completed(stream) == 0U) return;
-    const std::uint32_t latest_hw_cycle = diagnostics_.read(
-        static_cast<HeadlessDiagnostics::Offset>(
-            HeadlessDiagnostics::LAST_CYCLE0 + stream * 4U
-        )
-    );
-    const std::uint32_t now_hw_cycle = diagnostics_.read(
-        HeadlessDiagnostics::CYCLE
-    );
-    const std::uint32_t lag = (now_hw_cycle - latest_hw_cycle) & 0x00FFFFFFU;
-    if (lag > max_hw_completion_lag_cycles_) {
-        max_hw_completion_lag_cycles_ = lag;
     }
 }
 

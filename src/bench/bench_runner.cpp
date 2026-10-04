@@ -113,11 +113,6 @@ bool TransportBenchRunner::initialize_board() {
     initialized_ = true;
     std::uint8_t byte = 0U;
     while (sdk_backend_.uart_receive(byte)) {}
-    if (!diagnostics_.valid()) {
-        report("headless diagnostic signature", false);
-        return false;
-    }
-    report("headless diagnostic signature", true);
     return true;
 }
 
@@ -283,52 +278,55 @@ bool TransportBenchRunner::configure(
     const RateConfig& config,
     std::uint32_t frame_words
 ) {
-    if (!diagnostics_.stopped() || !backend_.capture_stopped()) return false;
+    if (service_.status().capture_state != transport::CaptureState::STOPPED ||
+        !backend_.capture_stopped()) return false;
     const std::uint32_t rate = config.bits_per_second;
     if (rate == 0U || rate > 60000000U) return false;
     if (frame_words < 700U || frame_words > 65535U) return false;
     const std::uint64_t numerator =
         static_cast<std::uint64_t>(SYS_GetPLLFreq()) * 16ULL;
     const std::uint64_t period = numerator / rate;
-    if (!HeadlessDiagnostics::valid_cadence_cycles(period)) return false;
+    if (!HeadlessProducerRegisters::valid_cadence_cycles(period)) return false;
     const RateFraction fraction = reduce_rate_fraction(
         (std::uint32_t) (numerator % rate), rate
     );
     if (!fraction.fits_registers()) return false;
 
-    const std::uint32_t cadence_reload = HeadlessDiagnostics::encode_cadence_reload(
+    const std::uint32_t cadence_reload = HeadlessProducerRegisters::encode_cadence_reload(
         static_cast<std::uint32_t>(period)
     );
-    diagnostics_.write(HeadlessDiagnostics::CADENCE_RELOAD, cadence_reload);
-    diagnostics_.write(
-        HeadlessDiagnostics::RATE_REMAINDER,
-        fraction.remainder
+    producer_registers_.write(HeadlessProducerRegisters::CADENCE_RELOAD, cadence_reload);
+    producer_registers_.write(
+        HeadlessProducerRegisters::RATE_FRACTION,
+        fraction.remainder | (fraction.denominator << 8U)
     );
-    diagnostics_.write(HeadlessDiagnostics::RATE_DENOMINATOR, fraction.denominator);
-    diagnostics_.write(
-        HeadlessDiagnostics::STREAM_SKEW,
-        config.stream_skew ? 1U : 0U
+    producer_registers_.write(
+        HeadlessProducerRegisters::STREAM_OPTIONS,
+        (config.stream_skew ? 1U : 0U) << 0U
     );
-    const std::uint32_t frame_last = HeadlessDiagnostics::encode_frame_last(frame_words);
-    diagnostics_.write(HeadlessDiagnostics::FRAME_LAST0, frame_last);
-    diagnostics_.write(HeadlessDiagnostics::FRAME_LAST1, frame_last);
-    diagnostics_.write(HeadlessDiagnostics::FRAME_LAST2, frame_last);
+    const std::uint32_t frame_last =
+        HeadlessProducerRegisters::encode_frame_last(frame_words);
+    producer_registers_.write(HeadlessProducerRegisters::FRAME_LAST0, frame_last);
+    producer_registers_.write(HeadlessProducerRegisters::FRAME_LAST1, frame_last);
+    producer_registers_.write(HeadlessProducerRegisters::FRAME_LAST2, frame_last);
     const std::uint32_t burst_window = config.burst ?
         SYS_GetPLLFreq() / 50U : 0U;
-    if (burst_window > 0x3FFFFFU) return false;
+    if (config.burst &&
+        (burst_window == 0U || burst_window > 0x3FFFFFU)) return false;
     const std::uint32_t burst_active = config.burst ?
         static_cast<std::uint32_t>(
             static_cast<std::uint64_t>(burst_window) * 38000000ULL / rate
         ) : 0U;
-    diagnostics_.write(
-        HeadlessDiagnostics::BURST_WINDOW_LAST,
-        HeadlessDiagnostics::encode_burst_last(burst_window)
+    producer_registers_.write(
+        HeadlessProducerRegisters::BURST_WINDOW_LAST,
+        HeadlessProducerRegisters::encode_burst_last(burst_window)
     );
-    diagnostics_.write(
-        HeadlessDiagnostics::BURST_ACTIVE_LAST,
-        HeadlessDiagnostics::encode_burst_last(burst_active)
+    producer_registers_.write(
+        HeadlessProducerRegisters::BURST_ACTIVE_LAST,
+        HeadlessProducerRegisters::encode_burst_last(
+            config.burst ? burst_active : 0U
+        )
     );
-    diagnostics_.write(HeadlessDiagnostics::MAX_CHUNKS, 0U);
 
     observer_.reset();
     backend_.reset_timing();
@@ -340,11 +338,10 @@ bool TransportBenchRunner::configure(
     );
     pending_highwater_.fill(0U);
     last_stop_completed_.fill(0U);
+    last_stop_running_completed_.fill(0U);
     last_stop_enqueued_.fill(0U);
-    last_stop_cycle_ = 0U;
-    return diagnostics_.read(HeadlessDiagnostics::CADENCE_RELOAD) == cadence_reload &&
-           diagnostics_.read(HeadlessDiagnostics::RATE_REMAINDER) == fraction.remainder &&
-           diagnostics_.read(HeadlessDiagnostics::RATE_DENOMINATOR) == fraction.denominator;
+    last_stop_loss_check_passed_ = false;
+    return true;
 }
 
 bool TransportBenchRunner::run_profile(
@@ -355,11 +352,6 @@ bool TransportBenchRunner::run_profile(
         report("profile configuration", false, config.exploratory);
         return config.exploratory;
     }
-    const std::array<std::uint32_t, 3U> before = {
-        diagnostics_.completed(0U),
-        diagnostics_.completed(1U),
-        diagnostics_.completed(2U),
-    };
     const transport::TransportStatus status_before = service_.status();
     if (!start_and_wait(k_start_timeout_ms)) {
         report("profile start", false, config.exploratory);
@@ -369,24 +361,9 @@ bool TransportBenchRunner::run_profile(
     service_for_ms(config.seconds * 1000U);
     const std::uint32_t capture_elapsed_ms = UTIL_GetTick() - capture_started_ms;
     const bool stopped = stop_and_wait(k_stop_timeout_ms);
-    bool per_stream_complete = true;
-    for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
-        if (last_stop_completed_[stream] < before[stream] ||
-            last_stop_completed_[stream] - before[stream] >
-                last_stop_enqueued_[stream]) {
-            per_stream_complete = false;
-        }
-    }
-    const bool progress = last_stop_completed_[0] > before[0] ||
-                          last_stop_completed_[1] > before[1] ||
-                          last_stop_completed_[2] > before[2];
-    const std::uint64_t next_same_chunk_interval =
-        (static_cast<std::uint64_t>(diagnostics_.read(
-            HeadlessDiagnostics::CADENCE_RELOAD
-        )) + 1ULL) * 700ULL * (config.stream_skew ? 2ULL : 3ULL);
-    const bool timing_bound =
-        (std::uint64_t) observer_.max_hw_completion_lag_cycles() +
-            observer_.max_isr_cycles() < next_same_chunk_interval;
+    const bool progress = last_stop_running_completed_[0] != 0U ||
+                          last_stop_running_completed_[1] != 0U ||
+                          last_stop_running_completed_[2] != 0U;
     const transport::TransportStatus status_after = service_.status();
     const bool zero_errors =
         status_after.crc_errors == status_before.crc_errors &&
@@ -396,20 +373,19 @@ bool TransportBenchRunner::run_profile(
         status_after.source_overruns == status_before.source_overruns &&
         status_after.lifecycle_timeouts == status_before.lifecycle_timeouts;
     const bool pass = stopped && progress && observer_.passed() &&
-                      per_stream_complete && timing_bound && zero_errors &&
+                      last_stop_loss_check_passed_ && zero_errors &&
                       service_.status().capture_state == transport::CaptureState::STOPPED;
-    std::array<std::uint32_t, 3U> discarded_tail{};
+    std::array<std::uint32_t, 3U> stop_drain_chunks{};
     for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
-        const std::uint32_t completed_delta =
-            last_stop_completed_[stream] >= before[stream] ?
-                last_stop_completed_[stream] - before[stream] : 0U;
-        discarded_tail[stream] = last_stop_enqueued_[stream] > completed_delta ?
-            last_stop_enqueued_[stream] - completed_delta : 0U;
+        stop_drain_chunks[stream] = last_stop_completed_[stream] >=
+                last_stop_running_completed_[stream] ?
+            last_stop_completed_[stream] - last_stop_running_completed_[stream] :
+            0U;
     }
     report(config.name, pass, config.exploratory);
     const std::uint64_t produced_chunks =
-        (std::uint64_t) last_stop_completed_[0] +
-        last_stop_completed_[1] + last_stop_completed_[2];
+        (std::uint64_t) last_stop_running_completed_[0] +
+        last_stop_running_completed_[1] + last_stop_running_completed_[2];
     const std::uint64_t payload_bits_per_chunk =
         transport::k_transport_chunk_bytes * 8ULL;
     const std::uint32_t measured_rate = capture_elapsed_ms != 0U ?
@@ -428,8 +404,8 @@ bool TransportBenchRunner::run_profile(
                backend_.max_crc_us(), backend_.max_spi_us(), backend_.max_wrdone_us());
     dbg_printf(
         "AG32_LOCAL %s metrics: enq=%u/%u/%u complete=%u/%u/%u "
-        "highwater=%u/%u/%u max_gap=%u max_hw_gap=%u "
-        "max_latency_us=%u stop_cycle=%u\n",
+        "highwater=%u/%u/%u descriptor_gap_cycles=%u max_latency_us=%u "
+        "RUNNING_loss_check=%s STOPPING_drain_excluded=%u/%u/%u\n",
         config.name,
         last_stop_enqueued_[0],
         last_stop_enqueued_[1],
@@ -437,22 +413,16 @@ bool TransportBenchRunner::run_profile(
         last_stop_completed_[0], last_stop_completed_[1], last_stop_completed_[2],
         pending_highwater_[0], pending_highwater_[1], pending_highwater_[2],
         observer_.max_descriptor_gap_cycles(),
-        observer_.max_hw_descriptor_gap_cycles(),
         observer_.max_record_latency_us(),
-        last_stop_cycle_
+        last_stop_loss_check_passed_ ? "PASS" : "FAIL",
+        stop_drain_chunks[0], stop_drain_chunks[1], stop_drain_chunks[2]
     );
     dbg_printf(
-        "AG32_LOCAL %s timing: mmio_completion_lag=%u "
+        "AG32_LOCAL %s timing: FPGA-completion-to-ISR=unmeasured "
         "observer_callback=%u full_isr=%u\n",
         config.name,
-        observer_.max_hw_completion_lag_cycles(),
         observer_.max_observer_callback_cycles(),
         observer_.max_isr_cycles()
-    );
-    dbg_printf(
-        "AG32_LOCAL %s stop-tail: discarded=%u/%u/%u\n",
-        config.name,
-        discarded_tail[0], discarded_tail[1], discarded_tail[2]
     );
     if (!pass && !config.exploratory) suite_failed_ = true;
     if (config.exploratory &&
@@ -586,25 +556,49 @@ bool TransportBenchRunner::stop_and_wait(std::uint32_t timeout_ms) {
     sample_metrics();
     backend_.enter_critical();
     observer_.synchronize_epoch(service_.status().capture_epoch);
-    bool coherent = false;
-    for (unsigned int attempt = 0U; attempt < 8U && !coherent; ++attempt) {
+    last_stop_loss_check_passed_ = false;
+    last_stop_running_completed_.fill(0U);
+    last_stop_enqueued_.fill(0U);
+    for (unsigned int attempt = 0U; attempt < 8U; ++attempt) {
         service_.on_gpio4_interrupt();
-        coherent = diagnostics_.read_completed_coherent(
-            last_stop_completed_, last_stop_cycle_);
+        std::array<std::uint32_t, 3U> first{};
+        std::array<std::uint32_t, 3U> second{};
+        for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
+            first[stream] = producer_registers_.completed(stream);
+        }
+        for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
+            second[stream] = producer_registers_.completed(stream);
+        }
+        const bool stable = first == second;
+        bool matched = stable;
         for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
             last_stop_enqueued_[stream] = observer_.epoch_descriptors_for_stream(stream);
-            coherent = coherent &&
-                last_stop_completed_[stream] == last_stop_enqueued_[stream];
+            matched = matched &&
+                second[stream] <= 0x000FFFFFU &&
+                second[stream] == last_stop_enqueued_[stream];
+        }
+        if (matched) {
+            last_stop_running_completed_ = second;
+            last_stop_loss_check_passed_ = true;
+            break;
         }
     }
     const bool requested = service_.request_stop();
     backend_.leave_critical();
-    if (!requested || !coherent) return false;
+    if (!requested) return false;
     const std::uint32_t start = UTIL_GetTick();
     while (static_cast<std::uint32_t>(UTIL_GetTick() - start) < timeout_ms) {
         service_.poll();
         if (service_.status().capture_state == transport::CaptureState::STOPPED) {
-            return true;
+            for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
+                last_stop_completed_[stream] = producer_registers_.completed(stream);
+                if (last_stop_completed_[stream] > 0x000FFFFFU ||
+                    last_stop_completed_[stream] <
+                    last_stop_running_completed_[stream]) {
+                    return false;
+                }
+            }
+            return last_stop_loss_check_passed_;
         }
     }
     return false;

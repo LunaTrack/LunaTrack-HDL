@@ -1,5 +1,7 @@
 #include "bench/bench_backend.hpp"
 
+#include <atomic>
+
 namespace ft::bench {
 
 BenchSdkBackend::BenchSdkBackend(
@@ -28,6 +30,17 @@ bool BenchSdkBackend::c5_ready() const {
 }
 
 void BenchSdkBackend::set_cam_stabilized(bool enabled) {
+    if (enabled) producer_registers_.write(
+        HeadlessProducerRegisters::CLEAR_COMPLETED,
+        0U
+    );
+    if (enabled) {
+#if defined(__riscv)
+        asm volatile("fence iorw, iorw" ::: "memory");
+#else
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+#endif
+    }
     delegate_.set_cam_stabilized(enabled);
 }
 

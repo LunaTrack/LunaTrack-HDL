@@ -80,7 +80,6 @@ module facial_v2 (
   output tri0 [3:0]  local_int
 );
     wire cam_stabilized = cam_stabilized_out_data & cam_stabilized_out_en;
-    wire [31:0] xclk_period;
 
     assign dvp0_xclk = dvp0_xclk_out_en ? dvp0_xclk_out_data : 1'bz;
     assign ext_dma_DMACBREQ = 4'd0;
@@ -89,19 +88,10 @@ module facial_v2 (
     assign ext_dma_DMACLSREQ = 4'd0;
     assign local_int = 4'd0;
 
-    XCLK_PERIOD_MONITOR xclk_monitor(
-        .SYSCLK(sys_clock),
-        .nRST(resetn),
-        .XCLK(dvp0_xclk_out_data),
-        .XCLK_EN(dvp0_xclk_out_en),
-        .period_cycles(xclk_period)
-    );
-
     HEADLESS_MAIN test_main(
         .sys_clock(sys_clock),
         .resetn(resetn),
         .cam_stabilized(cam_stabilized),
-        .xclk_period(xclk_period),
         .mem_ahb_htrans(mem_ahb_htrans),
         .mem_ahb_hready(mem_ahb_hready),
         .mem_ahb_hwrite(mem_ahb_hwrite),

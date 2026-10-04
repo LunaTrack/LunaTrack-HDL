@@ -51,76 +51,63 @@ combine the metadata CRC with the deterministic host payload CRC, avoiding a
 full software payload scan in the hot path. Hardware CRC mismatches fail the
 suite; software CRC is never used to conceal peripheral qualification failures.
 
-## Diagnostic ABI
+## Headless control registers
 
-The test-only slave is at `0x60000000`, with signature `0x484C0003` at offset
-`0x08`. Registers are aligned 32-bit accesses. Configuration writes are accepted
-only in STOPPED after the GPIO completion handshake. Rejected writes increment
-the diagnostic rejection counter. AG32 filters unaligned MCU accesses before
-they reach this slave; RTL decodes the word index `HADDR[7:2]` and does not
-duplicate alignment or transfer-size checks.
+The test-only slave is at `0x60000000`. Its sole purpose is configuring the
+synthetic MCU workload and retaining independent chunk-completion evidence.
+Firmware and FPGA images are built together; there is no ABI version,
+signature, backward compatibility or reserved-address contract. The caller
+supplies aligned 32-bit accesses to the listed offsets and performs writes
+only after the production GPIO STOP acknowledgement. Upper address bits,
+alignment, transfer size and STOP permissions are not checked again in RTL.
+Unsupported accesses and START before an outstanding write completes are
+outside this test interface's contract.
 
-Diagnostic accesses capture the word offset `HADDR[7:2]` and decode it on the
-following local stage. Reads insert three AHB wait states: decode, simultaneous
-snapshots of the narrow and wide register banks, and registered result
-publication. Both banks sample on the same edge, so a dynamic 32-bit value is
-never assembled from samples taken on different cycles. Read data remains
-stable through an external response stall.
+| Offset | Access | Value |
+| --- | --- | --- |
+| 0x00 | W | Cadence reload, bits 15:0 |
+| 0x04 | W | Fraction remainder in bits 7:0, denominator in bits 15:8 |
+| 0x08 | W | Balanced/2:1:1 selector in bit 0, finite chunk limit in bits 15:8 |
+| 0x0C / 0x10 / 0x14 | W | Frame terminal halfword indices, streams 0–2 |
+| 0x18 / 0x1C | W | Burst window/active terminal counts, bits 21:0 |
+| 0x20 | W | Clear all three completion counters; data ignored |
+| 0x24 / 0x28 / 0x2C | R | Completed chunks, streams 0–2, zero-extended 20 bits |
 
-Writes insert two wait states and capture raw HWDATA in the shared 32-bit
-transaction buffer. On the true response edge with aggregate `HREADY` HIGH,
-the slave records the live STOPPED permission and retires the response once.
-The selected configuration register or rejection counter changes on the next
-SYSCLK edge, using a local application pulse. A following address may be
-accepted on the response edge; its decode and write-data capture cannot replace
-the preceding command before application. A following read snapshots after
-application and therefore sees the new value. Reset aborts pending application.
-Internal stages advance while their own registered `HREADYOUT` is LOW; address
-acceptance and response retirement still require aggregate `HREADY` HIGH.
+There is no configuration readback, lifecycle register, global time,
+completion timestamp or rejected-write counter. XCLK detection has been
+removed; XCLK generation remains configured once during suite initialization.
+Lifecycle readiness uses the same GPIO handshake as production.
 
-A headless-only producer reset admission register keeps the synthetic source
-in reset through pending configuration application and one cache-refresh
-cycle. It releases synchronously after settlement and asserts asynchronously
-on capture STOP. This protects configuration followed immediately by START,
-including response/START coincidence. The shared lifecycle and production
-writer reset paths are unchanged. This slave remains exclusive to headless.
+Reads and writes use two wait states. Address acceptance registers local write
+enables. The following data edge captures HWDATA directly into the selected
+configuration fields, followed by a cache-refresh edge before HREADYOUT rises.
+Read data passes through a three-way 20-bit counter snapshot and a registered
+response, held stable through external stalls. The old wide diagnostic mux,
+shared write-data buffer and separate narrow/wide snapshot banks are absent.
 
-The AG32 SoC forwards selected FPGA accesses through active HTRANS; this test
-slave deliberately ignores upper HADDR bits and aliases offsets modulo 256
-bytes (for example 0x10 and 0x110). IDLE/BUSY phases do not accept an access.
-No new select input or package pin is added.
+Software waits for the write response and orders MMIO before raising START.
+The producer samples configuration caches while capture reset is asserted,
+so completed writes already have fresh caches before reset is released.
+The headless AHB-to-producer reset admission gate is removed; the shared
+production lifecycle and writer reset paths are unchanged.
 
-ABI v3 retains the MCU preload encoding introduced in v2. The cadence register stores
-`max(period_cycles, 1) - 1`; the two burst registers store
-`(cycles - 1) & 0x3FFFFF`. Reads return these stored values directly. The encoding
-helper maps zero and one to reload zero, but valid RAM-producer workloads require
-periods from eight through 65535 cycles. A zero burst value becomes the existing
-all-ones sentinel. MCU configuration validates the
-raw ranges before writing, and the ISR deadline uses `cadence_reload + 1`.
-Frame registers now store `(halfword_count - 1) & 0xFFFF`, removing per-lane
-subtraction from the source's frame-boundary comparison. MCU profiles still
-validate raw frame lengths from 700 through 65535 and pass raw lengths to the
-independent observer. Reads return stored terminal values. The signature
-rejects firmware/images using either previous register ABI.
+Cadence reload is `period_cycles - 1`, with valid periods from eight through
+65535 cycles. Frame terminals are `(halfword_count - 1) & 0xFFFF`; MCU profiles
+validate lengths from 700 through 65535 and give raw lengths to the independent
+observer. Burst terminals are `(cycles - 1) & 0x3FFFFF`, with the all-ones
+sentinel selecting continuous production. The MCU validates raw ranges before
+writing and packs related settings into the listed words.
 
-| Offset | Register |
-| --- | --- |
-| 0x00 | Measured XCLK period in SYSCLK cycles |
-| 0x04 | Shared controller state: STOPPED=0, STARTING=1, RUNNING=2, STOPPING=3 |
-| 0x08 | ABI signature |
-| 0x0C | Free-running SYSCLK counter |
-| 0x10 / 0x14 / 0x18 | Cadence reload, fractional remainder, denominator |
-| 0x1C | Stream distribution: balanced=0, 2:1:1=1 |
-| 0x20 / 0x24 / 0x28 | Frame terminal halfword index, streams 0–2 |
-| 0x2C / 0x30 | Burst window and active terminal counts |
-| 0x34 | Per-stream finite chunk limit; zero means continuous |
-| 0x38 / 0x3C | Reserved, reads zero / rejected configuration writes |
-| 0x40 / 0x44 / 0x48 | Completed chunks, streams 0–2 |
-| 0x4C / 0x50 / 0x54 | Latest completed-chunk SYSCLK timestamps |
-| 0x58 / 0x5C / 0x60 | Reserved, read zero |
+Completion counters count through STOP drain, freeze through writer reset and
+remain readable after STOP acknowledgement. Reset-to-zero GPIO toggles are
+not completions. The bench backend clears counters synchronously before each
+START GPIO write, including automatic RESTART and fault recovery, after prior
+epoch checks. Per-stream loss checks compare coherent live counter reads with
+accepted descriptors immediately before STOP. STOPPING events are deliberately
+discarded by the production service and are outside this enqueue-loss window;
+the frozen counter tail must not be equated with accepted descriptors.
 
-Epoch counters reset with the writer. Collect completion counters before STOP
-resets them. Frame length must be at least one chunk to ensure at most one frame
+Frame length must be at least one chunk to ensure at most one frame
 end per chunk. The source emits 700 little-endian halfwords per chunk, with
 three stream/pattern markers and deterministic counter-derived data. Patterns repeat every
 32 chunks; the full sequence counter continues across many ring wraps.
@@ -136,8 +123,11 @@ done only when its last chunk's word 699 has been emitted and written back.
 The RAM source publishes the complete payload/stream/valid/frame-end bundle
 four SYSCLK edges after its scheduled request. The output register updates every
 SYSCLK and capture-local reset clears it asynchronously, so STOP cannot leave a
-valid word for the next epoch. Completion timestamps record actual completed
-AHB chunks; MCU latency checks use those timestamps rather than a request phase.
+valid word for the next epoch. Independent completion counters record actual
+completed AHB chunks. GPIO ISR timing and descriptor gaps use MCU `mcycle`;
+FPGA-completion-to-ISR-entry latency is unmeasured without hardware timestamps.
+No placeholder zero or combined timestamp-based deadline qualifies that metric.
+ISR observer callbacks perform no diagnostic MMIO reads.
 
 Stream scheduling uses four one-hot slots: balanced capture cycles through
 0, 1, 2 and skips the fourth slot; skewed capture uses 0, 1, 2, 0. Each stream
@@ -147,13 +137,12 @@ even when a finite stream has stopped, so other streams can finish.
 
 The diagnostic bank stores the short cadence reload and reversible burst
 terminal encodings directly, avoiding duplicate raw/shadow configuration.
-MMIO reads the stored preload/terminal encodings directly. The producer uses a
-one-cycle hold bit for a fractional extra
+The producer uses a one-cycle hold bit for a fractional extra
 cycle and a registered burst-active flag that changes at the active/window
 terminals. This preserves the first tick, fractional phase and burst boundaries
 while separating configuration arithmetic from the producer enable path.
 Configuration must remain stable during capture; the STOPPED-only diagnostic
-write contract and lifecycle reset hold enforce this. The focused suite compares
+write contract is enforced by the MCU caller. The focused suite compares
 every valid cycle with an independent raw counter/fraction model and checks
 reset-time configuration changes, maximum-period intervals and terminal wrap.
 
@@ -166,9 +155,8 @@ rejected before configuration writes; accepted rates retain their exact value.
 
 To fit the AG32 fabric, frame lengths and frame-end counters are 16 bits.
 Finite chunk limits and producer chunk indices are 8 bits. Completed-chunk counters retain
-20 bits, burst durations retain 22 bits, and rejected-write count is 8 bits.
-Unused produced-halfword and frame-count diagnostic reads return zero, allowing
-their counters to be removed by synthesis. They remain producer simulation
+20 bits and burst durations retain 22 bits. Unused produced-halfword and
+frame-count outputs can be removed by synthesis. They remain producer simulation
 observables; the 30-bit produced-halfword observable wraps modulo `2^30`.
 The MCU verifies frames through payload reference and descriptor flags, and
 checks event loss through the retained per-stream completed-chunk counters.
@@ -181,13 +169,13 @@ In producer simulation, the default 15,833-halfword frames keep the hottest stre
 ends during the mandatory 300-second profiles. Low-rate boundary cases and
 60-second exploratory profiles also fit the 16-bit frame counter. Custom
 profiles must account for its modulo-65,536 behavior. These widths do not
-define an unlimited-duration soak test. SYSCLK remains 32 bits; event
-timestamps are 24 bits and their differences are masked with `0x00FFFFFF`.
+define an unlimited-duration soak test. FPGA timekeeping is absent; the MCU
+owns cycle and elapsed-time measurements.
 
 Normal STOP discards are counted separately from failed SPI records. Bench
 completion comparisons use the current epoch's enqueue counts, including
 epochs that stop before their first interrupt. The native observer test checks
-100 epochs, independent payload/CRC fixtures and timestamp wrap; its host
+100 epochs and independent payload/CRC fixtures; its host
 clock substitutes for `mcycle` and does not qualify AG32 ISR timing.
 
 `AG32_LOCAL` completion means CRC, FlashSPI/DMA and WR_DONE completed inside the
@@ -234,8 +222,9 @@ can therefore publish after the active interval ends.
 The caller contract requires nominal cadence of at least eight
 SYSCLK cycles. Existing 38/40/48/60 Mbps profiles have ample spacing at
 160 MHz. Firmware rejects smaller periods, and the reference tests preserve
-exact fractional request timing. ABI3 register encodings remain
-unchanged. Legacy period-one tests cover only the old producer.
+exact fractional request timing. The compact control map uses the preload and
+terminal encodings documented above. Legacy period-one tests cover only the old
+producer.
 
 STOP asynchronously cancels ownership and output validity, gates RAM writes,
 and clears per-stream validity/done bits. RAM contents are retained; invalid
