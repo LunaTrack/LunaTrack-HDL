@@ -249,3 +249,15 @@ Simulation monitors are enabled explicitly before sv2v conversion with
 the old producer runner as reference coverage. Run the unit suite, full headless
 and shared regression before Prepare/map. Measure actual area before one fit,
 and inspect the full compressed setup/hold reports in addition to `fmax.rpt`.
+
+The common AHB32 writer caches raw address increments and raw chunk decrements
+in six 15-bit and six 10-bit registers, respectively. A reservation updates
+the current values; the mandatory following ownership bubble refreshes these
+caches before the earliest next reservation. Reservation assertions verify
+that freshness invariant. Wrap flags select the base address outside the raw
+sum registers, and the original outer chunk-reset ternary remains outside
+the raw single/pair decrement selection to preserve X/Z merging. Removing the
+bubble or adding another counter-update path requires revisiting this contract.
+This optimization changes no public transaction latency. Functional regression
+passes, but current isolated headless fits still fall short of 160 MHz; retain
+the source/configuration-specific full timing reports for physical acceptance.
