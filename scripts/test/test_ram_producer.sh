@@ -174,10 +174,10 @@ run_expected_failure() {
 
 run_expected_failure \
     output_latency RAM_PRODUCER_NEG_LATENCY NEG_LATENCY \
-    'public producer output differs from the independent four-edge reference'
+    'public producer output differs from the independent five-edge reference'
 run_expected_failure \
     invalid_slot_bypass RAM_PRODUCER_NEG_BYPASS_INVALID NEG_BYPASS_INVALID \
-    'E3 did not capture the owned RAM record and local flags'
+    'E3 did not capture the owned RAM record'
 run_expected_failure \
     unsupported_cadence RAM_PRODUCER_NEG_UNSUPPORTED_CADENCE NEG_UNSUPPORTED_CADENCE \
     'RAM_TEST_PRODUCER requires cadence_reload_short >= 7'

@@ -121,7 +121,7 @@ The producer captures a finite terminal while reset is held and marks a stream
 done only when its last chunk's word 699 has been emitted and written back.
 
 The RAM source publishes the complete payload/stream/valid/frame-end bundle
-four SYSCLK edges after its scheduled request. The output register updates every
+five SYSCLK edges after its scheduled request. The output register updates every
 SYSCLK and capture-local reset clears it asynchronously, so STOP cannot leave a
 valid word for the next epoch. Independent completion counters record actual
 completed AHB chunks. GPIO ISR timing and descriptor gaps use MCU `mcycle`;
@@ -213,9 +213,14 @@ simple-dual-port mode uses full eight-bit addresses and four nine-bit byte
 enable lanes, matching the existing writer RAM model contract.
 
 A request on E0 owns its stream until writeback: E1 captures the selected
-frame terminal, E2 publishes the RAM output, E3 captures the old record and
-flags, E4 emits the old-record payload and advances the working record, and
-E5 writes the next record. Output latency is exactly four SYSCLK edges.
+frame terminal, E2 publishes the registered RAM output, E3 captures the old
+record, E4 registers frame/chunk/finite comparisons and the three marker
+selectors, E5 emits the old-record payload and advances the working record,
+and E6 writes the next record. Output latency is exactly five SYSCLK edges.
+Separating record capture from comparisons removes the RAM-output selection
+and frame comparator from the same clock path. Registering marker selectors
+also separates the chunk-position decode from the payload output mux. The
+sole 34-bit working record is reused; no second record bank is needed.
 Burst activity qualifies requests; a request accepted near a burst boundary
 can therefore publish after the active interval ends.
 

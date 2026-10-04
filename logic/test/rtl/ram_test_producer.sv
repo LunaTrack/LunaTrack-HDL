@@ -24,6 +24,7 @@ module RAM_TEST_PRODUCER(
     localparam logic [2:0] ST_E3 = 3'd3;
     localparam logic [2:0] ST_E4 = 3'd4;
     localparam logic [2:0] ST_E5 = 3'd5;
+    localparam logic [2:0] ST_E6 = 3'd6;
 
     logic [2:0] token_stage;
     logic [1:0] token_stream;
@@ -34,6 +35,7 @@ module RAM_TEST_PRODUCER(
     logic work_frame_end;
     logic work_chunk_end;
     logic work_final_chunk;
+    logic [2:0] work_marker;
 
     logic [2:0] slot_valid;
     logic [2:0] slot_done;
@@ -79,7 +81,7 @@ module RAM_TEST_PRODUCER(
     assign ram_address_a = {6'd0, token_stream};
     assign ram_address_b = {6'd0, scheduled_stream};
     assign ram_write_data = {2'b00, work_record};
-    assign ram_write = nRST && token_stage == ST_E5 && token_emit;
+    assign ram_write = nRST && token_stage == ST_E6 && token_emit;
     assign ram_read = request_fire;
     assign tick = burst_active && cadence_due && !extra_hold;
     assign request_fire = nRST && tick;
@@ -96,14 +98,14 @@ module RAM_TEST_PRODUCER(
             selected_record = ram_data_b[33:0];
 
         raw_word = '0;
-        if (nRST && token_stage == ST_E4 && token_emit) begin
+        if (nRST && token_stage == ST_E5 && token_emit) begin
             raw_word.sel = token_stream;
             raw_word.valid = 1'b1;
             raw_word.frame_end = work_frame_end;
-            case (work_record[9:0])
-                10'd0: raw_word.d = 16'hD000 | {14'd0, token_stream};
-                10'd1: raw_word.d = 16'hC000 | {11'd0, work_record[14:10]};
-                10'd2: raw_word.d = 16'hA000 |
+            case (work_marker)
+                3'b001: raw_word.d = 16'hD000 | {14'd0, token_stream};
+                3'b010: raw_word.d = 16'hC000 | {11'd0, work_record[14:10]};
+                3'b100: raw_word.d = 16'hA000 |
                                     {9'd0, token_stream, work_record[14:10]};
                 default: begin
                     case (token_stream)
@@ -223,6 +225,7 @@ module RAM_TEST_PRODUCER(
             work_frame_end <= 1'b0;
             work_chunk_end <= 1'b0;
             work_final_chunk <= 1'b0;
+            work_marker <= 3'b000;
             slot_valid <= 3'b000;
             slot_done <= 3'b000;
             produced_words_count <= 0;
@@ -246,14 +249,28 @@ module RAM_TEST_PRODUCER(
                     token_stage <= ST_E3;
                 end
                 ST_E3: begin
+                    // E2 publishes the registered RAM output after NBA. E3
+                    // owns that record before any terminal or marker decode.
                     work_record <= selected_record;
-                    work_frame_end <= selected_record[33:18] == token_frame_last;
-                    work_chunk_end <= selected_record[9:0] == 10'd699;
-                    work_final_chunk <= !unlimited_chunks &&
-                                        selected_record[17:10] == finite_last_chunk;
                     token_stage <= ST_E4;
                 end
                 ST_E4: begin
+                    // Compare a local FF bank, separating RAM/invalid-slot
+                    // substitution from the equality trees. Marker predicates
+                    // also separate the wide position decode from payload muxes.
+                    work_frame_end <= work_record[33:18] == token_frame_last;
+                    work_chunk_end <= work_record[9:0] == 10'd699;
+                    work_final_chunk <= !unlimited_chunks &&
+                                        work_record[17:10] == finite_last_chunk;
+                    case (work_record[9:0])
+                        10'd0: work_marker <= 3'b001;
+                        10'd1: work_marker <= 3'b010;
+                        10'd2: work_marker <= 3'b100;
+                        default: work_marker <= 3'b000;
+                    endcase
+                    token_stage <= ST_E5;
+                end
+                ST_E5: begin
                     if (token_emit) begin
                         work_record[33:18] <= work_frame_end ? 16'd0 :
                                               work_record[33:18] + 16'd1;
@@ -267,9 +284,9 @@ module RAM_TEST_PRODUCER(
                             frame_count[token_stream] <=
                                 frame_count[token_stream] + 1'b1;
                     end
-                    token_stage <= ST_E5;
+                    token_stage <= ST_E6;
                 end
-                ST_E5: begin
+                ST_E6: begin
                     if (token_emit) begin
                         slot_valid[token_stream] <= 1'b1;
                         if (work_chunk_end && work_final_chunk)

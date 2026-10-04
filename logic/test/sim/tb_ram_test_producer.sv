@@ -41,8 +41,8 @@ module TB_RAM_TEST_PRODUCER;
         .frame_count2(frame_count2)
     );
 
-    logic [4:0] expected_due_valid;
-    packed16_t expected_due_packet [0:4];
+    logic [5:0] expected_due_valid;
+    packed16_t expected_due_packet [0:5];
     integer sim_cycle;
     integer ref_cadence;
     integer ref_rate_phase;
@@ -147,7 +147,7 @@ module TB_RAM_TEST_PRODUCER;
     task automatic reset_reference;
         begin
             expected_due_valid = 0;
-            for (integer slot = 0; slot < 5; slot = slot + 1)
+            for (integer slot = 0; slot < 6; slot = slot + 1)
                 expected_due_packet[slot] = '0;
             ref_cadence = 0;
             ref_cadence = 0;
@@ -253,7 +253,7 @@ module TB_RAM_TEST_PRODUCER;
         begin
             if (dut.token_stage !== 3'd0 || dut.ram_read !== 1'b0 ||
                 dut.ram_write !== 1'b0 || word_out.valid !== 1'b0 ||
-                expected_due_valid !== 5'b00000)
+                expected_due_valid !== 6'b000000)
                 fail("counter-wrap fixture was not applied at an idle drained boundary");
             dut.produced_words_count = produced_value;
             dut.frame_count[0] = frame0_value;
@@ -273,7 +273,7 @@ module TB_RAM_TEST_PRODUCER;
         begin
             if (dut.token_stage !== 3'd0 || dut.ram_read !== 1'b0 ||
                 dut.ram_write !== 1'b0 || word_out.valid !== 1'b0 ||
-                expected_due_valid !== 5'b00000)
+                expected_due_valid !== 6'b000000)
                 fail("burst-wrap fixture was not applied at an idle drained boundary");
             dut.burst_cycle = cycle_value;
             dut.burst_active = active_value;
@@ -308,7 +308,7 @@ module TB_RAM_TEST_PRODUCER;
                 fail("finite 1/2-chunk epoch did not exhaust all streams exactly");
             run_cycles(32);
             if (produced_words !== expected_total || word_out.valid !== 1'b0 ||
-                expected_due_valid !== 5'b00000 || dut.token_stage !== 3'd0)
+                expected_due_valid !== 6'b000000 || dut.token_stage !== 3'd0)
                 fail("finite exhausted streams emitted output after their final chunk");
         end
     endtask
@@ -336,10 +336,10 @@ module TB_RAM_TEST_PRODUCER;
                 @(posedge SYSCLK);
                 #0.2;
             end
-            if (phase == 4 && word_out.valid !== 1'b1)
-                fail("E4 cancellation fixture did not reach the output-before-write stage");
-            if (phase == 5 && dut.slot_valid[0] !== 1'b1)
-                fail("E5 cancellation fixture did not complete RAM writeback");
+            if (phase == 5 && word_out.valid !== 1'b1)
+                fail("E5 cancellation fixture did not reach the output-before-write stage");
+            if (phase == 6 && dut.slot_valid[0] !== 1'b1)
+                fail("E6 cancellation fixture did not complete RAM writeback");
             @(negedge SYSCLK);
             nRST = 1'b0;
             #0.2;
@@ -360,7 +360,7 @@ module TB_RAM_TEST_PRODUCER;
         sim_cycle = sim_cycle + 1;
         expected_now = '0;
         expected_due_now = '0;
-        expected_slot = sim_cycle % 5;
+        expected_slot = sim_cycle % 6;
 
         if (!nRST) begin
             reset_reference();
@@ -378,7 +378,7 @@ module TB_RAM_TEST_PRODUCER;
             end
 
             if (dut.raw_word !== expected_due_now)
-                fail("pre-output UPDATE word differs from the independent four-edge reference");
+                fail("pre-output UPDATE word differs from the independent five-edge reference");
 
             expected_tick = ref_burst_active && ref_cadence == 0;
             if (dut.ram_read !== expected_tick[0])
@@ -416,8 +416,8 @@ module TB_RAM_TEST_PRODUCER;
                         expected_stream, expected_position, expected_index
                     );
                 end
-                expected_due_packet[(sim_cycle + 4) % 5] = expected_now;
-                expected_due_valid[(sim_cycle + 4) % 5] = 1'b1;
+                expected_due_packet[(sim_cycle + 5) % 6] = expected_now;
+                expected_due_valid[(sim_cycle + 5) % 6] = 1'b1;
 
                 align_active = 1;
                 align_request_cycle = sim_cycle;
@@ -499,38 +499,33 @@ module TB_RAM_TEST_PRODUCER;
             if (sim_cycle == align_request_cycle + 2 && align_record_valid &&
                 dut.ram_data_b[33:0] !== align_old_record)
                 fail("x36 RAM output did not align to the one-shot E0/E1/E2 request");
-            if (sim_cycle == align_request_cycle + 3) begin
+            if (sim_cycle == align_request_cycle + 3 && dut.work_record !== align_old_record)
+                fail("E3 did not capture the owned RAM record");
+            if (sim_cycle == align_request_cycle + 4) begin
                 if (dut.work_record !== align_old_record ||
                     dut.work_frame_end !== (align_old_record[33:18] == align_terminal) ||
                     dut.work_chunk_end !== (align_old_record[9:0] == 10'd699) ||
                     dut.work_final_chunk !==
-                        (!ref_unlimited && align_old_record[17:10] == ref_finite_last)) begin
-                    $display("E3 cycle=%0d request_cycle=%0d expected_owner=%0d token_stage=%0d token_owner=%0d token_invalid=%b slot_valid=%b ram_read=%b ram_rec=%h rec=%h exp_rec=%h frame_end=%b exp=%b chunk_end=%b exp=%b final=%b exp=%b terminal=%h captured_terminal=%h unlimited=%0d last=%0d",
-                             sim_cycle, align_request_cycle, align_stream,
-                             dut.token_stage, dut.token_stream, dut.token_invalid,
-                             dut.slot_valid[align_stream], dut.ram_read,
-                             dut.ram_data_b[33:0], dut.work_record, align_old_record,
-                             dut.work_frame_end,
-                             (align_old_record[33:18] == align_terminal),
-                             dut.work_chunk_end, (align_old_record[9:0] == 10'd699),
-                             dut.work_final_chunk,
-                             (!ref_unlimited && align_old_record[17:10] == ref_finite_last),
-                             align_terminal, dut.token_frame_last,
-                             ref_unlimited, ref_finite_last);
-                    fail("E3 did not capture the owned RAM record and local flags");
-                end
+                        (!ref_unlimited && align_old_record[17:10] == ref_finite_last))
+                    fail("E4 registered-record comparison differs from independent flags");
+                case (align_old_record[9:0])
+                    10'd0: if (dut.work_marker !== 3'b001) fail("E4 marker zero decode");
+                    10'd1: if (dut.work_marker !== 3'b010) fail("E4 marker one decode");
+                    10'd2: if (dut.work_marker !== 3'b100) fail("E4 marker two decode");
+                    default: if (dut.work_marker !== 3'b000) fail("E4 ordinary payload decode");
+                endcase
             end
-            if (sim_cycle == align_request_cycle + 5) begin
+            if (sim_cycle == align_request_cycle + 6) begin
                 if (align_emit &&
                     {dut.state_ram.wide_sdp.mem[2 * align_stream + 1],
                      dut.state_ram.wide_sdp.mem[2 * align_stream]} !==
                         {2'b00, align_new_record})
-                    fail("E5 RAM writeback differs from the independent record update");
+                    fail("E6 RAM writeback differs from the independent record update");
                 if (align_emit && dut.slot_valid[align_stream] !== 1'b1)
-                    fail("slot validity was not set on the E5 write edge");
+                    fail("slot validity was not set on the E6 write edge");
                 if (align_emit && align_chunk_end && align_final_chunk &&
                     dut.slot_done[align_stream] !== 1'b1)
-                    fail("finite completion was not marked with the E5 write");
+                    fail("finite completion was not marked with the E6 write");
                 if (align_emit)
                     ref_slot_valid[align_stream] = 1;
                 align_active = 0;
@@ -540,7 +535,7 @@ module TB_RAM_TEST_PRODUCER;
         if (output_differs(word_out, expected_due_now)) begin
             $display("cycle=%0d got=%h expected=%h token=%0d req=%b",
                      sim_cycle, word_out, expected_due_now, dut.token_stage, dut.ram_read);
-            fail("public producer output differs from the independent four-edge reference");
+            fail("public producer output differs from the independent five-edge reference");
         end
 
         if (produced_words !== {2'd0, ref_produced_count} ||
@@ -570,7 +565,7 @@ module TB_RAM_TEST_PRODUCER;
 `endif
 
         // Poison is deliberately present before the first access. Invalid slots
-        // must emit from zero records, then become valid only after E5 writeback.
+        // must emit from zero records, then become valid only after E6 writeback.
         begin_epoch(16'd7, 8'd0, 8'd1, 1'b0, 8'd0,
                     16'd699, 16'd699, 16'd699,
                     22'h3fffff, 22'h3fffff);
@@ -631,7 +626,7 @@ module TB_RAM_TEST_PRODUCER;
         run_cycles(80);
 
         // Seed the last word of chunk 31 and chunk 255. The output is checked
-        // from the pre-update record; RAM contents are checked only after E5.
+        // from the pre-update record; RAM contents are checked only after E6.
         begin_epoch(16'd7, 8'd0, 8'd1, 1'b0, 8'd0,
                     16'd200, 16'd200, 16'd200,
                     22'h3fffff, 22'h3fffff);
@@ -651,10 +646,10 @@ module TB_RAM_TEST_PRODUCER;
         seed_slot(0, 16'd100, 8'd254, 10'd699);
         run_cycles(140);
         if (dut.slot_done[0] !== 1'b1 || ref_slot_done[0] !== 1)
-            fail("finite 255th chunk did not stop stream zero after E5");
+            fail("finite 255th chunk did not stop stream zero after E6");
 
         // Short finite limits exercise both schedule modes and prove that no
-        // stream emits after its last chunk has drained through E5.
+        // stream emits after its last chunk has drained through E6.
         run_finite_epoch(8'd1, 1'b0);
         run_finite_epoch(8'd2, 1'b0);
         run_finite_epoch(8'd1, 1'b1);
@@ -682,13 +677,13 @@ module TB_RAM_TEST_PRODUCER;
                 fail("full skewed finite 255-chunk epoch did not complete exactly");
             run_cycles(32);
             if (produced_words !== 32'd535500 || word_out.valid !== 1'b0 ||
-                expected_due_valid !== 5'b00000 || dut.token_stage !== 3'd0)
+                expected_due_valid !== 6'b000000 || dut.token_stage !== 3'd0)
                 fail("full skewed exhausted streams emitted output after drain");
         end
 
-        // Reset each E0..E5 ownership phase. E4 specifically verifies that
+        // Reset each E0..E6 ownership phase. E5 specifically verifies that
         // asynchronous STOP cancels an output before the pending RAM write.
-        for (reset_phase = 0; reset_phase <= 5; reset_phase = reset_phase + 1)
+        for (reset_phase = 0; reset_phase <= 6; reset_phase = reset_phase + 1)
             cancel_at_pipeline_phase(reset_phase);
 
         $display("RAM PRODUCER POSITIVE CASES PASS: cadence/fraction/burst, x36 latency, poison, finite limit, wraps and reset cancellation");
@@ -699,10 +694,10 @@ module TB_RAM_TEST_PRODUCER;
 `ifdef RAM_PRODUCER_NEG_LATENCY
     initial begin
         if ($test$plusargs("NEG_LATENCY")) begin
-            wait (nRST && dut.token_stage == 3'd4 && dut.token_emit);
+            wait (nRST && dut.token_stage == 3'd5 && dut.token_emit);
             @(negedge SYSCLK);
             force dut.word_out = previous_public_sample;
-            $display("RAM PRODUCER NEGATIVE INJECT: public output held at the previous cycle");
+            $display("RAM PRODUCER NEGATIVE INJECT: five-edge public output held at the previous cycle");
         end
     end
 `endif
