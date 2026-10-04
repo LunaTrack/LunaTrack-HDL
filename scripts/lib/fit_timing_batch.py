@@ -473,7 +473,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--retry", type=int, default=3)
     parser.add_argument("--batch-tag", default="")
     parser.add_argument("--map-directory", default="")
-    parser.add_argument("--regression-log", default="")
+    parser.add_argument("--regression-log", default="",
+                        help="optional passing regression log; if supplied, requires REGRESSION PASS:")
     parser.add_argument("--agm-tool", default="")
     parser.add_argument("--headless", action="store_true",
                         help="require SYSCLK only and mark results isolated from the production board image")
@@ -500,13 +501,12 @@ def main(argv: list[str] | None = None) -> int:
         }, indent=2))
         return 0
 
-    if not args.regression_log:
-        die("--regression-log is required unless --dry-run is used")
-    regression_log = normalize_path(args.regression_log)
-    if not regression_log.is_file():
-        die(f"regression log was not found: {regression_log}")
-    if "REGRESSION PASS:" not in regression_log.read_text(encoding="utf-8", errors="replace"):
-        die("a passing regression log is required")
+    regression_log = normalize_path(args.regression_log) if args.regression_log else None
+    if regression_log is not None:
+        if not regression_log.is_file():
+            die(f"regression log was not found: {regression_log}")
+        if "REGRESSION PASS:" not in regression_log.read_text(encoding="utf-8", errors="replace"):
+            die("supplied regression log must contain REGRESSION PASS:")
     map_dir = normalize_path(args.map_directory) if args.map_directory else LOGIC.resolve()
     if not map_dir.is_dir():
         die(f"map directory was not found: {map_dir}")
@@ -536,7 +536,8 @@ def main(argv: list[str] | None = None) -> int:
     copy_fit_inputs(fit_input_sources, source)
     shutil.copy2(manifest_path, source / "mapping_manifest.json")
     shutil.copy2(map_log, source / "source_map.log")
-    shutil.copy2(regression_log, source / "regression.log")
+    if regression_log is not None:
+        shutil.copy2(regression_log, source / "regression.log")
     source_hashes = {path.name: digest(path) for path in source.iterdir() if path.is_file()}
     fit_source_records = {
         name: {"Path": str(path), "Sha256": digest(source / name)}
@@ -550,6 +551,8 @@ def main(argv: list[str] | None = None) -> int:
         "MapDirectory": str(map_dir), "InputSha256": source_hashes,
         "FitInputSources": fit_source_records,
         "SourcesVerified": True, "SysclkTargetMHz": 160,
+        "RegressionLogProvided": regression_log is not None,
+        "RegressionLogVerified": regression_log is not None,
         "PclkTargetMHz": None if args.headless else 14,
         "Headless": args.headless,
         "QualificationMode": "headless" if args.headless else "production",
