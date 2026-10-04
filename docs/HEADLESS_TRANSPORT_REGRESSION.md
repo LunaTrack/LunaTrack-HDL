@@ -212,3 +212,44 @@ the SDK 4,092-byte single-transfer boundary. Actual CRC byte ordering, DMA timin
 and physical SPI behavior still require the AG32/board acceptance stages.
 Run `scripts/test/test_sdk_crc_qualification.sh` for ownership, timeout, late
 completion, CPU/DMA mismatch and metadata/payload host register-stub coverage.
+
+## RAM producer prototype and next integration gate
+
+`logic/test/rtl/ram_test_producer.sv` is a test-only prototype. It is not yet
+instantiated by `HEADLESS_MAIN`; the current mapped headless image still uses
+the previously qualified counter producer. Prototype unit results do not
+qualify an integrated image or establish 160 MHz closure.
+
+The prototype stores three 34-bit stream records in one additional x36 M9K.
+Each record contains a 10-bit chunk position, an 8-bit chunk index and a
+16-bit frame position. One shared working register sequences the RAM read,
+frame/finite comparisons, payload generation and writeback. The supported
+simple-dual-port mode uses full eight-bit addresses and four nine-bit byte
+enable lanes, matching the existing writer RAM model contract.
+
+A request on E0 owns its stream until writeback: E1 captures the selected
+frame terminal, E2 publishes the RAM output, E3 captures the old record and
+flags, E4 emits the old-record payload and advances the working record, and
+E5 writes the next record. Output latency is exactly four SYSCLK edges.
+Burst activity qualifies requests; a request accepted near a burst boundary
+can therefore publish after the active interval ends.
+
+The proposed caller contract requires nominal cadence of at least eight
+SYSCLK cycles. Existing 38/40/48/60 Mbps profiles have ample spacing at
+160 MHz. Before integration, firmware must reject smaller periods and tests
+must preserve exact fractional request timing. ABI3 register encodings remain
+unchanged. Legacy period-one tests cover only the old producer.
+
+STOP asynchronously cancels ownership and output validity, gates RAM writes,
+and clears per-stream validity/done bits. RAM contents are retained; invalid
+records initialize lazily from zero regardless of stored data. Already accepted
+writer data follows the existing drain/reset contract. Production RTL,
+clock constraints and lifecycle interfaces are unchanged.
+
+Run `scripts/test/test_ram_producer.sh` for the independent request/payload
+oracle, fixed latency, poisoned RAM, finite limits, wrap and reset fixtures.
+Simulation monitors are enabled explicitly before sv2v conversion with
+`RAM_PRODUCER_SIM_CHECKS`; synthesis conversion leaves them absent. Preserve
+the old producer runner as reference coverage. Integrate only after the new
+unit suite passes, then run full headless and shared regression, update the
+firmware caller guard, and prepare/map to measure actual area before one fit.
