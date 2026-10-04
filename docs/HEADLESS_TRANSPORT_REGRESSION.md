@@ -107,6 +107,11 @@ accepted descriptors immediately before STOP. STOPPING events are deliberately
 discarded by the production service and are outside this enqueue-loss window;
 the frozen counter tail must not be equated with accepted descriptors.
 
+Each completion counter uses two ten-bit halves and a registered carry
+predicate. Both halves update on the same event edge, including consecutive
+events, so an MMIO snapshot remains coherent at a low-half rollover. Clear
+resets both halves and the predicate; the wire value still wraps modulo 2^20.
+
 Frame length must be at least one chunk to ensure at most one frame
 end per chunk. The source emits 700 little-endian halfwords per chunk, with
 three stream/pattern markers and deterministic counter-derived data. Patterns repeat every
