@@ -3,19 +3,120 @@
 // Small tests for semantics a two-state simulator cannot prove. Exhaustive and
 // golden workloads run in C++; historical SV benches are preserved in Git.
 module TB_FOUR_STATE;
-    wire med_done, dvp_done, main_done, ram_done;
+    wire med_done, dvp_done, main_done, ram_done, pending_done;
     FOUR_STATE_MED med(med_done);
     FOUR_STATE_DVP dvp(dvp_done);
     FOUR_STATE_MAIN main_pins(main_done);
     FOUR_STATE_RAM ram(ram_done);
+    FOUR_STATE_AHB_PENDING pending_control(pending_done);
     initial begin
-        wait (med_done && dvp_done && main_done && ram_done);
-        $display("PASS TB_FOUR_STATE: MED X/borders/invalid/reset, DVP CDC startup, MAIN Z, RAM reference");
+        wait (med_done && dvp_done && main_done && ram_done && pending_done);
+        $display("PASS TB_FOUR_STATE: MED X/borders/invalid/reset, DVP CDC startup, MAIN Z, RAM reference, AHB pending control");
         $finish;
     end
     initial begin
         #100000;
         $fatal(1, "four-state suite timeout");
+    end
+endmodule
+
+// Compare actual pending-register updates with the original procedural control
+// model, including states that the ordinary two-state workloads cannot cover.
+module FOUR_STATE_AHB_PENDING(output logic done = 0);
+    logic clk = 0, nrst = 0, stop = 0;
+    packed16_t word_in = '0;
+    ahb_master_if bus();
+    wire [2:0] chunks, frames;
+    wire drained;
+    AHB_MEM32_PIPELINE dut(.SYSCLK(clk), .nRST(nrst), .stop_request(stop),
+        .word_in(word_in), .ahb(bus), .interrupts_out(chunks),
+        .frame_end_out(frames), .drain_done(drained));
+    logic pending, parity, old_single;
+    logic [2:0] expected_valid, expected_parity, expected_frame;
+    logic [15:0] expected_data [0:2];
+    integer selected;
+
+    function automatic logic four_value(input integer digit);
+        case (digit)
+            0: four_value = 1'b0;
+            1: four_value = 1'b1;
+            2: four_value = 1'bx;
+            default: four_value = 1'bz;
+        endcase
+    endfunction
+
+    initial begin
+        bus.hreadyout = 0; bus.hresp = 0; bus.hrdata = 0;
+        for (integer vector = 0; vector < 65536; vector++) begin
+            nrst = four_value((vector >> 14) & 3);
+            stop = four_value((vector >> 12) & 3);
+            word_in.valid = four_value((vector >> 10) & 3);
+            word_in.sel[1] = four_value((vector >> 8) & 3);
+            word_in.sel[0] = four_value((vector >> 6) & 3);
+            pending = four_value((vector >> 4) & 3);
+            parity = four_value((vector >> 2) & 3);
+            word_in.frame_end = four_value(vector & 3);
+            word_in.d = 16'hx731;
+            #0.1;
+            // Seed each lane's old state independently of preceding vectors.
+            dut.pending_valid0 = pending;
+            dut.pending_valid1 = pending;
+            dut.pending_valid2 = pending;
+            dut.input_offset_parity0 = parity;
+            dut.input_offset_parity1 = parity;
+            dut.input_offset_parity2 = parity;
+            dut.pending_data0 = 16'h5a00;
+            dut.pending_data1 = 16'h5a01;
+            dut.pending_data2 = 16'h5a02;
+            dut.pending_frame_end0 = 1'b1;
+            dut.pending_frame_end1 = 1'b1;
+            dut.pending_frame_end2 = 1'b1;
+            expected_valid = {3{pending}};
+            expected_parity = {3{parity}};
+            expected_frame = 3'b111;
+            for (integer lane = 0; lane < 3; lane++)
+                expected_data[lane] = 16'h5a00 + lane;
+            selected = -1;
+            case (word_in.sel)
+                2'd0: selected = 0;
+                2'd1: selected = 1;
+                2'd2: selected = 2;
+                default: ;
+            endcase
+            // Original selected-stream combinational if/else semantics.
+            old_single = 1'b0;
+            if (word_in.valid && word_in.sel < 2'd3) begin
+                if (pending) begin
+                    old_single = 1'b0;
+                end else if (parity || word_in.frame_end) begin
+                    old_single = 1'b1;
+                end
+            end
+            if (!nrst) begin
+                expected_valid = 0;
+                expected_parity = 0;
+            end else if (!stop && word_in.valid && word_in.sel < 2'd3) begin
+                if (selected >= 0) begin
+                    expected_parity[selected] = ~parity;
+                    expected_valid[selected] = !(pending || old_single);
+                    if (!pending && !old_single) begin
+                        expected_data[selected] = word_in.d;
+                        expected_frame[selected] = word_in.frame_end;
+                    end
+                end
+            end
+            #0.1; clk = 1; #0.1;
+            if ({dut.pending_valid2, dut.pending_valid1, dut.pending_valid0} !== expected_valid ||
+                {dut.input_offset_parity2, dut.input_offset_parity1, dut.input_offset_parity0} !== expected_parity ||
+                {dut.pending_frame_end2, dut.pending_frame_end1, dut.pending_frame_end0} !== expected_frame ||
+                dut.pending_data0 !== expected_data[0] ||
+                dut.pending_data1 !== expected_data[1] ||
+                dut.pending_data2 !== expected_data[2])
+                $fatal(1, "AHB pending control four-state mismatch vector=%0d", vector);
+            clk = 0; #0.1;
+        end
+        $display("PASS four-state AHB pending: 65536 reset/STOP/valid/tag/pending/parity/frame vectors");
+        done = 1;
     end
 endmodule
 
