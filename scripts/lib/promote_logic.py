@@ -64,10 +64,17 @@ def qualify(directory, batch=False, headless=False):
     sysclk = clocks.get(SYSCLK)
     if sysclk is None or sysclk < 160:
         raise ValueError('SYSCLK Fmax must be >=160 MHz')
+    config_path = directory / 'fit_config.json'
+    config = None
+    if config_path.is_file():
+        config = json.loads(read(config_path))
+        if not isinstance(config, dict):
+            raise ValueError('fit config must be a JSON object')
     if headless:
-        config = json.loads(read(directory / 'fit_config.json'))
-        if not isinstance(config, dict) or config.get('production_board_bin_untouched') is not True:
+        if config is None or config.get('production_board_bin_untouched') is not True:
             raise ValueError('headless fit config must confirm production binary isolation')
+    elif config and config.get('production_board_bin_untouched') is True:
+        raise ValueError('headless fit requires explicit --headless')
     elif any(clocks.get(f'dvp{camera}_pclk', 0) < 14 for camera in range(3)):
         raise ValueError('all three camera PCLK Fmax values must be >=14 MHz')
 
@@ -105,8 +112,20 @@ def qualify(directory, batch=False, headless=False):
         summary = json.loads(read(metadata_path))
         if not isinstance(summary, dict):
             raise ValueError('summary must be a JSON object')
-        if summary.get('Status') != 'PASS' or summary.get('NetlistVerified') is not True:
+        allowed_statuses = {'HEADLESS_PASS', 'PASS'} if headless else {'PASS'}
+        if summary.get('Status') not in allowed_statuses or summary.get('NetlistVerified') is not True:
             raise ValueError('summary does not qualify status/netlist')
+        if headless:
+            has_headless_metadata = ('Headless' in summary or
+                                     'QualificationMode' in summary)
+            if has_headless_metadata and (
+                    summary.get('Headless') is not True or
+                    summary.get('QualificationMode') != 'headless'):
+                raise ValueError('headless summary must confirm headless qualification')
+            if summary.get('Status') == 'HEADLESS_PASS' and not has_headless_metadata:
+                raise ValueError('headless summary must confirm headless qualification')
+        if not headless and summary.get('Headless') is True:
+            raise ValueError('headless candidate requires explicit --headless')
         for key in ('ExitCode', 'ToolErrors', 'FinalOverflow', 'FinalConflict'):
             if finite(summary.get(key), key) != 0:
                 raise ValueError(f'summary {key} is not zero')
