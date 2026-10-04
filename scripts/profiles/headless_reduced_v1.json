@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "name": "seed888_basic_aggressive_timing_more_highest",
+      "seed": 888,
+      "settings": {
+        "Fitting": "timing_more",
+        "Effort": "highest",
+        "Skew": "basic",
+        "HoldX": "aggressive",
+        "Skope": "all",
+        "Tuning": "sharpest"
+      }
+    },
+    {
+      "name": "seed123_base",
+      "seed": 123,
+      "settings": {
+        "Fitting": "timing_more",
+        "Effort": "highest",
+        "Skew": "boosted",
+        "HoldX": "aggressive",
+        "Skope": "all",
+        "Tuning": "sharpest"
+      }
+    },
+    {
+      "name": "seed1_base",
+      "seed": 1,
+      "settings": {
+        "Fitting": "timing_more",
+        "Effort": "highest",
+        "Skew": "boosted",
+        "HoldX": "aggressive",
+        "Skope": "all",
+        "Tuning": "sharpest"
+      }
+    },
+    {
+      "name": "seed777_basic_default_timing_highest",
+      "seed": 777,
+      "settings": {
+        "Fitting": "timing",
+        "Effort": "highest",
+        "Skew": "basic",
+        "HoldX": "default",
+        "Skope": "all",
+        "Tuning": "sharpest"
+      }
+    },
+    {
+      "name": "seed42_advanced_default",
+      "seed": 42,
+      "settings": {
+        "Fitting": "timing_more",
+        "Effort": "highest",
+        "Skew": "advanced",
+        "HoldX": "default",
+        "Skope": "all",
+        "Tuning": "sharpest"
+      }
+    },
+    {
+      "name": "seed1001_base",
+      "seed": 1001,
+      "settings": {
+        "Fitting": "timing_more",
+        "Effort": "highest",
+        "Skew": "boosted",
+        "HoldX": "aggressive",
+        "Skope": "all",
+        "Tuning": "sharpest"
+      }
+    }
+  ]
+}
