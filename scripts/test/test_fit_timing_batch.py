@@ -162,6 +162,16 @@ class FitProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "valid inputs array"):
             batch._validate_mapping_manifest(manifest, self.root)
 
+    def test_explicit_regression_log_rejects_missing_or_nonpassing_file(self):
+        log = self.root / "optional-regression.log"
+        with patch.object(batch, "resolve_agm") as resolve_agm:
+            with self.assertRaisesRegex(SystemExit, "regression log was not found"):
+                batch.main(["--regression-log", str(log)])
+            log.write_text("DIAGNOSTIC PASS: partial suite", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "must contain REGRESSION PASS:"):
+                batch.main(["--regression-log", str(log)])
+            resolve_agm.assert_not_called()
+
     def test_mocked_headless_fit_skips_only_camera_clocks_and_marks_isolation(self):
         source = self.root / "inputs"
         source.mkdir()
@@ -221,6 +231,10 @@ class FitProfileTests(unittest.TestCase):
             ]), 0)
         result_root = logic_dir / "build/timing_batch_mock_batch"
         manifest = json.loads((result_root / "batch_manifest.json").read_text())
+        self.assertTrue(manifest["RegressionLogProvided"])
+        self.assertTrue(manifest["RegressionLogVerified"])
+        self.assertEqual((result_root / "inputs/regression.log").read_text(),
+                         regression_log.read_text())
         selection = manifest["ProfileSelection"]
         self.assertEqual(selection["OriginalProfileText"], original_profile)
         self.assertEqual(selection["ProfileFileSha256"], hashlib.sha256(original_profile_bytes).hexdigest().upper())
@@ -232,6 +246,21 @@ class FitProfileTests(unittest.TestCase):
         self.assertEqual((result_root / "inputs/af_ip.tcl").read_text(), "generic:af_ip")
         self.assertEqual((result_root / "mock_run/summary.json").read_text() and
                          json.loads((result_root / "mock_run/summary.json").read_text())["Status"], "HEADLESS_PASS")
+
+        with patch.object(batch, "LOGIC", logic_dir), \
+             patch.object(batch, "resolve_agm", return_value="mock-agm"), \
+             patch.object(batch.subprocess, "run", side_effect=mock_agm_run):
+            self.assertEqual(batch.main([
+                "--profiles", str(profile_path), "--headless", "--jobs", "1",
+                "--batch-tag", "no_regression", "--map-directory", str(map_dir),
+                "--agm-tool", "mock-agm",
+            ]), 0)
+        unchecked_root = logic_dir / "build/timing_batch_no_regression"
+        unchecked_manifest = json.loads((unchecked_root / "batch_manifest.json").read_text())
+        self.assertFalse(unchecked_manifest["RegressionLogProvided"])
+        self.assertFalse(unchecked_manifest["RegressionLogVerified"])
+        self.assertNotIn("regression.log", unchecked_manifest["InputSha256"])
+        self.assertFalse((unchecked_root / "inputs/regression.log").exists())
 
 
 if __name__ == "__main__":

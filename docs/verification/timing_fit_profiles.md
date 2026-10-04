@@ -50,8 +50,12 @@ No physical fits were run for this change. The recorded headless baseline was
 clears the requested high-140s/150+ MHz improvement threshold before spending
 time on the six-profile headless batch.
 
-For an actual headless batch, keep the normal passing-regression and mapped
-source gates and pass `--headless` explicitly. Headless qualification requires
+For an actual headless batch, keep the mapped-source gates and pass `--headless`
+explicitly. `--regression-log` is optional. When supplied, the file must exist
+and contain `REGRESSION PASS:`; it is copied and hashed with the batch inputs.
+When omitted, no regression file is copied and the manifest records
+`RegressionLogProvided: false` and `RegressionLogVerified: false`. Timing fit
+success does not establish functional regression qualification. Headless qualification requires
 SYSCLK Fmax >=160 MHz and nonnegative setup/hold slack; it skips camera PCLK
 checks only in this explicit mode. The batch manifest records `Headless`,
 `ProductionBoardBinUntouched`, each selected full configuration, the exact
