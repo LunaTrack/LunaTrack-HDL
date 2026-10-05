@@ -129,6 +129,8 @@ module TB_HEADLESS_TEST;
 
     always @(posedge clk) begin
         #0.2;
+        if (!dut.capture_nrst && dut.word_in[3] !== 1'b0)
+            $fatal(1, "capture reset left a valid buffered word");
         if (!dut.writer_nrst) begin
             if (pending_write) $fatal(1, "writer reset interrupted an AHB transaction");
             previous_chunks = 0;
@@ -323,18 +325,18 @@ module TB_HEADLESS_TEST;
         begin
             // Configuration is applied in the final AHB data phase. START
             // follows immediately after its response; the first active edge
-            // samples that new period and the first public word appears N+2
+            // samples that new period and the buffered word appears N+3
             // active edges later, then every N edges.
             start_after_config_write('h00, period);
             while (!dut.capture_nrst) @(negedge clk);
-            for (cycle = 1; cycle <= 2 * period + 2; cycle = cycle + 1) begin
+            for (cycle = 1; cycle <= 2 * period + 3; cycle = cycle + 1) begin
                 @(posedge clk); #0.1;
-                if (cycle == period + 2 || cycle == 2 * period + 2) begin
+                if (cycle == period + 3 || cycle == 2 * period + 3) begin
                     if (!dut.word_in[3])
                         $fatal(1, "period %0d omitted public word at active edge %0d",
                                period, cycle);
                     if (dut.word_in[19:4] !==
-                        (cycle == period + 2 ? 16'hD000 : 16'hD001))
+                        (cycle == period + 3 ? 16'hD000 : 16'hD001))
                         $fatal(1, "period %0d first streams/payload wrong at edge %0d: %h",
                                period, cycle, dut.word_in[19:4]);
                 end else if (dut.word_in[3]) begin

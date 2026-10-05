@@ -74,13 +74,22 @@ module HEADLESS_MAIN(
         .HRDATA(mem_ahb_hrdata)
     );
 
+    packed16_t word_buf;
+
     SIMPLE_TEST_PRODUCER producer(
         .SYSCLK(sys_clock), .nRST(capture_nrst),
         .period_cycles(period_cycles), .stream_skew(stream_skew),
         .max_chunks(max_chunks), .frame_last0(frame_last0),
         .frame_last1(frame_last1), .frame_last2(frame_last2),
-        .word_out(word_in)
+        .word_out(word_buf)
     );
+
+    always_ff @(posedge sys_clock or negedge capture_nrst) begin
+        if (!capture_nrst)
+            word_in <= '0;
+        else
+            word_in <= word_buf;
+    end
 
     AHB_MEM32_PIPELINE ahb_pipeline(
         .nRST(writer_nrst), .SYSCLK(sys_clock), .stop_request(stop_request),
