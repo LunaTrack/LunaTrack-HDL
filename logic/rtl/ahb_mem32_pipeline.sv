@@ -104,6 +104,7 @@ module AHB_MEM32_PIPELINE #(
     logic [2:0] dispatch_onehot;
     logic [1:0] bus_state;
     logic [2:0] frame_phase;
+    logic [2:0] frame_toggle_enable;
     logic [1:0] drain_idle_count;
 
     wire fetch_to_dispatch = fetch_valid && !dispatch_valid;
@@ -447,11 +448,22 @@ module AHB_MEM32_PIPELINE #(
             interrupts_out <= 3'b000;
             frame_end_out <= 3'b000;
             frame_phase <= 3'b000;
+            frame_toggle_enable <= 3'b000;
         end else begin
             case (bus_state)
                 BUS_IDLE: begin
                     if (command_valid) begin
                         bus_word <= command_word;
+                        frame_toggle_enable <= 3'b000;
+                        case (command_word.sel)
+                            2'd0: if (command_word.frame_end)
+                                frame_toggle_enable[0] <= 1'b1;
+                            2'd1: if (command_word.frame_end)
+                                frame_toggle_enable[1] <= 1'b1;
+                            2'd2: if (command_word.frame_end)
+                                frame_toggle_enable[2] <= 1'b1;
+                            default: ;
+                        endcase
                         bus_state <= BUS_ADDRESS;
                     end
                 end
@@ -462,10 +474,14 @@ module AHB_MEM32_PIPELINE #(
                 BUS_DATA: begin
                     if (ahb.hreadyout) begin
                         bus_state <= BUS_IDLE;
+                        if (frame_toggle_enable[0])
+                            frame_phase[0] <= ~frame_phase[0];
+                        if (frame_toggle_enable[1])
+                            frame_phase[1] <= ~frame_phase[1];
+                        if (frame_toggle_enable[2])
+                            frame_phase[2] <= ~frame_phase[2];
                         case (bus_word.sel)
                             2'd0: begin
-                                if (bus_word.frame_end)
-                                    frame_phase[0] <= ~frame_phase[0];
                                 if (bus_word.chunk_end) begin
                                     frame_end_out[0] <= bus_word.frame_end ?
                                         ~frame_phase[0] : frame_phase[0];
@@ -473,8 +489,6 @@ module AHB_MEM32_PIPELINE #(
                                 end
                             end
                             2'd1: begin
-                                if (bus_word.frame_end)
-                                    frame_phase[1] <= ~frame_phase[1];
                                 if (bus_word.chunk_end) begin
                                     frame_end_out[1] <= bus_word.frame_end ?
                                         ~frame_phase[1] : frame_phase[1];
@@ -482,8 +496,6 @@ module AHB_MEM32_PIPELINE #(
                                 end
                             end
                             2'd2: begin
-                                if (bus_word.frame_end)
-                                    frame_phase[2] <= ~frame_phase[2];
                                 if (bus_word.chunk_end) begin
                                     frame_end_out[2] <= bus_word.frame_end ?
                                         ~frame_phase[2] : frame_phase[2];

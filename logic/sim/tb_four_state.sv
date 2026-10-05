@@ -32,11 +32,117 @@ module FOUR_STATE_AHB_CAPTURE(output logic done = 0);
         .word_in(word_in), .ahb(ahb), .interrupts_out(interrupts_out),
         .frame_end_out(frame_end_out), .drain_done(drain_done)
     );
-    assign ahb.hreadyout = 1'b1;
+    logic hreadyout = 1'b1;
+    assign ahb.hreadyout = hreadyout;
     assign ahb.hresp = 1'b0;
     assign ahb.hrdata = 32'b0;
 
     logic four_state[0:3];
+    logic [2:0] expected_phase = 3'b000;
+    logic [2:0] expected_frames = 3'b000;
+    logic [2:0] expected_interrupts = 3'b000;
+
+    task automatic check_completion_state(input string where);
+        if (dut.frame_phase !== expected_phase ||
+            frame_end_out !== expected_frames ||
+            interrupts_out !== expected_interrupts)
+            $fatal(1, "%s completion mismatch phase/frame/irq=%b/%b/%b expected=%b/%b/%b",
+                   where, dut.frame_phase, frame_end_out, interrupts_out,
+                   expected_phase, expected_frames, expected_interrupts);
+    endtask
+
+    task automatic completion_oracle(
+        input logic [1:0] selector,
+        input logic frame_end,
+        input logic chunk_end
+    );
+        logic [2:0] next_phase, next_frames, next_interrupts;
+        begin
+            next_phase = expected_phase;
+            next_frames = expected_frames;
+            next_interrupts = expected_interrupts;
+            case (selector)
+                2'd0: begin
+                    if (frame_end) next_phase[0] = ~expected_phase[0];
+                    if (chunk_end) begin
+                        next_frames[0] = frame_end ? ~expected_phase[0] : expected_phase[0];
+                        next_interrupts[0] = ~expected_interrupts[0];
+                    end
+                end
+                2'd1: begin
+                    if (frame_end) next_phase[1] = ~expected_phase[1];
+                    if (chunk_end) begin
+                        next_frames[1] = frame_end ? ~expected_phase[1] : expected_phase[1];
+                        next_interrupts[1] = ~expected_interrupts[1];
+                    end
+                end
+                2'd2: begin
+                    if (frame_end) next_phase[2] = ~expected_phase[2];
+                    if (chunk_end) begin
+                        next_frames[2] = frame_end ? ~expected_phase[2] : expected_phase[2];
+                        next_interrupts[2] = ~expected_interrupts[2];
+                    end
+                end
+                default: ;
+            endcase
+            expected_phase = next_phase;
+            expected_frames = next_frames;
+            expected_interrupts = next_interrupts;
+        end
+    endtask
+
+    task automatic completion_command(
+        input logic [1:0] selector,
+        input logic frame_end,
+        input logic chunk_end
+    );
+        logic [2:0] before_phase, before_frames, before_interrupts;
+        begin
+            @(negedge clk);
+            dut.command_word = '0;
+            dut.command_word.sel = selector;
+            dut.command_word.frame_end = frame_end;
+            dut.command_word.chunk_end = chunk_end;
+            dut.command_valid = 1'b1;
+            @(posedge clk); #0.1;
+            if (dut.bus_state !== 2'd1 || dut.bus_word.sel !== selector ||
+                dut.bus_word.frame_end !== frame_end ||
+                dut.bus_word.chunk_end !== chunk_end)
+                $fatal(1, "BUS_IDLE failed to capture completion command");
+
+            hreadyout = 1'bx;
+            @(posedge clk); #0.1;
+            if (dut.bus_state !== 2'd1) $fatal(1, "ADDRESS advanced on X HREADYOUT");
+            hreadyout = 1'b1;
+            @(posedge clk); #0.1;
+            if (dut.bus_state !== 2'd2) $fatal(1, "ADDRESS did not advance on ready");
+
+            before_phase = dut.frame_phase;
+            before_frames = frame_end_out;
+            before_interrupts = interrupts_out;
+            hreadyout = 1'b0;
+            @(posedge clk); #0.1;
+            if (dut.bus_state !== 2'd2 || dut.frame_phase !== before_phase ||
+                frame_end_out !== before_frames || interrupts_out !== before_interrupts)
+                $fatal(1, "DATA completed on zero HREADYOUT");
+            hreadyout = 1'bz;
+            @(posedge clk); #0.1;
+            if (dut.bus_state !== 2'd2 || dut.frame_phase !== before_phase ||
+                frame_end_out !== before_frames || interrupts_out !== before_interrupts)
+                $fatal(1, "DATA completed on Z HREADYOUT");
+            hreadyout = 1'bx;
+            @(posedge clk); #0.1;
+            if (dut.bus_state !== 2'd2 || dut.frame_phase !== before_phase ||
+                frame_end_out !== before_frames || interrupts_out !== before_interrupts)
+                $fatal(1, "DATA completed on X HREADYOUT");
+
+            completion_oracle(selector, frame_end, chunk_end);
+            hreadyout = 1'b1;
+            @(posedge clk); #0.1;
+            if (dut.bus_state !== 2'd0) $fatal(1, "DATA did not complete on ready");
+            check_completion_state("ready completion");
+        end
+    endtask
     task automatic check_vector(
         input logic pending,
         input logic parity,
@@ -153,6 +259,61 @@ module FOUR_STATE_AHB_CAPTURE(output logic done = 0);
                                         four_state[valid], four_state[stop]
                                     );
         $display("PASS four-state AHB capture: 16,384 selector/control/state combinations");
+
+        // Reset the shared writer after the exhaustive input-capture fixture,
+        // then exercise command ownership through the real bus state machine.
+        @(negedge clk); nrst = 1'b0; hreadyout = 1'b1;
+        #0.1;
+        expected_phase = 3'b000;
+        expected_frames = 3'b000;
+        expected_interrupts = 3'b000;
+        check_completion_state("asynchronous reset");
+        repeat (2) @(negedge clk);
+        nrst = 1'b1;
+
+        completion_command(2'd0, 1'b1, 1'b1);
+        completion_command(2'd1, 1'b0, 1'b1);
+        completion_command(2'd2, 1'b1, 1'b1);
+        completion_command(2'd0, 1'bz, 1'b1);
+        completion_command(2'd1, 1'bx, 1'b1);
+        completion_command(2'd2, 1'b1, 1'bz);
+        completion_command(2'bx0, 1'b1, 1'b1);
+        completion_command(2'bz1, 1'b1, 1'b1);
+        completion_command(2'd3, 1'b1, 1'b1);
+        completion_command(2'd0, 1'b0, 1'bx);
+
+        for (integer sel_hi = 0; sel_hi < 4; sel_hi++)
+            for (integer sel_lo = 0; sel_lo < 4; sel_lo++)
+                for (integer frame = 0; frame < 4; frame++)
+                    for (integer chunk = 0; chunk < 4; chunk++)
+                        completion_command(
+                            {four_state[sel_hi], four_state[sel_lo]},
+                            four_state[frame], four_state[chunk]
+                        );
+        $display("PASS four-state AHB completion oracle: all 256 selector/frame/chunk combinations");
+
+        // Reset while a captured frame-toggle command is stalled in DATA;
+        // the pre-reset predicate must not leak into the next transaction.
+        @(negedge clk);
+        dut.command_word = '0;
+        dut.command_word.sel = 2'd0;
+        dut.command_word.frame_end = 1'b1;
+        dut.command_word.chunk_end = 1'b1;
+        dut.command_valid = 1'b1;
+        @(posedge clk); #0.1;
+        hreadyout = 1'b1;
+        @(posedge clk); #0.1;
+        hreadyout = 1'bz;
+        @(posedge clk); #0.1;
+        @(negedge clk); nrst = 1'b0; #0.1;
+        expected_phase = 3'b000;
+        expected_frames = 3'b000;
+        expected_interrupts = 3'b000;
+        check_completion_state("reset during stalled DATA");
+        repeat (2) @(negedge clk);
+        nrst = 1'b1;
+        completion_command(2'd2, 1'b0, 1'b1);
+        $display("PASS four-state AHB completion: selector/frame/chunk X/Z, ready stalls, reset, consecutive lanes");
         done = 1'b1;
     end
 endmodule
