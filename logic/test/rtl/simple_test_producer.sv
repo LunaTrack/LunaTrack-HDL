@@ -14,6 +14,7 @@ module SIMPLE_TEST_PRODUCER(
 );
     logic [15:0] countdown;
     logic timer_armed;
+    logic emit_due;
     logic [1:0] schedule_slot;
     wire [1:0] scheduled_stream = schedule_slot == 2'd3 ? 2'd0 : schedule_slot;
 
@@ -65,6 +66,7 @@ module SIMPLE_TEST_PRODUCER(
         if (!nRST) begin
             countdown <= 16'd0;
             timer_armed <= 1'b0;
+            emit_due <= 1'b0;
             schedule_slot <= 2'd0;
             stream_done <= 3'b000;
             request_valid <= 1'b0;
@@ -87,10 +89,13 @@ module SIMPLE_TEST_PRODUCER(
                 // publishes it at edge N+2; following outputs are N apart.
                 timer_armed <= 1'b1;
                 countdown <= period_cycles - 16'd2;
-            end else if (countdown != 16'd0) begin
-                countdown <= countdown - 16'd1;
-            end else begin
+                emit_due <= 1'b0;
+            end else if (emit_due) begin
+                // The terminal countdown condition is registered one edge
+                // early. Source position/done updates therefore see only
+                // this single-bit event, not a wide zero comparator.
                 countdown <= period_cycles - 16'd1;
+                emit_due <= 1'b0;
 
                 if (!stream_done[scheduled_stream]) begin
                     request_valid <= 1'b1;
@@ -158,6 +163,9 @@ module SIMPLE_TEST_PRODUCER(
                     schedule_slot <= schedule_slot == 2'd2 ? 2'd0 :
                                      schedule_slot + 2'd1;
                 end
+            end else begin
+                countdown <= countdown - 16'd1;
+                emit_due <= countdown == 16'd1;
             end
         end
     end
@@ -187,6 +195,9 @@ module SIMPLE_TEST_PRODUCER(
     always @(posedge SYSCLK) begin
         if (nRST && period_cycles < 16'd8)
             $fatal(1, "SIMPLE_TEST_PRODUCER requires period_cycles >= 8");
+        if (nRST && timer_armed &&
+            emit_due !== (countdown == 16'd0))
+            $fatal(1, "SIMPLE_TEST_PRODUCER emit_due/countdown mismatch");
         if (request_valid && request_position > 10'd699)
             $fatal(1, "SIMPLE_TEST_PRODUCER request position exceeded chunk");
         if (request_valid && request_stream > 2'd2)
