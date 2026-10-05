@@ -19,6 +19,32 @@ scripts/test/test_simple_producer.sh
 scripts/run_headless_test.sh
 ```
 
+The two RTL benches use Verilator `--binary --timing` by default. Select the
+four-state Icarus path explicitly when needed:
+
+```sh
+scripts/test/test_simple_producer.sh --simulator icarus
+scripts/run_headless_test.sh --simulator icarus
+```
+
+An unavailable selected simulator is an error; the scripts do not change
+backends automatically.
+
+On the Windows/MSYS2 UCRT64 host, Verilator 5.050 measured 21.603 seconds for
+the producer script, compared with 103.025 seconds for Icarus. Verilator's
+simulator report gave 20.045 seconds. The integrated eight-epoch Verilator run
+measured 22.676 seconds with the earlier primary writer and 22.825 seconds
+with the current shared writer; their simulator reports were 10.722 and
+10.917 seconds. The Icarus integrated run on the earlier writer measured
+198.334 seconds. These are full script wall times measured around each
+command, including its build step. Icarus `vvp` does not report host wall time
+in these logs. The output directories were reused, so these host-specific
+measurements are evidence of the local test workflow, not clean-build
+performance guarantees. The final Verilator run used the current shared writer;
+the earlier Icarus and primary-writer timings are historical measurements.
+Build-only payload mutation checks also made both backends fail on the retained
+producer phase-cancellation assertion.
+
 `scripts/test/test_bench_rate.sh` checks fixed-period rounding, range handling,
 stream rate distribution, and the MCU register map. The observer test checks
 the retained independent payload and CRC fixtures. The PlatformIO environment
@@ -77,11 +103,14 @@ is written directly. Rates too high or low to fit this range are rejected
 before the MCU writes any configuration register. Rate quantization is expected
 and reported. The FPGA emits at that fixed interval while capture is active.
 
-The first active SYSCLK edge samples the final stopped-state period. The first
-public halfword appears at active edge `N + 2`, and subsequent emissions are
-exactly `N` edges apart. The independent producer test checks this phase,
-reset cancellation, interval boundaries, payload/frame positions and sequence
-wrap. The integrated test checks the retained writer and GPIO lifecycle.
+The first active SYSCLK edge samples the final stopped-state period. The
+producer's public halfword appears at active edge `N + 2`; the integrated
+headless output buffer presents it to the AHB writer at `N + 3`. Subsequent
+emissions are exactly `N` edges apart. STOP clears a buffered word the writer
+has not accepted, while an accepted AHB transfer drains before writer reset.
+The independent producer test checks this phase, reset cancellation, interval
+boundaries, payload/frame positions and sequence wrap. The integrated test
+checks the retained writer and GPIO lifecycle.
 
 The balanced schedule gives one emission each to streams 0, 1, and 2 in a
 three-slot cycle. The 2:1:1 schedule emits stream 0 twice for each emission to
