@@ -477,6 +477,8 @@ module TB_HEADLESS_TEST;
         bank_check_count(2, 0);
 
         // The clear data phase coincides with a pending public event pulse.
+        // Counter clear is registered for the following publish/ACK edge;
+        // the caller cannot accept the next read until HREADYOUT returns high.
         bank_writer_active = 0; bank_chunks = 0;
         repeat (3) @(negedge clk);
         bank_writer_active = 1;
@@ -493,11 +495,18 @@ module TB_HEADLESS_TEST;
             $fatal(1, "clear collision fixture did not create an event pulse");
         @(negedge clk); bank_trans = 0; bank_write = 0; bank_data = 32'hdeadbeef;
         @(posedge clk); #1;
-        if (counter_fixture.completed_low[2] !== 10'd0 ||
+        if (bank_ready !== 1'b0 ||
+            counter_fixture.completed_chunks[2] !== 20'd10240 ||
+            counter_fixture.carry_at_wrap[2] !== 1'b0 ||
+            counter_fixture.event_pulse[2] !== 1'b0)
+            $fatal(1, "clear data phase changed counters before ACK or leaked pulse");
+        @(posedge clk); #1;
+        if (bank_ready !== 1'b1 ||
+            counter_fixture.completed_low[2] !== 10'd0 ||
             counter_fixture.completed_high[2] !== 10'd0 ||
             counter_fixture.carry_at_wrap[2] !== 1'b0 ||
             counter_fixture.event_pulse[2] !== 1'b0)
-            $fatal(1, "counter clear did not suppress pulse and reset split state");
+            $fatal(1, "counter clear was not complete at write ACK");
         bank_check_carry_invariants();
         @(negedge clk); bank_data = 0;
         while (!bank_ready) @(negedge clk);

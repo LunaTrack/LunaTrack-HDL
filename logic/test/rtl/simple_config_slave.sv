@@ -83,7 +83,10 @@ module SIMPLE_CONFIG_SLAVE(
             end
         end else begin
             for (integer stream = 0; stream < 3; stream++) begin
-                if (clear_counts) begin
+                // Clear takes effect at the registered publish/ACK edge.
+                // The caller cannot accept the next read until HREADYOUT
+                // returns high on this edge.
+                if (previous_clear) begin
                     completed_low[stream] <= 10'd0;
                     completed_high[stream] <= 10'd0;
                     carry_at_wrap[stream] <= 1'b0;
