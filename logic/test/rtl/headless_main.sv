@@ -33,14 +33,12 @@ module HEADLESS_MAIN(
     ahb_master_if ahb();
     packed16_t word_in;
     logic [2:0] chunk_events, frame_events;
-    logic capture_nrst, producer_nrst, writer_nrst, stop_request, capture_running, drain_done;
+    logic capture_nrst, writer_nrst, stop_request, capture_running, drain_done;
     logic [1:0] capture_state;
-    logic [15:0] cadence_reload_short;
-    logic [7:0] rate_remainder, rate_denominator;
+    logic [15:0] period_cycles;
     logic stream_skew;
-    logic [15:0] frame_last0, frame_last1, frame_last2;
-    logic [21:0] burst_window_last, burst_active_last;
     logic [7:0] max_chunks;
+    logic [15:0] frame_last0, frame_last1, frame_last2;
 
     assign ahb.hreadyout = slave_ahb_hreadyout;
     assign ahb.hresp = slave_ahb_hresp;
@@ -64,32 +62,24 @@ module HEADLESS_MAIN(
         .capture_state(capture_state)
     );
 
-    // Stopped-only configuration applies and refreshes producer caches
-    // before its AHB response completes. The MCU STARTs after that response,
-    // so the shared GPIO lifecycle reset is the complete admission control.
-    assign producer_nrst = capture_nrst;
-
-    MEM_AHB_DIAGNOSTIC_SLAVE diagnostic(
+    SIMPLE_CONFIG_SLAVE config_slave(
         .SYSCLK(sys_clock), .nRST(resetn), .HTRANS(mem_ahb_htrans),
         .HREADY(mem_ahb_hready), .HWRITE(mem_ahb_hwrite),
         .HADDR(mem_ahb_haddr), .HWDATA(mem_ahb_hwdata),
         .writer_resetn(writer_nrst), .chunk_events(chunk_events),
-        .cadence_reload_short(cadence_reload_short), .rate_remainder(rate_remainder),
-        .rate_denominator(rate_denominator), .stream_skew(stream_skew),
-        .frame_last0(frame_last0), .frame_last1(frame_last1), .frame_last2(frame_last2),
-        .burst_window_last(burst_window_last), .burst_active_last(burst_active_last),
-        .max_chunks(max_chunks), .HREADYOUT(mem_ahb_hreadyout),
-        .HRESP(mem_ahb_hresp), .HRDATA(mem_ahb_hrdata)
+        .period_cycles(period_cycles), .stream_skew(stream_skew),
+        .max_chunks(max_chunks), .frame_last0(frame_last0),
+        .frame_last1(frame_last1), .frame_last2(frame_last2),
+        .HREADYOUT(mem_ahb_hreadyout), .HRESP(mem_ahb_hresp),
+        .HRDATA(mem_ahb_hrdata)
     );
 
-    RAM_TEST_PRODUCER producer(
-        .SYSCLK(sys_clock), .nRST(producer_nrst),
-        .cadence_reload_short(cadence_reload_short), .rate_remainder(rate_remainder),
-        .rate_denominator(rate_denominator), .stream_skew(stream_skew),
-        .frame_last0(frame_last0), .frame_last1(frame_last1), .frame_last2(frame_last2),
-        .burst_window_last(burst_window_last), .burst_active_last(burst_active_last),
-        .max_chunks(max_chunks), .word_out(word_in),
-        .produced_words(), .frame_count0(), .frame_count1(), .frame_count2()
+    SIMPLE_TEST_PRODUCER producer(
+        .SYSCLK(sys_clock), .nRST(capture_nrst),
+        .period_cycles(period_cycles), .stream_skew(stream_skew),
+        .max_chunks(max_chunks), .frame_last0(frame_last0),
+        .frame_last1(frame_last1), .frame_last2(frame_last2),
+        .word_out(word_in)
     );
 
     AHB_MEM32_PIPELINE ahb_pipeline(
@@ -97,4 +87,6 @@ module HEADLESS_MAIN(
         .word_in(word_in), .ahb(ahb), .interrupts_out(chunk_events),
         .frame_end_out(frame_events), .drain_done(drain_done)
     );
+
+    wire unused_inputs = mem_ahb_hsize ^ capture_running ^ capture_state[0];
 endmodule

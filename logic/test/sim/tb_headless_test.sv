@@ -28,7 +28,6 @@ module TB_HEADLESS_TEST;
     logic [2:0] previous_chunks = 0, previous_frames = 0;
     logic [15:0] memory [0:31499];
     integer restarts = 0;
-    logic producer_nrst_before_edge;
 
     HEADLESS_MAIN dut(
         .sys_clock(clk), .resetn(resetn), .cam_stabilized(capture),
@@ -104,28 +103,6 @@ module TB_HEADLESS_TEST;
         end
     end
 
-    // Record the shared lifecycle reset state for the registered-bundle check.
-    always @(negedge clk)
-        producer_nrst_before_edge = dut.producer_nrst;
-
-
-    // Retain the raw_word-to-word_out register boundary check as a structural
-    // assertion. The focused producer bench owns request-to-output timing.
-    always @(posedge clk) begin : producer_boundary_check
-        packed16_t current_raw_word;
-        current_raw_word = dut.producer.raw_word;
-        #0.2;
-        if (!dut.producer_nrst) begin
-            if (dut.producer.word_out[3])
-                $fatal(1, "queued producer word survived capture reset");
-        end else begin
-            if (producer_nrst_before_edge &&
-                dut.producer.word_out !== current_raw_word)
-                $fatal(1, "producer boundary mismatch raw=%h output=%h", current_raw_word,
-                   dut.producer.word_out);
-        end
-    end
-
     task automatic check_public_quiet(input integer quiet_cycles, input string label);
         integer completed_snapshot [0:2];
         integer written_snapshot [0:2];
@@ -136,7 +113,7 @@ module TB_HEADLESS_TEST;
             end
             repeat (quiet_cycles) begin
                 @(negedge clk);
-                if (dut.producer.word_out[3])
+                if (dut.word_in[3])
                     $fatal(1, "%0s produced an extra public word", label);
                 for (integer stream = 0; stream < 3; stream++) begin
                     if (completed[stream] !== completed_snapshot[stream])
@@ -233,7 +210,7 @@ module TB_HEADLESS_TEST;
         begin
             expected_count[0] = count0; expected_count[1] = count1; expected_count[2] = count2;
             for (integer stream = 0; stream < 3; stream++) begin
-                read_register('h24 + stream * 4, value);
+                read_register('h18 + stream * 4, value);
                 if (value !== expected_count[stream])
                     $fatal(1, "independent chunk count stream=%0d got=%0d expected=%0d",
                            stream, value, expected_count[stream]);
@@ -247,14 +224,11 @@ module TB_HEADLESS_TEST;
             await_stopped(1);
             frame_words[0] = frame0; frame_words[1] = frame1; frame_words[2] = frame2;
             write_register('h00, 63);
-            write_register('h04, (19 << 8) | 7);
-            write_register('h08, (limit << 8) | skew);
-            write_register('h0C, (frame0 - 1) & 16'hffff);
-            write_register('h10, (frame1 - 1) & 16'hffff);
-            write_register('h14, (frame2 - 1) & 16'hffff);
-            write_register('h18, 22'h3fffff);
-            write_register('h1C, 22'h3fffff);
-            write_register('h20, 0);
+            write_register('h08, (frame0 - 1) & 16'hffff);
+            write_register('h0C, (frame1 - 1) & 16'hffff);
+            write_register('h10, (frame2 - 1) & 16'hffff);
+            write_register('h14, 1);
+            write_register('h04, (limit << 8) | skew);
             check_counts(0, 0, 0);
         end
     endtask
@@ -274,7 +248,7 @@ module TB_HEADLESS_TEST;
             check_public_quiet(128, "finite producer completion");
             check_counts(limit, limit, limit);
             if (drop_first_irq) begin
-                read_register('h24, value);
+                read_register('h18, value);
                 if (value == observed_irq[0] || value != observed_irq[0] + 1)
                     $fatal(1, "independent count did not detect deliberately lost GPIO observation");
                 if (observed_irq[1] != limit || observed_irq[2] != limit)
@@ -291,9 +265,9 @@ module TB_HEADLESS_TEST;
 
     task automatic check_bus_pipeline;
         begin
-            // A following write address is held while a counter read stalls.
-            // Its data phase must apply only after that address is accepted.
-            @(negedge clk); mem_trans = 2'b10; mem_write = 0; mem_address = 32'h60000024;
+            // A following write address is held while a counter read waits.
+            // It must not replace the accepted read's local word index.
+            @(negedge clk); mem_trans = 2'b10; mem_write = 0; mem_address = 32'h60000018;
             @(posedge clk); @(negedge clk);
             mem_trans = 2'b10; mem_write = 1; mem_address = 32'h60000000;
             mem_data = 32'd1234;
@@ -304,36 +278,30 @@ module TB_HEADLESS_TEST;
             @(posedge clk); @(negedge clk); // Held write address accepted.
             mem_trans = 0; mem_write = 0; mem_data = 82;
             while (!mem_ready) @(negedge clk);
-            if (dut.cadence_reload_short !== 82)
+            if (dut.period_cycles !== 82)
                 $fatal(1, "configuration not applied before write response");
             @(posedge clk); @(negedge clk); mem_data = 0;
             write_register('h00, 84);
-            write_register('h04, (19 << 8) | 7);
-            write_register('h08, (255 << 8) | 1);
-            write_register('h0C, 16'hffff);
-            write_register('h10, 0);
-            write_register('h14, 15832);
-            write_register('h18, 22'h3fffff);
-            write_register('h1C, 0);
-            // Configuration readback is deliberately absent: this local
-            // structural check supplements subsequent public payload tests.
-            if (dut.cadence_reload_short !== 84 || dut.rate_remainder !== 7 ||
-                dut.rate_denominator !== 19 || !dut.stream_skew || dut.max_chunks !== 255 ||
+            write_register('h04, (255 << 8) | 1);
+            write_register('h08, 16'hffff);
+            write_register('h0C, 0);
+            write_register('h10, 15832);
+            write_register('h14, 1);
+            if (dut.period_cycles !== 84 || !dut.stream_skew || dut.max_chunks !== 255 ||
                 dut.frame_last0 !== 16'hffff || dut.frame_last1 !== 0 ||
-                dut.frame_last2 !== 15832 || dut.burst_window_last !== 22'h3fffff ||
-                dut.burst_active_last !== 0)
-                $fatal(1, "localized control bank capture failed");
+                dut.frame_last2 !== 15832)
+                $fatal(1, "simple stopped-only configuration capture failed");
             @(negedge clk); mem_trans = 0; mem_write = 1; mem_address = 0; mem_data = 1234;
             @(negedge clk); mem_trans = 1;
             @(negedge clk); mem_trans = 0; mem_write = 0; mem_data = 0;
             repeat (2) @(negedge clk);
-            if (!mem_ready || dut.cadence_reload_short !== 84)
+            if (!mem_ready || dut.period_cycles !== 84)
                 $fatal(1, "IDLE/BUSY changed configuration");
         end
     endtask
 
-    task automatic start_with_config_write(input integer offset, input logic [31:0] encoded);
-        integer cycles;
+    task automatic start_after_config_write(input integer offset,
+                                            input logic [31:0] encoded);
         begin
             await_stopped(1);
             @(negedge clk); mem_trans = 2'b10; mem_write = 1;
@@ -341,75 +309,51 @@ module TB_HEADLESS_TEST;
             @(posedge clk); @(negedge clk);
             mem_trans = 0; mem_write = 0; mem_data = encoded;
             while (!mem_ready) begin
-                if (dut.producer_nrst) $fatal(1, "producer admitted before final config response");
+                if (dut.capture_nrst)
+                    $fatal(1, "producer admitted before final config response");
                 @(negedge clk);
             end
-            // C publishes response only after producer cache refresh.
-            if (offset == 'h18 &&
-                dut.producer.burst_window_enabled !== (encoded[21:0] != 22'h3fffff))
-                $fatal(1, "burst cache stale at config response publication");
-            if (offset == 'h08 &&
-                (dut.producer.unlimited_chunks !== (encoded[15:8] == 0) ||
-                 dut.producer.finite_last_chunk !== (encoded[15:8] - 8'd1)))
-                $fatal(1, "finite cache stale at config response publication");
             @(posedge clk); #0.2; // D completes the final configuration write.
-            capture = 1; // Earliest supported START follows completed response.
-            @(negedge clk); mem_data = 0;
-            cycles = 0;
-            while (!dut.producer_nrst && cycles < 16) begin
-                @(negedge clk); cycles = cycles + 1;
-            end
-            if (!dut.producer_nrst) $fatal(1, "producer lifecycle reset never released");
-            await_stopped(0);
+            @(negedge clk); mem_data = 0; capture = 1;
         end
     endtask
 
-    task automatic check_start_admission_fence;
-        integer valid_words, cycles;
+    task automatic check_immediate_period_start(input integer period);
+        integer cycle;
         begin
-            configure(0, 0, 15833, 15833, 15833);
-            write_register('h04, 256); // Exact 64-cycle cadence.
-            write_register('h1C, 1999);
-            start_with_config_write('h18, 3999);
-            valid_words = 0;
-            repeat (4000) begin
+            // Configuration is applied in the final AHB data phase. START
+            // follows immediately after its response; the first active edge
+            // samples that new period and the first public word appears N+2
+            // active edges later, then every N edges.
+            start_after_config_write('h00, period);
+            while (!dut.capture_nrst) @(negedge clk);
+            for (cycle = 1; cycle <= 2 * period + 2; cycle = cycle + 1) begin
                 @(posedge clk); #0.1;
-                if (dut.producer.word_out[3]) valid_words = valid_words + 1;
+                if (cycle == period + 2 || cycle == 2 * period + 2) begin
+                    if (!dut.word_in[3])
+                        $fatal(1, "period %0d omitted public word at active edge %0d",
+                               period, cycle);
+                    if (dut.word_in[19:4] !==
+                        (cycle == period + 2 ? 16'hD000 : 16'hD001))
+                        $fatal(1, "period %0d first streams/payload wrong at edge %0d: %h",
+                               period, cycle, dut.word_in[19:4]);
+                end else if (dut.word_in[3]) begin
+                    $fatal(1, "period %0d public word at wrong active edge %0d",
+                           period, cycle);
+                end
             end
-            if (valid_words != 32)
-                $fatal(1, "immediate START burst cache stale: words=%0d expected=32", valid_words);
-            @(negedge clk); capture = 0; await_stopped(1);
-
-            configure(0, 0, 15833, 15833, 15833);
-            start_with_config_write('h08, 256); // Unlimited -> one chunk on final response.
-            cycles = 0;
-            while ((completed[0] < 1 || completed[1] < 1 || completed[2] < 1) && cycles < 250000) begin
-                @(negedge clk); cycles = cycles + 1;
-            end
-            if (completed[0] != 1 || completed[1] != 1 || completed[2] != 1)
-                $fatal(1, "immediate START finite cache mismatch");
-            check_public_quiet(128, "immediate START finite cache");
-            check_counts(1, 1, 1);
-            @(negedge clk); capture = 0; await_stopped(1);
-            check_counts(1, 1, 1);
-
-            // A completed configuration followed by an immediate short
-            // START/STOP still uses the shared GPIO synchronizer/reset.
-            configure(2, 0, 15833, 15833, 15833);
-            @(negedge clk); capture = 1;
             @(negedge clk); capture = 0;
-            repeat (16) @(negedge clk);
             await_stopped(1);
-            if (dut.producer_nrst)
+            if (dut.capture_nrst)
                 $fatal(1, "STOP did not clear producer lifecycle reset");
             check_counts(0, 0, 0);
         end
     endtask
 
 
-    // Dedicated counter/bus fixture isolates true event accounting from the
-    // integrated producer. Deposits only seed the rollover boundary; every
-    // transition and read thereafter uses the public bank interface.
+    // Counter fixture covers the independent GPIO accounting boundary. It
+    // seeds only split-counter wrap state; events and readback use the public
+    // configuration-slave interface.
     logic bank_resetn = 0, bank_writer_active = 0;
     logic [2:0] bank_chunks = 0;
     logic [1:0] bank_trans = 0;
@@ -418,23 +362,24 @@ module TB_HEADLESS_TEST;
     wire bank_ready;
     wire [31:0] bank_read;
     logic bank_test_done = 0;
-    MEM_AHB_DIAGNOSTIC_SLAVE counter_fixture(
+    SIMPLE_CONFIG_SLAVE counter_fixture(
         .SYSCLK(clk), .nRST(bank_resetn), .HTRANS(bank_trans),
         .HREADY(bank_ready && bank_allow_ready), .HWRITE(bank_write),
         .HADDR(bank_address), .HWDATA(bank_data), .writer_resetn(bank_writer_active),
-        .chunk_events(bank_chunks), .HREADYOUT(bank_ready), .HRESP(), .HRDATA(bank_read),
-        .cadence_reload_short(), .rate_remainder(),
-        .rate_denominator(), .stream_skew(), .frame_last0(), .frame_last1(),
-        .frame_last2(), .burst_window_last(), .burst_active_last(), .max_chunks()
+        .chunk_events(bank_chunks), .period_cycles(), .stream_skew(), .max_chunks(),
+        .frame_last0(), .frame_last1(), .frame_last2(),
+        .HREADYOUT(bank_ready), .HRESP(), .HRDATA(bank_read)
     );
 
     task automatic bank_check_count(input integer stream, input integer expected_count);
         begin
-            @(negedge clk); bank_trans = 2; bank_address = 'h24 + stream * 4;
+            @(negedge clk); bank_trans = 2; bank_write = 0;
+            bank_address = 'h18 + stream * 4;
             @(posedge clk); @(negedge clk); bank_trans = 0;
             while (!bank_ready) @(negedge clk);
             if (bank_read !== expected_count)
-                $fatal(1, "counter fixture stream=%0d got=%0d expected=%0d", stream, bank_read, expected_count);
+                $fatal(1, "counter fixture stream=%0d got=%0d expected=%0d",
+                       stream, bank_read, expected_count);
             @(posedge clk); @(negedge clk);
         end
     endtask
@@ -444,7 +389,7 @@ module TB_HEADLESS_TEST;
             for (integer stream = 0; stream < 3; stream++) begin
                 if (counter_fixture.carry_at_wrap[stream] !==
                     (counter_fixture.completed_low[stream] == 10'd1023))
-                    $fatal(1, "counter fixture carry invariant stream=%0d", stream);
+                    $fatal(1, "counter carry invariant stream=%0d", stream);
             end
         end
     endtask
@@ -465,129 +410,101 @@ module TB_HEADLESS_TEST;
         repeat (4) @(negedge clk);
         bank_resetn = 1; bank_writer_active = 1;
         repeat (3) @(negedge clk);
-        bank_chunks = 3'b001;
-        repeat (2) @(negedge clk);
+        bank_chunks[0] = 1;
+        @(posedge clk); #1;
+        if (counter_fixture.completed_chunks[0] !== 20'd0 ||
+            counter_fixture.event_pulse[0] !== 1'b1)
+            $fatal(1, "registered event pulse did not add one visibility cycle");
+        @(posedge clk); #1;
         bank_check_count(0, 1); bank_check_count(1, 0); bank_check_count(2, 0);
-        // Snapshot occurs at the edge where the next chunk increments the
-        // live counter. Published HRDATA must retain the pre-increment value.
-        bank_trans = 2; bank_address = 'h24;
-        @(posedge clk); @(negedge clk); bank_trans = 0; bank_chunks[0] = 0;
+
+        // Snapshot the old count while the next GPIO change is qualified.
+        @(negedge clk); bank_trans = 2; bank_write = 0; bank_address = 'h18;
         @(posedge clk); @(negedge clk);
-        if (bank_ready || counter_fixture.read_snapshot !== 1 ||
-            counter_fixture.completed_chunks[0] !== 2)
-            $fatal(1, "counter read snapshot was not coherent at concurrent increment");
-        bank_allow_ready = 0;
+        bank_trans = 0; bank_chunks[0] = 0;
+        @(posedge clk); #1;
+        if (counter_fixture.read_snapshot !== 20'd1 ||
+            counter_fixture.completed_chunks[0] !== 20'd1 ||
+            counter_fixture.event_pulse[0] !== 1'b1)
+            $fatal(1, "counter snapshot or pulse boundary mismatch");
+        @(posedge clk); #1;
+        if (!bank_ready || bank_read !== 1 ||
+            counter_fixture.completed_chunks[0] !== 20'd2)
+            $fatal(1, "counter read tore during concurrent increment");
         @(posedge clk); @(negedge clk);
-        if (!bank_ready || bank_read !== 1) $fatal(1, "counter read publish changed snapshot");
-        bank_chunks = 3'b111;
-        repeat (5) begin
-            @(negedge clk);
-            if (bank_read !== 1) $fatal(1, "uncompleted counter response did not hold HRDATA");
-        end
-        bank_allow_ready = 1;
-        @(posedge clk); @(negedge clk);
-        bank_check_count(0, 3); bank_check_count(1, 1); bank_check_count(2, 1);
-        // Falling reset toggles all three public event lines to zero. The
-        // counters retain evidence, suppress fake completions, then resume.
+        bank_check_count(0, 2);
+
+        // Writer reset-to-zero toggles are baselined and suppressed.
         bank_writer_active = 0; bank_chunks = 0;
         repeat (3) @(negedge clk);
-        bank_check_count(0, 3); bank_check_count(1, 1); bank_check_count(2, 1);
-        bank_writer_active = 1;
-        repeat (3) @(negedge clk);
-        bank_chunks = 3'b010;
-        repeat (2) @(negedge clk);
-        bank_check_count(0, 3); bank_check_count(1, 2); bank_check_count(2, 1);
+        bank_check_count(0, 2); bank_check_count(1, 0); bank_check_count(2, 0);
 
-        // Consecutive events cross the low-half wrap without a delayed carry.
-        counter_fixture.completed_low[0] = 10'd1021;
-        counter_fixture.completed_high[0] = 10'd5;
-        counter_fixture.carry_at_wrap[0] = 1'b0;
-        bank_check_carry_invariants();
-        @(negedge clk); bank_chunks[0] = ~bank_chunks[0];
-        @(posedge clk); #1;
-        if (counter_fixture.completed_low[0] !== 10'd1022 ||
-            counter_fixture.completed_high[0] !== 10'd5)
-            $fatal(1, "counter fixture 1021 to 1022 step");
-        bank_check_carry_invariants();
-        @(negedge clk); bank_chunks[0] = ~bank_chunks[0];
-        @(posedge clk); #1;
-        if (counter_fixture.completed_low[0] !== 10'd1023 ||
-            counter_fixture.completed_high[0] !== 10'd5 ||
-            counter_fixture.carry_at_wrap[0] !== 1'b1)
-            $fatal(1, "counter fixture 1022 to 1023 did not arm carry");
-        bank_check_carry_invariants();
-        @(negedge clk); bank_writer_active = 0; bank_chunks[0] = 1;
-        repeat (3) @(negedge clk);
-        if (counter_fixture.completed_low[0] !== 10'd1023 ||
-            counter_fixture.completed_high[0] !== 10'd5 ||
-            counter_fixture.carry_at_wrap[0] !== 1'b1)
-            $fatal(1, "counter fixture reset did not retain an armed carry");
-        bank_check_carry_invariants();
+        // A normal event resumes after writer activation returns.
         bank_writer_active = 1;
-        repeat (2) @(negedge clk);
-        @(negedge clk); bank_chunks[0] = ~bank_chunks[0];
+        repeat (3) @(negedge clk);
+        bank_chunks[1] = 1;
+        repeat (3) @(negedge clk);
+        bank_check_count(1, 1);
+
+        // Seed split-counter boundaries; verify carry and modulo-20-bit wrap
+        // through both the registered event stage and public read port.
+        bank_writer_active = 0; bank_chunks = 0;
+        repeat (3) @(negedge clk);
+        bank_writer_active = 1;
+        repeat (3) @(negedge clk);
+        counter_fixture.completed_low[0] = 10'd1023;
+        counter_fixture.completed_high[0] = 10'd5;
+        counter_fixture.carry_at_wrap[0] = 1'b1;
+        bank_check_carry_invariants();
+        @(negedge clk); bank_chunks[0] = 1;
+        @(posedge clk); #1;
+        if (counter_fixture.event_pulse[0] !== 1'b1 ||
+            counter_fixture.completed_chunks[0] !== 20'd6143)
+            $fatal(1, "split carry event pulse stage mismatch");
         @(posedge clk); #1;
         if (counter_fixture.completed_low[0] !== 10'd0 ||
-            counter_fixture.completed_high[0] !== 10'd6 ||
-            counter_fixture.carry_at_wrap[0] !== 1'b0)
-            $fatal(1, "counter fixture consecutive 1023 to 0 carry");
+            counter_fixture.completed_high[0] !== 10'd6)
+            $fatal(1, "split carry did not cross low-half wrap");
         bank_check_carry_invariants();
         bank_check_count(0, 6144);
 
-        // The public read snapshot stays wholly old when its edge coincides
-        // with a low/high rollover; the live aggregate becomes wholly new.
-        counter_fixture.completed_low[1] = 10'd1023;
-        counter_fixture.completed_high[1] = 10'd7;
-        counter_fixture.carry_at_wrap[1] = 1'b1;
-        bank_check_carry_invariants();
-        @(negedge clk); bank_trans = 2; bank_address = 'h28;
-        @(posedge clk); @(negedge clk);
-        bank_trans = 0; bank_chunks[1] = ~bank_chunks[1];
-        @(posedge clk); #1;
-        if (counter_fixture.read_snapshot !== 20'd8191 ||
-            counter_fixture.completed_chunks[1] !== 20'd8192)
-            $fatal(1, "counter read snapshot tore during rollover");
-        @(negedge clk); while (!bank_ready) @(negedge clk);
-        if (bank_read !== 20'd8191)
-            $fatal(1, "counter rollover read did not publish old coherent value");
-        @(posedge clk); @(negedge clk);
-        bank_check_count(1, 8192);
-
-        // Explicit full-width wrap remains modulo 2^20 through the public port.
-        counter_fixture.completed_low[2] = 10'h3ff;
-        counter_fixture.completed_high[2] = 10'h3ff;
+        counter_fixture.completed_low[2] = 10'd1023;
+        counter_fixture.completed_high[2] = 10'd1023;
         counter_fixture.carry_at_wrap[2] = 1'b1;
         bank_check_carry_invariants();
-        bank_chunks[2] = 1;
-        repeat (2) @(negedge clk);
+        @(negedge clk); bank_chunks[2] = 1;
+        repeat (2) @(posedge clk);
         bank_check_count(2, 0);
 
-        // Clear wins over an event at the armed low-half boundary and clears
-        // both halves plus the carry state.
+        // The clear data phase coincides with a pending public event pulse.
         bank_writer_active = 0; bank_chunks = 0;
         repeat (3) @(negedge clk);
         bank_writer_active = 1;
+        repeat (3) @(negedge clk);
         counter_fixture.completed_low[2] = 10'd1023;
         counter_fixture.completed_high[2] = 10'd9;
         counter_fixture.carry_at_wrap[2] = 1'b1;
         bank_check_carry_invariants();
-        bank_trans = 2; bank_write = 1; bank_address = 'h20;
-        @(posedge clk); @(negedge clk);
-        bank_trans = 0; bank_write = 0; bank_data = 32'hdeadbeef;
+        @(negedge clk);
+        bank_trans = 2; bank_write = 1; bank_address = 'h14;
         bank_chunks[2] = 1;
+        @(posedge clk); #1;
+        if (counter_fixture.event_pulse[2] !== 1'b1)
+            $fatal(1, "clear collision fixture did not create an event pulse");
+        @(negedge clk); bank_trans = 0; bank_write = 0; bank_data = 32'hdeadbeef;
         @(posedge clk); #1;
         if (counter_fixture.completed_low[2] !== 10'd0 ||
             counter_fixture.completed_high[2] !== 10'd0 ||
-            counter_fixture.carry_at_wrap[2] !== 1'b0)
-            $fatal(1, "counter clear boundary did not clear both halves and carry");
+            counter_fixture.carry_at_wrap[2] !== 1'b0 ||
+            counter_fixture.event_pulse[2] !== 1'b0)
+            $fatal(1, "counter clear did not suppress pulse and reset split state");
         bank_check_carry_invariants();
         @(negedge clk); bank_data = 0;
         while (!bank_ready) @(negedge clk);
         bank_check_count(0, 0); bank_check_count(1, 0); bank_check_count(2, 0);
         bank_test_done = 1;
-        $display("COUNTER FIXTURE PASS: split carry boundary, consecutive rollover, coherent read, reset suppression, modulo-20-bit wrap, clear priority");
+        $display("COUNTER FIXTURE PASS: one-cycle event pulse, reset suppression, coherent snapshot, split carry, modulo wrap, clear priority");
     end
-
     initial begin
         frame_words[0] = 15833; frame_words[1] = 15833; frame_words[2] = 15833;
         repeat (8) @(negedge clk);
@@ -595,7 +512,11 @@ module TB_HEADLESS_TEST;
         await_stopped(1);
         check_counts(0, 0, 0);
         check_bus_pipeline();
-        check_start_admission_fence();
+        configure(0, 0, 15833, 15833, 15833);
+        check_immediate_period_start(43);
+        configure(0, 0, 701, 1400, 1399);
+        start_after_config_write('h04, 32'h00000100);
+        run_complete(1); // START follows the final finite-limit write response.
         drop_first_irq = 1;
         configure(1, 0, 701, 1400, 1399); run_complete(1);
         drop_first_irq = 0;
@@ -612,14 +533,14 @@ module TB_HEADLESS_TEST;
         force_stall = 0; await_stopped(1);
         // Drain can stop partway through a chunk; counters still match full writes.
         for (integer stream = 0; stream < 3; stream++) begin
-            read_register('h24 + stream * 4, value);
+            read_register('h18 + stream * 4, value);
             if (value !== 0) $fatal(1, "partial stalled STOP invented a complete chunk");
         end
         for (integer repeat_epoch = 0; repeat_epoch < 4; repeat_epoch++) begin
             configure(2, 0, 10501, 14001, 17501); run_complete(2);
         end
         if (!bank_test_done) $fatal(1, "counter/bus fixture did not complete");
-        $display("TB_HEADLESS_TEST PASS: AHB32 payload/lane masks, frame snapshots, buffer wrap, localized config, immediate START admission, stalled STOP, frozen independent counters, lost IRQ detection (%0d epochs)", restarts);
+        $display("TB_HEADLESS_TEST PASS: AHB32 payload/lane masks, frame snapshots, buffer wrap, simple config, immediate START periods/options, stalled STOP, frozen completion counters, lost IRQ evidence (%0d epochs)", restarts);
         $finish;
     end
     initial begin

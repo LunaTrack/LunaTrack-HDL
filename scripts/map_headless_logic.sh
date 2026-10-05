@@ -94,8 +94,8 @@ map_sources=(
     "$logic_dir/rtl/common.sv"
     "$logic_dir/rtl/capture_lifecycle.sv"
     "$logic_dir/rtl/ahb_mem32_pipeline.sv"
-    "$logic_dir/test/rtl/mem_ahb_diagnostic_slave.sv"
-    "$logic_dir/test/rtl/ram_test_producer.sv"
+    "$logic_dir/test/rtl/simple_config_slave.sv"
+    "$logic_dir/test/rtl/simple_test_producer.sv"
     "$logic_dir/test/rtl/headless_main.sv"
     "$logic_dir/test/facial_v2.v"
 )

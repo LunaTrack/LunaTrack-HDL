@@ -74,8 +74,8 @@ sources=(
     "$rtl_dir/common.sv"
     "$rtl_dir/capture_lifecycle.sv"
     "$rtl_dir/ahb_mem32_pipeline.sv"
-    "$test_rtl_dir/mem_ahb_diagnostic_slave.sv"
-    "$test_rtl_dir/ram_test_producer.sv"
+    "$test_rtl_dir/simple_config_slave.sv"
+    "$test_rtl_dir/simple_test_producer.sv"
     "$test_rtl_dir/headless_main.sv"
     "$sim_dir/tb_headless_test.sv"
 )
@@ -86,15 +86,16 @@ done
 flat_path="$output_dir/tb_headless_test.flat.v"
 flat_body_path="$output_dir/tb_headless_test.body.v"
 script_log 'sv2v headless host test'
-if ! "$sv2v_bin" -D RAM_PRODUCER_SIM_CHECKS \
+if ! "$sv2v_bin" -D SIMPLE_PRODUCER_SIM_CHECKS \
+    -D SIMPLE_CONFIG_SIM_CHECKS \
     --exclude=SeverityTask --top=TB_HEADLESS_TEST \
     "${sources[@]}" "$sim_model" > "$flat_body_path" \
     2> "$output_dir/tb_headless_test.sv2v.stderr.log"; then
     script_die 'sv2v failed; see tb_headless_test.sv2v.stderr.log'
 fi
 [[ -s "$flat_body_path" ]] || script_die 'sv2v produced no headless test RTL'
-grep -Fq 'requires cadence_reload_short >= 7' "$flat_body_path" || \
-    script_die 'sv2v output omitted RAM producer simulation checks'
+grep -Fq 'requires period_cycles >= 8' "$flat_body_path" || \
+    script_die 'sv2v output omitted simple producer simulation checks'
 # sv2v drops timescale directives. Restore the bench timebase so #3.125
 # generates 160 MHz and sub-nanosecond checks run after nonblocking updates.
 {
@@ -103,7 +104,8 @@ grep -Fq 'requires cadence_reload_short >= 7' "$flat_body_path" || \
 } > "$flat_path"
 
 vvp_path="$output_dir/tb_headless_test.vvp"
-if ! "$iverilog_bin" -g2012 -DRAM_PRODUCER_SIM_CHECKS -s TB_HEADLESS_TEST \
+if ! "$iverilog_bin" -g2012 -DSIMPLE_PRODUCER_SIM_CHECKS \
+    -DSIMPLE_CONFIG_SIM_CHECKS -s TB_HEADLESS_TEST \
     -o "$vvp_path" "$flat_path" \
     > "$output_dir/iverilog.stdout.log" \
     2> "$output_dir/iverilog.stderr.log"; then
