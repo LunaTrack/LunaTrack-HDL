@@ -85,7 +85,8 @@ if directory == build or not directory.is_relative_to(build):
 # binary or timing report left in the same output directory.
 for name in ("board.bin", "board_batch.bin", "board.inc", "board_routed.v",
              "alta_db/fmax.rpt", "alta_db/setup_summary.rpt",
-             "alta_db/hold_summary.rpt"):
+             "alta_db/hold_summary.rpt", "alta_logs/run.log", "console.log",
+             "summary.json"):
     path = directory / name
     if path.is_file():
         path.unlink()
