@@ -28,7 +28,9 @@ module SIMPLE_CONFIG_SLAVE(
     logic [9:0] completed_low [0:2];
     logic [9:0] completed_high [0:2];
     logic [2:0] carry_at_wrap;
-    logic [2:0] event_pulse;
+    logic [2:0] raw_event;
+    logic previous_clear;
+    wire [2:0] event_pulse;
     logic [2:0] previous_chunks;
     logic previous_writer_active;
     logic [19:0] read_snapshot;
@@ -39,6 +41,7 @@ module SIMPLE_CONFIG_SLAVE(
                         transfer_word == 4'd5;
 
     assign HRESP = 1'b0;
+    assign event_pulse = raw_event & {3{!previous_clear}};
 
     genvar stream_index;
     generate
@@ -49,34 +52,42 @@ module SIMPLE_CONFIG_SLAVE(
         end
     endgenerate
 
-    // Publish one registered event pulse after detecting each GPIO toggle.
-    // The extra visibility cycle keeps toggle qualification separate from
-    // the split counter arithmetic and is included in the integrated tests.
+    // Sample GPIO toggles independently from the clear path. The registered
+    // clear suppressor preserves the event_pulse visibility and counter
+    // priority while keeping config decode out of raw event qualification.
     always_ff @(posedge SYSCLK or negedge nRST) begin
         if (!nRST) begin
             previous_chunks <= 3'b000;
             previous_writer_active <= 1'b0;
-            event_pulse <= 3'b000;
+            raw_event <= 3'b000;
+            previous_clear <= 1'b0;
+        end else begin
+            previous_chunks <= chunk_events;
+            previous_writer_active <= writer_resetn;
+            previous_clear <= clear_counts;
+
+            for (integer stream = 0; stream < 3; stream++) begin
+                raw_event[stream] <= writer_resetn &&
+                    previous_writer_active &&
+                    (chunk_events[stream] != previous_chunks[stream]);
+            end
+        end
+    end
+
+    always_ff @(posedge SYSCLK or negedge nRST) begin
+        if (!nRST) begin
             for (integer stream = 0; stream < 3; stream++) begin
                 completed_low[stream] <= 10'd0;
                 completed_high[stream] <= 10'd0;
                 carry_at_wrap[stream] <= 1'b0;
             end
         end else begin
-            previous_chunks <= chunk_events;
-            previous_writer_active <= writer_resetn;
-
             for (integer stream = 0; stream < 3; stream++) begin
                 if (clear_counts) begin
-                    event_pulse[stream] <= 1'b0;
                     completed_low[stream] <= 10'd0;
                     completed_high[stream] <= 10'd0;
                     carry_at_wrap[stream] <= 1'b0;
                 end else begin
-                    event_pulse[stream] <= writer_resetn &&
-                        previous_writer_active &&
-                        (chunk_events[stream] != previous_chunks[stream]);
-
                     if (event_pulse[stream]) begin
                         completed_low[stream] <= completed_low[stream] + 10'd1;
                         if (carry_at_wrap[stream])

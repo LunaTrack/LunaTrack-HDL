@@ -130,6 +130,24 @@ module SIMPLE_TEST_PRODUCER(
             countdown <= 16'd0;
             timer_armed <= 1'b0;
             emit_due <= 1'b0;
+        end else if (!timer_armed) begin
+            // The first active edge samples the final stopped-state period.
+            // Request capture remains at active edge N, followed by output
+            // publication at N+2 and subsequent outputs N cycles apart.
+            timer_armed <= 1'b1;
+            countdown <= period_cycles - 16'd2;
+            emit_due <= 1'b0;
+        end else if (emit_due) begin
+            countdown <= period_cycles - 16'd1;
+            emit_due <= 1'b0;
+        end else begin
+            countdown <= countdown - 16'd1;
+            emit_due <= countdown == 16'd1;
+        end
+    end
+
+    always_ff @(posedge SYSCLK or negedge nRST) begin
+        if (!nRST) begin
             schedule_slot <= 2'd0;
             stream_done <= 3'b000;
             request_valid <= 1'b0;
@@ -146,21 +164,9 @@ module SIMPLE_TEST_PRODUCER(
         end else begin
             request_valid <= 1'b0;
 
-            if (!timer_armed) begin
-                // Config may have changed repeatedly while STOP held reset
-                // low. The first active edge samples the final value. Request
-                // capture occurs at active edge N, and the output register
-                // publishes it at edge N+2; following outputs are N apart.
-                timer_armed <= 1'b1;
-                countdown <= period_cycles - 16'd2;
-                emit_due <= 1'b0;
-            end else if (emit_due) begin
-                // The terminal countdown condition is registered one edge
-                // early. Registered lane predicates are stable through the
-                // idle interval, so each stream updates from its own enable.
-                countdown <= period_cycles - 16'd1;
-                emit_due <= 1'b0;
-
+            if (emit_due) begin
+                // Registered lane predicates are stable through the idle
+                // interval, so each stream updates from its own enable.
                 request_valid <= lane_eligible[0] |
                                  lane_eligible[1] |
                                  lane_eligible[2];
@@ -235,9 +241,6 @@ module SIMPLE_TEST_PRODUCER(
                     schedule_slot <= schedule_slot == 2'd2 ? 2'd0 :
                                      schedule_slot + 2'd1;
                 end
-            end else begin
-                countdown <= countdown - 16'd1;
-                emit_due <= countdown == 16'd1;
             end
         end
     end
@@ -271,6 +274,8 @@ module SIMPLE_TEST_PRODUCER(
         if (nRST && timer_armed &&
             emit_due !== (countdown == 16'd0))
             $fatal(1, "SIMPLE_TEST_PRODUCER emit_due/countdown mismatch");
+        if (nRST && emit_due && !timer_armed)
+            $fatal(1, "SIMPLE_TEST_PRODUCER due before timer armed");
         if (nRST && emit_due) begin
             if (max_last_chunk !== max_chunks - 8'd1 ||
                 finite_enabled !== (max_chunks != 8'd0))
