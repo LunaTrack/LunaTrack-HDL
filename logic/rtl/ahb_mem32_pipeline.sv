@@ -92,30 +92,6 @@ module AHB_MEM32_PIPELINE #(
     logic group_valid;
     logic group_single;
 
-    // Keep each pending capture independent of the selected-stream mux.
-    // Procedural tests retain the original unknown-input branch behavior.
-    function automatic logic pending_single_word(
-        input logic pending_valid,
-        input logic offset_parity,
-        input logic frame_end
-    );
-        begin
-            pending_single_word = 1'b0;
-            if (pending_valid) begin
-                pending_single_word = 1'b0;
-            end else if (offset_parity || frame_end) begin
-                pending_single_word = 1'b1;
-            end
-        end
-    endfunction
-
-    wire pending_single0 = pending_single_word(
-        pending_valid0, input_offset_parity0, word_in.frame_end);
-    wire pending_single1 = pending_single_word(
-        pending_valid1, input_offset_parity1, word_in.frame_end);
-    wire pending_single2 = pending_single_word(
-        pending_valid2, input_offset_parity2, word_in.frame_end);
-
     logic [8:0] wr_ptr;
     logic [8:0] rd_ptr;
     logic enqueue_valid;
@@ -252,28 +228,28 @@ module AHB_MEM32_PIPELINE #(
             enqueue_valid <= group_valid && !stop_request;
             enqueue_word <= group_word;
 
-            if (!stop_request && word_in.valid) begin
+            if (!stop_request && word_in.valid && word_in.sel < 2'd3) begin
                 case (word_in.sel)
                     2'd0: begin
                         input_offset_parity0 <= ~input_offset_parity0;
-                        pending_valid0 <= !(pending_valid0 || pending_single0);
-                        if (!pending_valid0 && !pending_single0) begin
+                        pending_valid0 <= !(pending_valid0 || group_single);
+                        if (!pending_valid0 && !group_single) begin
                             pending_data0 <= word_in.d;
                             pending_frame_end0 <= word_in.frame_end;
                         end
                     end
                     2'd1: begin
                         input_offset_parity1 <= ~input_offset_parity1;
-                        pending_valid1 <= !(pending_valid1 || pending_single1);
-                        if (!pending_valid1 && !pending_single1) begin
+                        pending_valid1 <= !(pending_valid1 || group_single);
+                        if (!pending_valid1 && !group_single) begin
                             pending_data1 <= word_in.d;
                             pending_frame_end1 <= word_in.frame_end;
                         end
                     end
                     2'd2: begin
                         input_offset_parity2 <= ~input_offset_parity2;
-                        pending_valid2 <= !(pending_valid2 || pending_single2);
-                        if (!pending_valid2 && !pending_single2) begin
+                        pending_valid2 <= !(pending_valid2 || group_single);
+                        if (!pending_valid2 && !group_single) begin
                             pending_data2 <= word_in.d;
                             pending_frame_end2 <= word_in.frame_end;
                         end
