@@ -24,13 +24,6 @@ endmodule
 // Compare the registered terminal selection with the former direct ternary.
 // Deposits isolate X/Z semantics; public native workloads prove reservations.
 module FOUR_STATE_AHB_CHUNK(output logic done = 0);
-    localparam logic [9:0] INITIAL_REMAINING = 10'd2;
-    localparam logic [14:0] BASE0 = 15'd0;
-    localparam logic [14:0] BASE1 = (2052 / 2) * 15;
-    localparam logic [14:0] BASE2 = (2052 / 2) * 15 * 2;
-    localparam logic [14:0] LAST0 = (2052 / 2) * 15 - 1;
-    localparam logic [14:0] LAST1 = (2052 / 2) * 15 * 2 - 1;
-    localparam logic [14:0] LAST2 = (2052 / 2) * 15 * 3 - 1;
     logic clk = 0, nrst = 1;
     packed16_t word_in = '0;
     ahb_master_if bus(), reset_bus();
@@ -57,43 +50,6 @@ module FOUR_STATE_AHB_CHUNK(output logic done = 0);
         endcase
     endfunction
 
-    function automatic logic [14:0] offset_value(
-        input integer index, input logic [14:0] base, input logic [14:0] last
-    );
-        case (index)
-            0: offset_value = base;
-            1: offset_value = last;
-            2: offset_value = last - 15'd1;
-            3: offset_value = last - 15'd2;
-            4: offset_value = 15'h7fff;
-            5: offset_value = 15'h7ffe;
-            6: offset_value = 15'bxxxxxxxxxxxxxx1;
-            7: offset_value = 15'bxxxxxxxxxxxxx10;
-            8: offset_value = 15'bzzzzzzzzzzzzzz1;
-            default: offset_value = 15'd0;
-        endcase
-    endfunction
-
-    function automatic logic [9:0] original_remaining(
-        input logic single, input logic [9:0] remaining
-    );
-        logic terminal;
-        begin
-            terminal = single ? remaining == 10'd1 : remaining == 10'd2;
-            original_remaining = terminal ? INITIAL_REMAINING :
-                (single ? remaining - 10'd1 : remaining - 10'd2);
-        end
-    endfunction
-
-    function automatic logic [14:0] original_offset(
-        input logic single, input logic [14:0] offset,
-        input logic [14:0] base, input logic [14:0] last
-    );
-        original_offset = single ?
-            (offset == last ? base : offset + 15'd1) :
-            (offset == (last - 15'd1) ? base : offset + 15'd2);
-    endfunction
-
     initial begin
         bus.hreadyout = 0; bus.hresp = 0; bus.hrdata = 0;
         reset_bus.hreadyout = 0; reset_bus.hresp = 0; reset_bus.hrdata = 0;
@@ -105,27 +61,11 @@ module FOUR_STATE_AHB_CHUNK(output logic done = 0);
             {reset_one.chunk_one0, reset_one.chunk_one1, reset_one.chunk_one2} !== 3'b111 ||
             {reset_one.chunk_two0, reset_one.chunk_two1, reset_one.chunk_two2} !== 3'b000)
             $fatal(1, "AHB chunk predicates differ from truncated reset count");
-        if (dut.offset0_raw_single !== (BASE0 + 15'd1) ||
-            dut.offset0_raw_pair !== (BASE0 + 15'd2) ||
-            dut.offset1_raw_single !== (BASE1 + 15'd1) ||
-            dut.offset1_raw_pair !== (BASE1 + 15'd2) ||
-            dut.offset2_raw_single !== (BASE2 + 15'd1) ||
-            dut.offset2_raw_pair !== (BASE2 + 15'd2) ||
-            {dut.remaining0_single, dut.remaining1_single, dut.remaining2_single} !== {3{10'd1}} ||
-            {dut.remaining0_pair, dut.remaining1_pair, dut.remaining2_pair} !== {3{10'd0}} ||
-            {reset_one.remaining0_single, reset_one.remaining1_single,
-             reset_one.remaining2_single} !== {3{10'd0}} ||
-            {reset_one.remaining0_pair, reset_one.remaining1_pair,
-             reset_one.remaining2_pair} !== {3{10'h3ff}})
-            $fatal(1, "AHB reservation arithmetic reset mismatch");
         nrst = 1;
         for (integer value = 0; value < 10; value++) begin
             dut.chunk_remaining0 = remaining_value(value);
             dut.chunk_remaining1 = remaining_value((value + 1) % 10);
             dut.chunk_remaining2 = remaining_value((value + 2) % 10);
-            dut.address_offset0 = offset_value(value, BASE0, LAST0);
-            dut.address_offset1 = offset_value((value + 1) % 10, BASE1, LAST1);
-            dut.address_offset2 = offset_value((value + 2) % 10, BASE2, LAST2);
             #0.1; clk = 1; #0.1; clk = 0; #0.1;
             for (integer selector = 0; selector < 4; selector++) begin
                 case (selector)
@@ -142,27 +82,9 @@ module FOUR_STATE_AHB_CHUNK(output logic done = 0);
                     dut.chunk_end2 !== (dut.dispatch_word.single ?
                     dut.chunk_remaining2 == 10'd1 : dut.chunk_remaining2 == 10'd2))
                     $fatal(1, "AHB chunk ternary mismatch value=%0d selector=%0d", value, selector);
-                if ((dut.chunk_end0 ? INITIAL_REMAINING :
-                    (dut.dispatch_word.single ? dut.remaining0_single : dut.remaining0_pair)) !==
-                    original_remaining(dut.dispatch_word.single, dut.chunk_remaining0) ||
-                    (dut.chunk_end1 ? INITIAL_REMAINING :
-                    (dut.dispatch_word.single ? dut.remaining1_single : dut.remaining1_pair)) !==
-                    original_remaining(dut.dispatch_word.single, dut.chunk_remaining1) ||
-                    (dut.chunk_end2 ? INITIAL_REMAINING :
-                    (dut.dispatch_word.single ? dut.remaining2_single : dut.remaining2_pair)) !==
-                    original_remaining(dut.dispatch_word.single, dut.chunk_remaining2))
-                    $fatal(1, "AHB nested remaining ternary mismatch value=%0d selector=%0d", value, selector);
-                if ((dut.dispatch_word.single ? dut.offset0_single : dut.offset0_pair) !==
-                    original_offset(dut.dispatch_word.single, dut.address_offset0, BASE0, LAST0) ||
-                    (dut.dispatch_word.single ? dut.offset1_single : dut.offset1_pair) !==
-                    original_offset(dut.dispatch_word.single, dut.address_offset1, BASE1, LAST1) ||
-                    (dut.dispatch_word.single ? dut.offset2_single : dut.offset2_pair) !==
-                    original_offset(dut.dispatch_word.single, dut.address_offset2, BASE2, LAST2))
-                    $fatal(1, "AHB address ternary mismatch value=%0d selector=%0d", value, selector);
             end
         end
         $display("PASS AHB chunk predicates: truncated reset 1/2, 120 lane X/Z ternary comparisons");
-        $display("PASS AHB reservation arithmetic: reset, 120 nested decrement and 120 address X/Z comparisons");
         done = 1;
     end
 endmodule

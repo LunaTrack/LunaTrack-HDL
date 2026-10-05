@@ -361,61 +361,30 @@ module AHB_MEM32_PIPELINE #(
         .q(rd_ptr)
     );
 
-    // Cache raw arithmetic during the reservation ownership bubble. Wrap
-    // selection remains outside the sum FFs: using a registered wrap flag
-    // inside them would delay a new wrap decision by another clock.
-    logic [14:0] offset0_raw_single, offset0_raw_pair;
-    logic [14:0] offset1_raw_single, offset1_raw_pair;
-    logic [14:0] offset2_raw_single, offset2_raw_pair;
+    // Keep the two address advances as local constant-width cones.  The former
+    // generic next_offset(current, base, last, width) function exposed three
+    // variable-width add/compare/mux cones to the mapper.  `single` is already
+    // registered in dispatch_word, so selecting between these precomputed
+    // values does not add a pipeline stage or change reservation timing.
     wire [14:0] offset0_single =
-        offset0_wrap_single ? BASE0 : offset0_raw_single;
+        offset0_wrap_single ? BASE0 : address_offset0 + 15'd1;
     wire [14:0] offset0_pair =
-        offset0_wrap_pair ? BASE0 : offset0_raw_pair;
+        offset0_wrap_pair ? BASE0 : address_offset0 + 15'd2;
     wire [14:0] offset1_single =
-        offset1_wrap_single ? BASE1 : offset1_raw_single;
+        offset1_wrap_single ? BASE1 : address_offset1 + 15'd1;
     wire [14:0] offset1_pair =
-        offset1_wrap_pair ? BASE1 : offset1_raw_pair;
+        offset1_wrap_pair ? BASE1 : address_offset1 + 15'd2;
     wire [14:0] offset2_single =
-        offset2_wrap_single ? BASE2 : offset2_raw_single;
+        offset2_wrap_single ? BASE2 : address_offset2 + 15'd1;
     wire [14:0] offset2_pair =
-        offset2_wrap_pair ? BASE2 : offset2_raw_pair;
+        offset2_wrap_pair ? BASE2 : address_offset2 + 15'd2;
 
-    logic [9:0] remaining0_single, remaining0_pair;
-    logic [9:0] remaining1_single, remaining1_pair;
-    logic [9:0] remaining2_single, remaining2_pair;
-
-    // Cache raw decrements, retaining the original outer chunk_end ternary
-    // at reservation. Folding reset into single/pair candidates would change
-    // the nested ternary's merge behavior for an X/Z single selector.
-    always_ff @(posedge SYSCLK or negedge nRST) begin
-        if (!nRST) begin
-            offset0_raw_single <= BASE0 + 15'd1;
-            offset0_raw_pair <= BASE0 + 15'd2;
-            offset1_raw_single <= BASE1 + 15'd1;
-            offset1_raw_pair <= BASE1 + 15'd2;
-            offset2_raw_single <= BASE2 + 15'd1;
-            offset2_raw_pair <= BASE2 + 15'd2;
-            remaining0_single <= INITIAL_CHUNK_REMAINING - 10'd1;
-            remaining0_pair <= INITIAL_CHUNK_REMAINING - 10'd2;
-            remaining1_single <= INITIAL_CHUNK_REMAINING - 10'd1;
-            remaining1_pair <= INITIAL_CHUNK_REMAINING - 10'd2;
-            remaining2_single <= INITIAL_CHUNK_REMAINING - 10'd1;
-            remaining2_pair <= INITIAL_CHUNK_REMAINING - 10'd2;
-        end else begin
-            offset0_raw_single <= address_offset0 + 15'd1;
-            offset0_raw_pair <= address_offset0 + 15'd2;
-            offset1_raw_single <= address_offset1 + 15'd1;
-            offset1_raw_pair <= address_offset1 + 15'd2;
-            offset2_raw_single <= address_offset2 + 15'd1;
-            offset2_raw_pair <= address_offset2 + 15'd2;
-            remaining0_single <= chunk_remaining0 - 10'd1;
-            remaining0_pair <= chunk_remaining0 - 10'd2;
-            remaining1_single <= chunk_remaining1 - 10'd1;
-            remaining1_pair <= chunk_remaining1 - 10'd2;
-            remaining2_single <= chunk_remaining2 - 10'd1;
-            remaining2_pair <= chunk_remaining2 - 10'd2;
-        end
-    end
+    wire [9:0] remaining0_single = chunk_remaining0 - 10'd1;
+    wire [9:0] remaining0_pair = chunk_remaining0 - 10'd2;
+    wire [9:0] remaining1_single = chunk_remaining1 - 10'd1;
+    wire [9:0] remaining1_pair = chunk_remaining1 - 10'd2;
+    wire [9:0] remaining2_single = chunk_remaining2 - 10'd1;
+    wire [9:0] remaining2_pair = chunk_remaining2 - 10'd2;
 
     // A reservation is followed by a command/bus ownership bubble. Register
     // the wrap decisions during that bubble so the reservation mux selects a
@@ -590,24 +559,6 @@ module AHB_MEM32_PIPELINE #(
         assert (!(dispatch_to_command && prior_dispatch_to_command))
             else $fatal(1, "AHB adjacent reservations violate lookahead bubble");
         prior_dispatch_to_command <= dispatch_to_command;
-        if (reserve0)
-            assert ((offset0_raw_single === (address_offset0 + 15'd1)) &&
-                    (offset0_raw_pair === (address_offset0 + 15'd2)) &&
-                    (remaining0_single === (chunk_remaining0 - 10'd1)) &&
-                    (remaining0_pair === (chunk_remaining0 - 10'd2)))
-                else $fatal(1, "AHB stale reservation arithmetic camera 0");
-        if (reserve1)
-            assert ((offset1_raw_single === (address_offset1 + 15'd1)) &&
-                    (offset1_raw_pair === (address_offset1 + 15'd2)) &&
-                    (remaining1_single === (chunk_remaining1 - 10'd1)) &&
-                    (remaining1_pair === (chunk_remaining1 - 10'd2)))
-                else $fatal(1, "AHB stale reservation arithmetic camera 1");
-        if (reserve2)
-            assert ((offset2_raw_single === (address_offset2 + 15'd1)) &&
-                    (offset2_raw_pair === (address_offset2 + 15'd2)) &&
-                    (remaining2_single === (chunk_remaining2 - 10'd1)) &&
-                    (remaining2_pair === (chunk_remaining2 - 10'd2)))
-                else $fatal(1, "AHB stale reservation arithmetic camera 2");
         if (reserve0)
             assert ((chunk_one0 === (chunk_remaining0 == 10'd1)) &&
                     (chunk_two0 === (chunk_remaining0 == 10'd2)))
