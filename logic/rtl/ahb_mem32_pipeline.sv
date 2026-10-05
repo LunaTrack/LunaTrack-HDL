@@ -33,7 +33,6 @@ module AHB_MEM32_PIPELINE #(
     output logic drain_done
 );
     localparam integer CHUNK_HALFWORDS = CHUNK_BYTES / 2;
-    localparam logic [9:0] INITIAL_CHUNK_REMAINING = CHUNK_HALFWORDS[9:0];
     localparam integer CHANNEL_HALFWORDS = CHUNK_HALFWORDS * CHUNK_COUNT;
 
     localparam logic [14:0] BASE0 = CHANNEL_HALFWORDS * 0;
@@ -159,12 +158,12 @@ module AHB_MEM32_PIPELINE #(
     logic [9:0] chunk_remaining0;
     logic [9:0] chunk_remaining1;
     logic [9:0] chunk_remaining2;
-    logic chunk_one0, chunk_two0;
-    logic chunk_one1, chunk_two1;
-    logic chunk_one2, chunk_two2;
-    wire chunk_end0 = dispatch_word.single ? chunk_one0 : chunk_two0;
-    wire chunk_end1 = dispatch_word.single ? chunk_one1 : chunk_two1;
-    wire chunk_end2 = dispatch_word.single ? chunk_one2 : chunk_two2;
+    wire chunk_end0 = dispatch_word.single ?
+                      chunk_remaining0 == 10'd1 : chunk_remaining0 == 10'd2;
+    wire chunk_end1 = dispatch_word.single ?
+                      chunk_remaining1 == 10'd1 : chunk_remaining1 == 10'd2;
+    wire chunk_end2 = dispatch_word.single ?
+                      chunk_remaining2 == 10'd1 : chunk_remaining2 == 10'd2;
 
     alta_ram9k #(
         .DATA_WIDTH_A(36), .ADDR_WIDTH_A(8), .BYTE_WIDTH_A(4),
@@ -407,28 +406,6 @@ module AHB_MEM32_PIPELINE #(
         end
     end
 
-    // Counter changes occur only on reservations. The command ownership
-    // bubble forbids another reservation on the next edge, allowing these
-    // local predicates to refresh before they are consumed again. Keep the
-    // ternary above so an unknown single selector retains its merge behavior.
-    always_ff @(posedge SYSCLK or negedge nRST) begin
-        if (!nRST) begin
-            chunk_one0 <= (INITIAL_CHUNK_REMAINING == 10'd1);
-            chunk_two0 <= (INITIAL_CHUNK_REMAINING == 10'd2);
-            chunk_one1 <= (INITIAL_CHUNK_REMAINING == 10'd1);
-            chunk_two1 <= (INITIAL_CHUNK_REMAINING == 10'd2);
-            chunk_one2 <= (INITIAL_CHUNK_REMAINING == 10'd1);
-            chunk_two2 <= (INITIAL_CHUNK_REMAINING == 10'd2);
-        end else begin
-            chunk_one0 <= (chunk_remaining0 == 10'd1);
-            chunk_two0 <= (chunk_remaining0 == 10'd2);
-            chunk_one1 <= (chunk_remaining1 == 10'd1);
-            chunk_two1 <= (chunk_remaining1 == 10'd2);
-            chunk_one2 <= (chunk_remaining2 == 10'd1);
-            chunk_two2 <= (chunk_remaining2 == 10'd2);
-        end
-    end
-
     // Reservation consumes only registered dispatch metadata. Each stream has
     // a local enable, so address and chunk arithmetic do not share a tag mux.
     always_ff @(posedge SYSCLK or negedge nRST) begin
@@ -436,26 +413,26 @@ module AHB_MEM32_PIPELINE #(
             address_offset0 <= BASE0;
             address_offset1 <= BASE1;
             address_offset2 <= BASE2;
-            chunk_remaining0 <= INITIAL_CHUNK_REMAINING;
-            chunk_remaining1 <= INITIAL_CHUNK_REMAINING;
-            chunk_remaining2 <= INITIAL_CHUNK_REMAINING;
+            chunk_remaining0 <= CHUNK_HALFWORDS;
+            chunk_remaining1 <= CHUNK_HALFWORDS;
+            chunk_remaining2 <= CHUNK_HALFWORDS;
         end else begin
             if (reserve0) begin
                 address_offset0 <= dispatch_word.single ? offset0_single : offset0_pair;
                 chunk_remaining0 <= chunk_end0 ?
-                                    INITIAL_CHUNK_REMAINING :
+                                    CHUNK_HALFWORDS :
                                     (dispatch_word.single ? remaining0_single : remaining0_pair);
             end
             if (reserve1) begin
                 address_offset1 <= dispatch_word.single ? offset1_single : offset1_pair;
                 chunk_remaining1 <= chunk_end1 ?
-                                    INITIAL_CHUNK_REMAINING :
+                                    CHUNK_HALFWORDS :
                                     (dispatch_word.single ? remaining1_single : remaining1_pair);
             end
             if (reserve2) begin
                 address_offset2 <= dispatch_word.single ? offset2_single : offset2_pair;
                 chunk_remaining2 <= chunk_end2 ?
-                                    INITIAL_CHUNK_REMAINING :
+                                    CHUNK_HALFWORDS :
                                     (dispatch_word.single ? remaining2_single : remaining2_pair);
             end
         end
@@ -559,18 +536,6 @@ module AHB_MEM32_PIPELINE #(
         assert (!(dispatch_to_command && prior_dispatch_to_command))
             else $fatal(1, "AHB adjacent reservations violate lookahead bubble");
         prior_dispatch_to_command <= dispatch_to_command;
-        if (reserve0)
-            assert ((chunk_one0 === (chunk_remaining0 == 10'd1)) &&
-                    (chunk_two0 === (chunk_remaining0 == 10'd2)))
-                else $fatal(1, "AHB stale chunk predicates camera 0");
-        if (reserve1)
-            assert ((chunk_one1 === (chunk_remaining1 == 10'd1)) &&
-                    (chunk_two1 === (chunk_remaining1 == 10'd2)))
-                else $fatal(1, "AHB stale chunk predicates camera 1");
-        if (reserve2)
-            assert ((chunk_one2 === (chunk_remaining2 == 10'd1)) &&
-                    (chunk_two2 === (chunk_remaining2 == 10'd2)))
-                else $fatal(1, "AHB stale chunk predicates camera 2");
         if (word_in.valid)
             assert (word_in.sel < 3)
                 else $fatal(1, "AHB invalid camera tag");
