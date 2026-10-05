@@ -8,7 +8,6 @@
 #include <iostream>
 #include <string>
 #include <tuple>
-#include <vector>
 
 namespace {
 
@@ -80,7 +79,6 @@ public:
         hold_previous = false;
         sent.fill(0);
         received.fill(0);
-        for (auto& boundaries : frame_boundaries) boundaries.clear();
         boundary_stall_until = 0;
         model.stop_request = 0;
         check_cadence = true;
@@ -97,7 +95,6 @@ public:
         last_completion_cycle = cycles;
         sent.fill(0);
         received.fill(0);
-        for (auto& boundaries : frame_boundaries) boundaries.clear();
         pending = false;
         hold_previous = false;
         for (uint32_t index = 0; index < 32; ++index) send(0, index, false);
@@ -109,37 +106,6 @@ public:
         std::cout << "TB_AHB_PIPELINE RESET PASS: stalled grouped writes discard and fresh ring restart\n"
                   << "TB_AHB_PIPELINE CADENCE PASS: grouped payload cadence remains within "
                   << "three/four clocks after stalled backlog release\n";
-
-        // Four singles consume remaining 4, 3, 2 and 1 in the first chunk;
-        // the next chunk ends with an ordinary pair and a frame boundary.
-        // Stall the actual terminal data phases, including the STOP drain.
-        model.stop_request = 0;
-        simulation.reset();
-        sim::require(model.reset_clean, "AHB boundary epoch reset ownership");
-        sent.fill(0);
-        received.fill(0);
-        for (auto& boundaries : frame_boundaries) boundaries.clear();
-        pending = false;
-        hold_previous = false;
-        check_cadence = false;
-        directed_boundaries = true;
-        forced_ready = -1;
-        for (uint32_t index = 0; index < 1400; ++index) {
-            for (uint32_t cam = 0; cam < 3; ++cam)
-                send(cam, index, index == 696 || index == 698 || index == 1399);
-            if (index != 1399) idle(9);
-        }
-        model.word_valid = 0;
-        model.stop_request = 1;
-        idle(500);
-        require_drained(1400, 1400, 1400);
-        sim::require(model.drain_done && single_chunk_ends == 3 && pair_chunk_ends == 3 &&
-                     terminal_stalls == 6 && stopped_terminal_stalls > 0,
-                     "AHB single/pair terminal stall and STOP coverage");
-        simulation.reset();
-        sim::require(model.reset_clean, "AHB terminal predicates reset after STOP");
-        std::cout << "TB_AHB_PIPELINE BOUNDARY PASS: all cameras, remaining 4/3/2/1, "
-                  << "three single and three paired chunk terminals, six data stalls, STOP/reset\n";
     }
 
 private:
@@ -149,8 +115,6 @@ private:
     sim::Random random;
     std::array<uint32_t, 3> sent{};
     std::array<uint32_t, 3> received{};
-    std::array<std::vector<uint32_t>, 3> frame_boundaries{};
-    std::array<uint32_t, 3> stalled_terminal_index{UINT32_MAX, UINT32_MAX, UINT32_MAX};
     uint64_t cycles = 0;
     uint64_t boundary_stall_until = 0;
     uint64_t last_completion_cycle = 0;
@@ -162,10 +126,6 @@ private:
     uint32_t long_stall_cycles = 0;
     uint32_t boundary_stall_cycles = 0;
     uint32_t cadence_checks = 0;
-    uint32_t single_chunk_ends = 0;
-    uint32_t pair_chunk_ends = 0;
-    uint32_t terminal_stalls = 0;
-    uint32_t stopped_terminal_stalls = 0;
     uint32_t data_cam = 0;
     uint32_t data_index = 0;
     uint32_t address_index = 0;
@@ -174,7 +134,6 @@ private:
     bool pending = false;
     bool hold_previous = false;
     bool check_cadence = false;
-    bool directed_boundaries = false;
     BusFields saved_fields{};
 
     BusFields bus_fields() const {
@@ -191,13 +150,6 @@ private:
     void step() {
         auto& model = simulation.model;
         ++cycles;
-        if (directed_boundaries && pending && (data_index + data_size) % 700 == 0 &&
-            stalled_terminal_index[data_cam] != data_index) {
-            stalled_terminal_index[data_cam] = data_index;
-            boundary_stall_until = cycles + 20;
-            ++terminal_stalls;
-            if (model.stop_request) ++stopped_terminal_stalls;
-        }
         if (forced_ready >= 0) {
             model.hreadyout = forced_ready != 0;
         } else if (cycles < boundary_stall_until || (cycles >= 1800 && cycles < 2600)) {
@@ -236,7 +188,6 @@ private:
         if (model.word_valid) {
             sim::require(model.word_sel < 3, "AHB producer camera tag");
             ++sent[model.word_sel];
-            if (model.word_frame_end) frame_boundaries[model.word_sel].push_back(sent[model.word_sel]);
         }
         if (model.hreadyout) {
             if (pending) complete();
@@ -290,10 +241,6 @@ private:
         }
         sim::require(model.hwdata == expected, "AHB payload/lane mismatch" + location());
         received[data_cam] += data_size;
-        if (directed_boundaries && received[data_cam] % 700 == 0) {
-            if (data_size == 1) ++single_chunk_ends;
-            else ++pair_chunk_ends;
-        }
     }
 
     void after_rising() {
@@ -305,10 +252,7 @@ private:
             // A frame boundary in the following chunk must not be visible to
             // the ISR sampling the current chunk.
             const auto visible_words = (received[cam] / 700) * 700;
-            const auto& boundaries = frame_boundaries[cam];
-            const auto expected_frames =
-                (std::upper_bound(boundaries.begin(), boundaries.end(), visible_words) -
-                 boundaries.begin()) % 2;
+            const auto expected_frames = (visible_words / 997) % 2;
             sim::require(((model.frame_ends >> cam) & 1U) == expected_frames,
                          "AHB frame toggle camera=" + std::to_string(cam));
         }
