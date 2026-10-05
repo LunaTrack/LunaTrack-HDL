@@ -232,24 +232,30 @@ module AHB_MEM32_PIPELINE #(
                 case (word_in.sel)
                     2'd0: begin
                         input_offset_parity0 <= ~input_offset_parity0;
-                        pending_valid0 <= !(pending_valid0 || group_single);
-                        if (!pending_valid0 && !group_single) begin
+                        pending_valid0 <= ~pending_valid0;
+                        if (input_offset_parity0 || word_in.frame_end)
+                            pending_valid0 <= 1'b0;
+                        else if (!pending_valid0) begin
                             pending_data0 <= word_in.d;
                             pending_frame_end0 <= word_in.frame_end;
                         end
                     end
                     2'd1: begin
                         input_offset_parity1 <= ~input_offset_parity1;
-                        pending_valid1 <= !(pending_valid1 || group_single);
-                        if (!pending_valid1 && !group_single) begin
+                        pending_valid1 <= ~pending_valid1;
+                        if (input_offset_parity1 || word_in.frame_end)
+                            pending_valid1 <= 1'b0;
+                        else if (!pending_valid1) begin
                             pending_data1 <= word_in.d;
                             pending_frame_end1 <= word_in.frame_end;
                         end
                     end
                     2'd2: begin
                         input_offset_parity2 <= ~input_offset_parity2;
-                        pending_valid2 <= !(pending_valid2 || group_single);
-                        if (!pending_valid2 && !group_single) begin
+                        pending_valid2 <= ~pending_valid2;
+                        if (input_offset_parity2 || word_in.frame_end)
+                            pending_valid2 <= 1'b0;
+                        else if (!pending_valid2) begin
                             pending_data2 <= word_in.d;
                             pending_frame_end2 <= word_in.frame_end;
                         end

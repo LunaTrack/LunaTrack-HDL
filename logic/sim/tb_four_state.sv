@@ -3,19 +3,157 @@
 // Small tests for semantics a two-state simulator cannot prove. Exhaustive and
 // golden workloads run in C++; historical SV benches are preserved in Git.
 module TB_FOUR_STATE;
-    wire med_done, dvp_done, main_done, ram_done;
+    wire med_done, dvp_done, main_done, ram_done, ahb_capture_done;
     FOUR_STATE_MED med(med_done);
     FOUR_STATE_DVP dvp(dvp_done);
     FOUR_STATE_MAIN main_pins(main_done);
     FOUR_STATE_RAM ram(ram_done);
+    FOUR_STATE_AHB_CAPTURE ahb_capture(ahb_capture_done);
     initial begin
-        wait (med_done && dvp_done && main_done && ram_done);
-        $display("PASS TB_FOUR_STATE: MED X/borders/invalid/reset, DVP CDC startup, MAIN Z, RAM reference");
+        wait (med_done && dvp_done && main_done && ram_done && ahb_capture_done);
+        $display("PASS TB_FOUR_STATE: MED X/borders/invalid/reset, DVP CDC startup, MAIN Z, RAM reference, AHB pending capture equivalence");
         $finish;
     end
     initial begin
-        #100000;
+        #2000000;
         $fatal(1, "four-state suite timeout");
+    end
+endmodule
+
+module FOUR_STATE_AHB_CAPTURE(output logic done = 0);
+    logic clk = 0, nrst = 0, stop_request = 0;
+    always #3.125 clk = ~clk;
+    packed16_t word_in;
+    ahb_master_if ahb();
+    wire [2:0] interrupts_out, frame_end_out;
+    wire drain_done;
+    AHB_MEM32_PIPELINE dut(
+        .nRST(nrst), .SYSCLK(clk), .stop_request(stop_request),
+        .word_in(word_in), .ahb(ahb), .interrupts_out(interrupts_out),
+        .frame_end_out(frame_end_out), .drain_done(drain_done)
+    );
+    assign ahb.hreadyout = 1'b1;
+    assign ahb.hresp = 1'b0;
+    assign ahb.hrdata = 32'b0;
+
+    logic four_state[0:3];
+    task automatic check_vector(
+        input logic pending,
+        input logic parity,
+        input logic frame_end,
+        input logic [1:0] selector,
+        input logic valid,
+        input logic stop
+    );
+        logic selected_pending;
+        logic selected_parity;
+        logic group_single;
+        logic [2:0] expected_pending;
+        logic [2:0] expected_parity;
+        logic [2:0] expected_pending_frame;
+        logic [15:0] expected_data[0:2];
+        begin
+            @(negedge clk);
+            stop_request = stop;
+            word_in = {16'hA5C3, valid, frame_end, selector};
+            dut.pending_valid0 = pending;
+            dut.pending_valid1 = pending;
+            dut.pending_valid2 = pending;
+            dut.input_offset_parity0 = parity;
+            dut.input_offset_parity1 = parity;
+            dut.input_offset_parity2 = parity;
+            dut.pending_frame_end0 = 1'b0;
+            dut.pending_frame_end1 = 1'b1;
+            dut.pending_frame_end2 = 1'bx;
+            dut.pending_data0 = 16'h1000;
+            dut.pending_data1 = 16'h1001;
+            dut.pending_data2 = 16'h1002;
+            expected_pending = {pending, pending, pending};
+            expected_parity = {parity, parity, parity};
+            expected_pending_frame = 3'bx10;
+            expected_data[0] = 16'h1000;
+            expected_data[1] = 16'h1001;
+            expected_data[2] = 16'h1002;
+
+            // Independent oracle for the saved global group_single equation.
+            selected_pending = 1'b0;
+            selected_parity = 1'b0;
+            case (selector)
+                2'd0: begin selected_pending = pending; selected_parity = parity; end
+                2'd1: begin selected_pending = pending; selected_parity = parity; end
+                2'd2: begin selected_pending = pending; selected_parity = parity; end
+                default: ;
+            endcase
+            group_single = 1'b0;
+            if (valid && selector < 2'd3) begin
+                if (selected_pending) begin end
+                else if (selected_parity || frame_end) group_single = 1'b1;
+            end
+
+            if (!stop && valid && selector < 2'd3) begin
+                case (selector)
+                    2'd0: begin
+                        expected_parity[0] = ~parity;
+                        expected_pending[0] = !(pending || group_single);
+                        if (!pending && !group_single) begin
+                            expected_data[0] = 16'hA5C3;
+                            expected_pending_frame[0] = frame_end;
+                        end
+                    end
+                    2'd1: begin
+                        expected_parity[1] = ~parity;
+                        expected_pending[1] = !(pending || group_single);
+                        if (!pending && !group_single) begin
+                            expected_data[1] = 16'hA5C3;
+                            expected_pending_frame[1] = frame_end;
+                        end
+                    end
+                    2'd2: begin
+                        expected_parity[2] = ~parity;
+                        expected_pending[2] = !(pending || group_single);
+                        if (!pending && !group_single) begin
+                            expected_data[2] = 16'hA5C3;
+                            expected_pending_frame[2] = frame_end;
+                        end
+                    end
+                    default: ;
+                endcase
+            end
+
+            @(posedge clk); #0.1;
+            if ({dut.pending_valid2, dut.pending_valid1, dut.pending_valid0} !== expected_pending ||
+                {dut.input_offset_parity2, dut.input_offset_parity1, dut.input_offset_parity0} !== expected_parity ||
+                {dut.pending_frame_end2, dut.pending_frame_end1, dut.pending_frame_end0} !== expected_pending_frame ||
+                dut.pending_data0 !== expected_data[0] ||
+                dut.pending_data1 !== expected_data[1] ||
+                dut.pending_data2 !== expected_data[2])
+                $fatal(1, "AHB pending capture mismatch p=%b parity=%b frame=%b sel=%b valid=%b stop=%b", pending, parity, frame_end, selector, valid, stop);
+        end
+    endtask
+
+    initial begin
+        four_state[0] = 1'b0;
+        four_state[1] = 1'b1;
+        four_state[2] = 1'bx;
+        four_state[3] = 1'bz;
+        word_in = '0;
+        repeat (2) @(negedge clk);
+        nrst = 1'b1;
+        for (integer p = 0; p < 4; p++)
+            for (integer parity = 0; parity < 4; parity++)
+                for (integer frame = 0; frame < 4; frame++)
+                    for (integer sel_hi = 0; sel_hi < 4; sel_hi++)
+                        for (integer sel_lo = 0; sel_lo < 4; sel_lo++)
+                            for (integer valid = 0; valid < 4; valid++)
+                                for (integer stop = 0; stop < 4; stop++)
+                                    check_vector(
+                                        four_state[p], four_state[parity],
+                                        four_state[frame],
+                                        {four_state[sel_hi], four_state[sel_lo]},
+                                        four_state[valid], four_state[stop]
+                                    );
+        $display("PASS four-state AHB capture: 16,384 selector/control/state combinations");
+        done = 1'b1;
     end
 endmodule
 
