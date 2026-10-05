@@ -1,5 +1,4 @@
 #include "bench/bench_runner.hpp"
-#include "bench/bench_rate_fraction.hpp"
 
 #include <board.h>
 #include <system.h>
@@ -12,8 +11,8 @@
 #ifndef BENCH_LOAD_SECONDS
 #define BENCH_LOAD_SECONDS 300U
 #endif
-#ifndef BENCH_EXPLORE_SECONDS
-#define BENCH_EXPLORE_SECONDS 60U
+#ifndef BENCH_OPTIONAL_SECONDS
+#define BENCH_OPTIONAL_SECONDS 60U
 #endif
 #ifndef BENCH_EPOCH_REPEATS
 #define BENCH_EPOCH_REPEATS 100U
@@ -22,7 +21,7 @@
 namespace ft::bench {
 namespace {
 
-constexpr std::uint32_t k_default_frame_words = 15833U;
+constexpr std::uint32_t k_default_frame_halfwords = 15833U;
 constexpr std::uint32_t k_start_timeout_ms = 5000U;
 constexpr std::uint32_t k_stop_timeout_ms = 12000U;
 
@@ -60,25 +59,23 @@ int TransportBenchRunner::run() {
     }
 
     const RateConfig sustained[] = {
-        {"38Mbps balanced", 38000000U, false, BENCH_LOAD_SECONDS, false, false},
-        {"38Mbps 2:1:1", 38000000U, true, BENCH_LOAD_SECONDS, false, false},
-        {"40Mbps balanced", 40000000U, false, BENCH_LOAD_SECONDS, false, false},
-        {"40Mbps 2:1:1", 40000000U, true, BENCH_LOAD_SECONDS, false, false},
-        {"48Mbps exploratory", 48000000U, false, BENCH_EXPLORE_SECONDS, true, false},
-        {"60Mbps exploratory", 60000000U, true, BENCH_EXPLORE_SECONDS, true, false},
-        {"500kbps full-byte", 500000U, false, BENCH_EXPLORE_SECONDS, false, false},
-        {"38Mbps average burst", 60000000U, false, BENCH_LOAD_SECONDS, false, true},
+        {"38Mbps balanced continuous", 38000000U, false, BENCH_LOAD_SECONDS, false},
+        {"38Mbps 2:1:1 continuous", 38000000U, true, BENCH_LOAD_SECONDS, false},
+        {"40Mbps balanced continuous", 40000000U, false, BENCH_LOAD_SECONDS, false},
+        {"40Mbps 2:1:1 continuous", 40000000U, true, BENCH_LOAD_SECONDS, false},
+        {"48Mbps balanced continuous", 48000000U, false, BENCH_OPTIONAL_SECONDS, true},
+        {"60Mbps 2:1:1 continuous", 60000000U, true, BENCH_OPTIONAL_SECONDS, true},
+        {"500kbps full-byte continuous", 500000U, false, BENCH_OPTIONAL_SECONDS, false},
     };
     for (const RateConfig& profile : sustained) {
-        if (!run_profile(profile, k_default_frame_words) &&
-            !profile.exploratory) {
+        if (!run_profile(profile, k_default_frame_halfwords) && !profile.optional) {
             suite_failed_ = true;
         }
     }
     const RateConfig frame_boundary_profiles[] = {
-        {"500kbps frame701", 500000U, false, BENCH_EXPLORE_SECONDS, false, false},
-        {"500kbps frame1400", 500000U, false, BENCH_EXPLORE_SECONDS, false, false},
-        {"500kbps frame1399", 500000U, false, BENCH_EXPLORE_SECONDS, false, false},
+        {"500kbps frame701", 500000U, false, BENCH_OPTIONAL_SECONDS},
+        {"500kbps frame1400", 500000U, false, BENCH_OPTIONAL_SECONDS},
+        {"500kbps frame1399", 500000U, false, BENCH_OPTIONAL_SECONDS},
     };
     const std::uint32_t boundary_words[] = {701U, 1400U, 1399U};
     for (std::size_t index = 0U; index < 3U; ++index) {
@@ -87,9 +84,9 @@ int TransportBenchRunner::run() {
         }
     }
 
-    if (!run_epoch_lifecycle(k_default_frame_words)) suite_failed_ = true;
-    if (!run_ready_windows(k_default_frame_words)) suite_failed_ = true;
-    if (!run_fault_recovery(k_default_frame_words)) suite_failed_ = true;
+    if (!run_epoch_lifecycle(k_default_frame_halfwords)) suite_failed_ = true;
+    if (!run_ready_windows(k_default_frame_halfwords)) suite_failed_ = true;
+    if (!run_fault_recovery(k_default_frame_halfwords)) suite_failed_ = true;
 
     if (suite_failed_) {
         dbg_printf("TRANSPORT BENCH FAIL: mandatory AG32_LOCAL checks\n");
@@ -276,64 +273,61 @@ bool TransportBenchRunner::qualify_control_paths() {
 
 bool TransportBenchRunner::configure(
     const RateConfig& config,
-    std::uint32_t frame_words
+    std::uint32_t frame_halfwords
 ) {
     if (service_.status().capture_state != transport::CaptureState::STOPPED ||
         !backend_.capture_stopped()) return false;
-    const std::uint32_t rate = config.bits_per_second;
-    if (rate == 0U || rate > 60000000U) return false;
-    if (frame_words < 700U || frame_words > 65535U) return false;
-    const std::uint64_t numerator =
-        static_cast<std::uint64_t>(SYS_GetPLLFreq()) * 16ULL;
-    const std::uint64_t period = numerator / rate;
-    if (!HeadlessProducerRegisters::valid_cadence_cycles(period)) return false;
-    const RateFraction fraction = reduce_rate_fraction(
-        (std::uint32_t) (numerator % rate), rate
-    );
-    if (!fraction.fits_registers()) return false;
+    if (config.total_payload_bps == 0U || config.total_payload_bps > 60000000U) {
+        return false;
+    }
+    if (!HeadlessProducerRegisters::valid_frame_halfwords(frame_halfwords)) {
+        return false;
+    }
 
-    const std::uint32_t cadence_reload = HeadlessProducerRegisters::encode_cadence_reload(
-        static_cast<std::uint32_t>(period)
+    const std::uint32_t actual_sysclk_hz = SYS_GetPLLFreq();
+    const FixedCadencePlan cadence = calculate_fixed_cadence(
+        actual_sysclk_hz,
+        config.total_payload_bps,
+        config.stream_skew
     );
-    producer_registers_.write(HeadlessProducerRegisters::CADENCE_RELOAD, cadence_reload);
+    if (!cadence.valid()) return false;
+
     producer_registers_.write(
-        HeadlessProducerRegisters::RATE_FRACTION,
-        fraction.remainder | (fraction.denominator << 8U)
+        HeadlessProducerRegisters::PERIOD_CYCLES,
+        cadence.period_cycles
     );
     producer_registers_.write(
         HeadlessProducerRegisters::STREAM_OPTIONS,
-        (config.stream_skew ? 1U : 0U) << 0U
+        HeadlessProducerRegisters::encode_stream_options(
+            config.stream_skew,
+            config.max_chunks
+        )
     );
     const std::uint32_t frame_last =
-        HeadlessProducerRegisters::encode_frame_last(frame_words);
+        HeadlessProducerRegisters::encode_frame_last(frame_halfwords);
     producer_registers_.write(HeadlessProducerRegisters::FRAME_LAST0, frame_last);
     producer_registers_.write(HeadlessProducerRegisters::FRAME_LAST1, frame_last);
     producer_registers_.write(HeadlessProducerRegisters::FRAME_LAST2, frame_last);
-    const std::uint32_t burst_window = config.burst ?
-        SYS_GetPLLFreq() / 50U : 0U;
-    if (config.burst &&
-        (burst_window == 0U || burst_window > 0x3FFFFFU)) return false;
-    const std::uint32_t burst_active = config.burst ?
-        static_cast<std::uint32_t>(
-            static_cast<std::uint64_t>(burst_window) * 38000000ULL / rate
-        ) : 0U;
-    producer_registers_.write(
-        HeadlessProducerRegisters::BURST_WINDOW_LAST,
-        HeadlessProducerRegisters::encode_burst_last(burst_window)
-    );
-    producer_registers_.write(
-        HeadlessProducerRegisters::BURST_ACTIVE_LAST,
-        HeadlessProducerRegisters::encode_burst_last(
-            config.burst ? burst_active : 0U
-        )
+
+    dbg_printf(
+        "BENCH source cadence: requested=%u bps actual_total=%u bps "
+        "SYSCLK=%u Hz period=%u cycles stream=%u/%u/%u bps schedule=%s\n",
+        config.total_payload_bps,
+        cadence.actual_total_payload_bps,
+        actual_sysclk_hz,
+        cadence.period_cycles,
+        cadence.actual_stream_payload_bps[0],
+        cadence.actual_stream_payload_bps[1],
+        cadence.actual_stream_payload_bps[2],
+        config.stream_skew ? "2:1:1" : "1:1:1"
     );
 
     observer_.reset();
     backend_.reset_timing();
-    observer_.set_frame_words({frame_words, frame_words, frame_words});
+    observer_.set_frame_words({frame_halfwords, frame_halfwords, frame_halfwords});
     observer_.set_payload_validation(
         true,
-        rate <= 1000000U,
+        config.total_payload_bps <= 1000000U,
         1U
     );
     pending_highwater_.fill(0U);
@@ -346,16 +340,16 @@ bool TransportBenchRunner::configure(
 
 bool TransportBenchRunner::run_profile(
     const RateConfig& config,
-    std::uint32_t frame_words
+    std::uint32_t frame_halfwords
 ) {
-    if (!configure(config, frame_words)) {
-        report("profile configuration", false, config.exploratory);
-        return config.exploratory;
+    if (!configure(config, frame_halfwords)) {
+        report("profile configuration", false, config.optional);
+        return config.optional;
     }
     const transport::TransportStatus status_before = service_.status();
     if (!start_and_wait(k_start_timeout_ms)) {
-        report("profile start", false, config.exploratory);
-        return config.exploratory;
+        report("profile start", false, config.optional);
+        return config.optional;
     }
     const std::uint32_t capture_started_ms = UTIL_GetTick();
     service_for_ms(config.seconds * 1000U);
@@ -382,7 +376,7 @@ bool TransportBenchRunner::run_profile(
             last_stop_completed_[stream] - last_stop_running_completed_[stream] :
             0U;
     }
-    report(config.name, pass, config.exploratory);
+    report(config.name, pass, config.optional);
     const std::uint64_t produced_chunks =
         (std::uint64_t) last_stop_running_completed_[0] +
         last_stop_running_completed_[1] + last_stop_running_completed_[2];
@@ -424,25 +418,25 @@ bool TransportBenchRunner::run_profile(
         observer_.max_observer_callback_cycles(),
         observer_.max_isr_cycles()
     );
-    if (!pass && !config.exploratory) suite_failed_ = true;
-    if (config.exploratory &&
+    if (!pass && !config.optional) suite_failed_ = true;
+    if (config.optional &&
         service_.status().capture_state != transport::CaptureState::STOPPED) {
         backend_.clear_fault_injections();
         const bool recovered = service_.request_restart() && wait_for_state(
             transport::CaptureState::RUNNING, k_start_timeout_ms, true
         ) && stop_and_wait(k_stop_timeout_ms);
-        report("exploratory recovery", recovered);
+        report("optional profile recovery", recovered);
         if (!recovered) {
             suite_failed_ = true;
             return false;
         }
     }
-    return pass || config.exploratory;
+    return pass || config.optional;
 }
 
-bool TransportBenchRunner::run_epoch_lifecycle(std::uint32_t frame_words) {
-    const RateConfig config{"38Mbps lifecycle", 38000000U, false, 0U, false, false};
-    if (!configure(config, frame_words)) return false;
+bool TransportBenchRunner::run_epoch_lifecycle(std::uint32_t frame_halfwords) {
+    const RateConfig config{"38Mbps lifecycle", 38000000U, false, 0U};
+    if (!configure(config, frame_halfwords)) return false;
     for (std::uint32_t epoch = 0U; epoch < BENCH_EPOCH_REPEATS; ++epoch) {
         observer_.begin_epoch();
         if (!start_and_wait(k_start_timeout_ms)) {
@@ -479,42 +473,33 @@ bool TransportBenchRunner::run_epoch_lifecycle(std::uint32_t frame_words) {
     return true;
 }
 
-bool TransportBenchRunner::run_ready_windows(std::uint32_t frame_words) {
-    const RateConfig config{"38Mbps READY window", 38000000U, false, 0U, false, false};
-    if (!configure(config, frame_words) || !start_and_wait(k_start_timeout_ms)) {
+bool TransportBenchRunner::run_ready_windows(std::uint32_t frame_halfwords) {
+    const RateConfig config{"38Mbps READY window", 38000000U, false, 0U};
+    if (!configure(config, frame_halfwords) || !start_and_wait(k_start_timeout_ms)) {
         report("READY-low window setup", false);
         return false;
     }
+    const std::uint32_t descriptors_before = observer_.descriptors();
     backend_.set_ready_override(true, false);
     service_for_ms(1U);
-    const bool safe = service_.status().capture_state !=
-                          transport::CaptureState::FAULT &&
-                      service_.status().ready_low_polls != 0U;
-    service_for_ms(20U);
-    const bool overrun = service_.status().capture_state ==
-                             transport::CaptureState::FAULT ||
-                         service_.status().source_overruns != 0U;
+    const bool safe = service_.status().capture_state != transport::CaptureState::FAULT &&
+                      service_.status().ready_low_polls != 0U &&
+                      service_.status().source_overruns == 0U;
     backend_.set_ready_override(true, true);
-    bool recovered = true;
-    if (service_.status().capture_state == transport::CaptureState::FAULT) {
-        backend_.clear_fault_injections();
-        recovered = service_.request_restart() && wait_for_state(
-            transport::CaptureState::RUNNING,
-            k_start_timeout_ms,
-            true
-        );
-    }
-    recovered = recovered && stop_and_wait(k_stop_timeout_ms);
+    service_for_ms(20U);
+    const bool resumed = service_.status().capture_state == transport::CaptureState::RUNNING &&
+                         observer_.descriptors() > descriptors_before;
+    const bool stopped = stop_and_wait(k_stop_timeout_ms);
     backend_.clear_fault_injections();
     report("READY-low 1ms safe window", safe);
-    report("READY-low 20ms overrun window", overrun);
-    return safe && overrun && recovered;
+    report("READY recovery and descriptor progress", resumed);
+    return safe && resumed && stopped;
 }
 
-bool TransportBenchRunner::run_fault_recovery(std::uint32_t frame_words) {
-    const RateConfig config{"38Mbps fault recovery", 38000000U, false, 0U, false, false};
+bool TransportBenchRunner::run_fault_recovery(std::uint32_t frame_halfwords) {
+    const RateConfig config{"38Mbps fault recovery", 38000000U, false, 0U};
     const auto exercise = [&](const char* name, void (BenchSdkBackend::*inject)()) {
-        if (!configure(config, frame_words)) {
+        if (!configure(config, frame_halfwords)) {
             report(name, false);
             return false;
         }
@@ -699,13 +684,13 @@ bool TransportBenchRunner::reply_type(transport::ControlType expected) const {
 void TransportBenchRunner::report(
     const char* name,
     bool passed,
-    bool exploratory
+    bool optional
 ) {
     dbg_printf(
         "AG32_LOCAL %s: %s%s\n",
         name,
         passed ? "PASS" : "FAIL",
-        exploratory ? " (exploratory)" : ""
+        optional ? " (optional)" : ""
     );
 }
 

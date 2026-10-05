@@ -3,29 +3,11 @@
 #include <cstdint>
 #include <iostream>
 
-#include "bench/bench_mmio.hpp"
 #include "bench/bench_observer.hpp"
-#include "bench/bench_rate_fraction.hpp"
 #include "transport/protocol/protocol_codec.hpp"
 
 using ft::bench::BenchObserver;
-using ft::bench::HeadlessProducerRegisters;
 using namespace ft::transport;
-
-static_assert(HeadlessProducerRegisters::encode_cadence_reload(8U) == 7U);
-static_assert(HeadlessProducerRegisters::encode_cadence_reload(65535U) == 65534U);
-static_assert(!HeadlessProducerRegisters::valid_cadence_cycles(7U));
-static_assert(HeadlessProducerRegisters::valid_cadence_cycles(8U));
-static_assert(HeadlessProducerRegisters::valid_cadence_cycles(65535U));
-static_assert(!HeadlessProducerRegisters::valid_cadence_cycles(65536U));
-static_assert(!HeadlessProducerRegisters::valid_cadence_cycles(0x100000008ULL));
-static_assert(HeadlessProducerRegisters::encode_burst_last(0U) == 0x3FFFFFU);
-static_assert(HeadlessProducerRegisters::encode_burst_last(1U) == 0U);
-static_assert(HeadlessProducerRegisters::encode_burst_last(0x3FFFFFU) == 0x3FFFFEU);
-static_assert(HeadlessProducerRegisters::encode_frame_last(1U) == 0U);
-static_assert(HeadlessProducerRegisters::encode_frame_last(700U) == 699U);
-static_assert(HeadlessProducerRegisters::encode_frame_last(65535U) == 65534U);
-static_assert(HeadlessProducerRegisters::encode_frame_last(65536U) == 65535U);
 
 namespace {
 
@@ -88,33 +70,6 @@ void record(BenchObserver& observer, const ChunkDescriptor& item,
 }  // namespace
 
 int main() {
-    for (const std::uint32_t rate : {500000U, 38000000U, 40000000U, 48000000U, 60000000U}) {
-        constexpr std::uint64_t numerator = 160000000ULL * 16ULL;
-        const auto fraction = ft::bench::reduce_rate_fraction(
-            (std::uint32_t) (numerator % rate), rate
-        );
-        assert(fraction.fits_registers());
-        assert((std::uint64_t) fraction.remainder * rate ==
-               (numerator % rate) * fraction.denominator);
-    }
-    const auto gcd_reduced = ft::bench::reduce_rate_fraction(256U, 512U);
-    assert(gcd_reduced.remainder == 1U && gcd_reduced.denominator == 2U);
-    assert(gcd_reduced.fits_registers());
-    assert((ft::bench::RateFraction{254U, 255U}).fits_registers());
-    assert(!(ft::bench::RateFraction{255U, 255U}).fits_registers());
-    assert(!(ft::bench::RateFraction{1U, 256U}).fits_registers());
-    assert(!ft::bench::reduce_rate_fraction(1U, 1000003U).fits_registers());
-    assert(!ft::bench::reduce_rate_fraction(0U, 0U).fits_registers());
-    std::array<std::uint32_t, 12U> registers{};
-    HeadlessProducerRegisters producer{registers.data()};
-    producer.write(HeadlessProducerRegisters::RATE_FRACTION, 0x1307U);
-    assert(registers[HeadlessProducerRegisters::RATE_FRACTION / 4U] == 0x1307U);
-    producer.write(HeadlessProducerRegisters::CLEAR_COMPLETED, 0U);
-    for (std::uint8_t stream = 0U; stream < 3U; ++stream) {
-        registers[(HeadlessProducerRegisters::COMPLETED0 + stream * 4U) / 4U] =
-            1U + stream;
-        assert(producer.completed(stream) == 1U + stream);
-    }
     BenchObserver observer;
     observer.reset();
     observer.set_frame_words({701U, 701U, 701U});

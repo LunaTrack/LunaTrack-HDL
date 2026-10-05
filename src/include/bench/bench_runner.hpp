@@ -7,6 +7,7 @@
 #include "bench/bench_backend.hpp"
 #include "bench/bench_mmio.hpp"
 #include "bench/bench_observer.hpp"
+#include "bench/bench_rate.hpp"
 #include "transport/transport_service.hpp"
 
 namespace ft::bench {
@@ -18,21 +19,21 @@ public:
 private:
     struct RateConfig {
         const char* name = "rate profile";
-        std::uint32_t bits_per_second = 38000000U;
+        std::uint32_t total_payload_bps = 38000000U;
         bool stream_skew = false;
         std::uint32_t seconds = 0U;
-        bool exploratory = false;
-        bool burst = false;
+        bool optional = false;
+        std::uint8_t max_chunks = 0U;
     };
 
     bool initialize_board();
     bool qualify_crc_paths();
     bool qualify_control_paths();
-    bool configure(const RateConfig& config, std::uint32_t frame_words);
-    bool run_profile(const RateConfig& config, std::uint32_t frame_words);
-    bool run_epoch_lifecycle(std::uint32_t frame_words);
-    bool run_ready_windows(std::uint32_t frame_words);
-    bool run_fault_recovery(std::uint32_t frame_words);
+    bool configure(const RateConfig& config, std::uint32_t frame_halfwords);
+    bool run_profile(const RateConfig& config, std::uint32_t frame_halfwords);
+    bool run_epoch_lifecycle(std::uint32_t frame_halfwords);
+    bool run_ready_windows(std::uint32_t frame_halfwords);
+    bool run_fault_recovery(std::uint32_t frame_halfwords);
     bool start_and_wait(std::uint32_t timeout_ms);
     bool stop_and_wait(std::uint32_t timeout_ms);
     void service_for_ms(std::uint32_t milliseconds);
@@ -50,7 +51,7 @@ private:
         bool corrupt_crc = false
     );
     bool reply_type(transport::ControlType expected) const;
-    void report(const char* name, bool passed, bool exploratory = false);
+    void report(const char* name, bool passed, bool optional = false);
     static std::uint32_t crc_combine_fixed(
         std::uint32_t first,
         std::uint32_t second,
