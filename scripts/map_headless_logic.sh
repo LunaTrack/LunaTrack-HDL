@@ -86,6 +86,9 @@ if ! "$yosys_bin" -TQd -v 1 -L alta_logs/map.log -p 'tcl build/map_current.tcl' 
     > alta_logs/yosys.stdout.log 2> alta_logs/yosys.stderr.log; then
     script_die 'headless mapping failed; see alta_logs/map.log'
 fi
+if grep -Eq 'multiple conflicting drivers|Driver-driver conflict' alta_logs/map.log; then
+    script_die 'headless mapping found conflicting drivers; see alta_logs/map.log'
+fi
 if grep -Eq '^[[:space:]]+[0-9]+[[:space:]]+\$mem' alta_logs/map.log; then
     script_die 'mapping left unresolved memory cells; see alta_logs/map.log'
 fi
