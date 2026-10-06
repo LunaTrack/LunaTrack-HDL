@@ -2,6 +2,7 @@
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+.autoenv.zsh
 
 # Node dependencies and local tooling
 node_modules/

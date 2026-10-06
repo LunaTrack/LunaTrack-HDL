@@ -65,7 +65,9 @@ python_bin=$(script_resolve_program python "${PYTHON_BIN:-python}")
 mkdir -p "$output_dir/build" "$output_dir/alta_logs"
 
 if [[ "$output_dir" != "$logic_dir" ]]; then
-    for file in board.v facial_v2.v board.pre_map.asf board.post_map.asf; do
+    for file in board.v facial_v2.v board.pre_map.asf board.post_map.asf \
+        board.proj board.sdc board.vex board.asf board.pre.asf board.post.asf \
+        af_ip.tcl af_run.tcl; do
         script_require_file "$logic_dir/$file"
         cp -f "$logic_dir/$file" "$output_dir/$file"
     done
