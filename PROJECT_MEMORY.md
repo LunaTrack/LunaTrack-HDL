@@ -87,3 +87,18 @@ the live `CLKOUT0` SYSCLK divider. The CRC-32 software implementation in
 while the CRC0/DMA hardware path is qualified. The transport target is at
 least 40 Mbps sustained lossless AG32 to C5; hardware acceptance (CRC0
 byte order, SPI/DMA throughput, C5 reception, camera bring-up) remains open.
+
+**MCU interrupt sharing.** The AG32 is single-core and `GPIO4_isr` (into
+`TransportService::on_chunk_interrupt`) is the only interrupt that touches
+transport state. The MCU code therefore uses no `std::atomic`: the fields the
+ISR shares are grouped in one commented `volatile` block in
+`src/include/transport/transport_service.hpp`, the ISR reads and writes them
+freely, and main-loop code writes them only inside a `CriticalSection`. Keep
+new ISR-shared state in that block under the same rule.
+
+**MCU lint and host tests.** `scripts/lint_cpp.sh` checks clang-format and runs
+clang-tidy with the AG32 RISC-V headers; `--fix` reformats. The remaining
+clang-tidy findings come from SDK register macros and fixed SRAM or MMIO
+address casts. `scripts/test/test_mcu_transport.sh` needs a C++17 host `g++`
+such as the MSYS2 UCRT64 one; an older MinGW `g++` earlier on `PATH` fails to
+build the tests.
