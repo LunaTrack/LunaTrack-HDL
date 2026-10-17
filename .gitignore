@@ -5,6 +5,10 @@
 .autoenv.zsh
 compile_commands.json
 
+# Test datas for compression
+testdata/tdata_*.avi
+testdata/quantization/
+
 # Node dependencies and local tooling
 node_modules/
 tools/sv2v.exe
