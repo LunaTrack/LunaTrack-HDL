@@ -95,16 +95,19 @@ public:
     }
     BackendPoll poll_crc(std::uint32_t& value) override {
         if (!crc_pending_) return BackendPoll::ERROR;
+        if (fail_crc_poll_) return BackendPoll::ERROR;
         if (hold_crc_) return BackendPoll::PENDING;
         crc_pending_ = false;
         value = crc_;
         return BackendPoll::DONE;
     }
     bool cancel_crc() override {
+        if (refuse_cancel_crc_) return false;
         crc_pending_ = false;
         return true;
     }
     bool start_wrdma(const std::uint8_t*, std::size_t, const std::uint8_t*, std::size_t) override {
+        if (fail_start_wrdma_) return false;
         wrdma_pending_ = true;
         return true;
     }
@@ -120,19 +123,24 @@ public:
         return BackendPoll::DONE;
     }
     bool cancel_wrdma() override {
+        if (refuse_cancel_wrdma_) return false;
         wrdma_pending_ = false;
         return true;
     }
     bool start_wrdone() override {
+        if (fail_start_wrdone_) return false;
         wrdone_pending_ = true;
         return true;
     }
     BackendPoll poll_wrdone() override {
         if (!wrdone_pending_) return BackendPoll::ERROR;
+        if (fail_poll_wrdone_) return BackendPoll::ERROR;
+        if (hold_wrdone_) return BackendPoll::PENDING;
         wrdone_pending_ = false;
         return BackendPoll::DONE;
     }
     bool cancel_wrdone() override {
+        if (refuse_cancel_wrdone_) return false;
         wrdone_pending_ = false;
         return true;
     }
@@ -182,6 +190,30 @@ public:
     void fail_wrdma(bool fail) {
         fail_wrdma_ = fail;
     }
+    void fail_crc_poll(bool fail) {
+        fail_crc_poll_ = fail;
+    }
+    void fail_start_wrdma(bool fail) {
+        fail_start_wrdma_ = fail;
+    }
+    void fail_start_wrdone(bool fail) {
+        fail_start_wrdone_ = fail;
+    }
+    void fail_poll_wrdone(bool fail) {
+        fail_poll_wrdone_ = fail;
+    }
+    void hold_wrdone(bool hold) {
+        hold_wrdone_ = hold;
+    }
+    void refuse_cancel_crc(bool refuse) {
+        refuse_cancel_crc_ = refuse;
+    }
+    void refuse_cancel_wrdma(bool refuse) {
+        refuse_cancel_wrdma_ = refuse;
+    }
+    void refuse_cancel_wrdone(bool refuse) {
+        refuse_cancel_wrdone_ = refuse;
+    }
     void push_uart(const std::vector<std::uint8_t>& frame) {
         for (const std::uint8_t byte : frame) rx_.push_back(byte);
     }
@@ -212,6 +244,14 @@ private:
     bool                      hold_wrdma_ = false;
     bool                      fail_wrdma_ = false;
     bool                      wrdone_pending_ = false;
+    bool                      fail_crc_poll_ = false;
+    bool                      fail_start_wrdma_ = false;
+    bool                      fail_start_wrdone_ = false;
+    bool                      fail_poll_wrdone_ = false;
+    bool                      hold_wrdone_ = false;
+    bool                      refuse_cancel_crc_ = false;
+    bool                      refuse_cancel_wrdma_ = false;
+    bool                      refuse_cancel_wrdone_ = false;
     std::deque<std::uint8_t>  rx_ {};
     std::vector<std::uint8_t> tx_ {};
     std::size_t               uart_tx_limit_ = 1024U;
@@ -233,6 +273,204 @@ std::vector<std::uint8_t> make_control_frame(ft::transport::ControlType type, st
     std::vector<std::uint8_t> result(encoded.begin(), encoded.begin() + encoded_bytes);
     result.push_back(0U);
     return result;
+}
+
+
+// Running service with one chunk on stream 0 queued.
+struct WorkerRig {
+    FakeBackend      backend;
+    TransportService service {backend};
+
+    WorkerRig() {
+        this->service.initialize();
+        assert(this->service.request_start());
+        this->service.poll();
+    }
+    void queue_chunk() {
+        this->backend.chunk_event(0U);
+        this->service.on_gpio4_interrupt();
+    }
+    void poll(unsigned int count) {
+        for (unsigned int index = 0U; index < count; ++index) this->service.poll();
+    }
+    void expect(std::uint32_t crc,
+                std::uint32_t dma,
+                std::uint32_t spi,
+                std::uint32_t sent,
+                std::uint32_t pending,
+                CaptureState  state) const {
+        const ft::transport::TransportStatus& status = this->service.status();
+        assert(status.crc_errors == crc);
+        assert(status.dma_errors == dma);
+        assert(status.spi_errors == spi);
+        assert(status.records_sent == sent);
+        assert(status.pending_chunks[0] == pending);
+        assert(status.capture_state == state);
+    }
+};
+
+void test_worker_transitions() {
+    // CRC poll error.
+    {
+        WorkerRig rig;
+        rig.backend.fail_crc_poll(true);
+        rig.queue_chunk();
+        rig.poll(2U);
+        rig.expect(1U, 0U, 0U, 0U, 0U, CaptureState::FAULT);
+    }
+    {
+        WorkerRig rig;
+        rig.backend.fail_crc_poll(true);
+        rig.backend.refuse_cancel_crc(true);
+        rig.queue_chunk();
+        rig.poll(2U);
+        rig.expect(1U, 0U, 0U, 0U, 1U, CaptureState::FAULT);
+    }
+    // READY low after CRC: wait without a timeout, then complete.
+    {
+        WorkerRig rig;
+        rig.backend.set_ready(false);
+        rig.queue_chunk();
+        rig.poll(2U);
+        assert(rig.service.status().ready_low_polls == 0U);
+        rig.poll(1U);
+        assert(rig.service.status().ready_low_polls == 1U);
+        rig.backend.advance(5000U);
+        rig.poll(1U);
+        assert(rig.service.status().ready_low_polls == 2U);
+        rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
+        rig.backend.set_ready(true);
+        rig.poll(3U);
+        assert(rig.service.status().ready_low_polls == 2U);
+        rig.expect(0U, 0U, 0U, 1U, 0U, CaptureState::RUNNING);
+    }
+    // start_wrdma failure from the CRC-done path and from the READY wait.
+    {
+        WorkerRig rig;
+        rig.backend.fail_start_wrdma(true);
+        rig.queue_chunk();
+        rig.poll(2U);
+        rig.expect(0U, 1U, 0U, 0U, 0U, CaptureState::FAULT);
+    }
+    {
+        WorkerRig rig;
+        rig.backend.set_ready(false);
+        rig.backend.fail_start_wrdma(true);
+        rig.queue_chunk();
+        rig.poll(3U);
+        rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
+        rig.backend.set_ready(true);
+        rig.poll(1U);
+        rig.expect(0U, 1U, 0U, 0U, 0U, CaptureState::FAULT);
+    }
+    // WRDMA poll error.
+    {
+        WorkerRig rig;
+        rig.backend.fail_wrdma(true);
+        rig.queue_chunk();
+        rig.poll(3U);
+        rig.expect(0U, 1U, 0U, 0U, 0U, CaptureState::FAULT);
+    }
+    {
+        WorkerRig rig;
+        rig.backend.fail_wrdma(true);
+        rig.backend.refuse_cancel_wrdma(true);
+        rig.queue_chunk();
+        rig.poll(3U);
+        rig.expect(0U, 1U, 0U, 0U, 1U, CaptureState::FAULT);
+    }
+    // start_wrdone failure.
+    {
+        WorkerRig rig;
+        rig.backend.fail_start_wrdone(true);
+        rig.queue_chunk();
+        rig.poll(3U);
+        rig.expect(0U, 0U, 1U, 0U, 0U, CaptureState::FAULT);
+    }
+    // WRDONE poll error.
+    {
+        WorkerRig rig;
+        rig.backend.fail_poll_wrdone(true);
+        rig.queue_chunk();
+        rig.poll(4U);
+        rig.expect(0U, 0U, 1U, 0U, 0U, CaptureState::FAULT);
+    }
+    {
+        WorkerRig rig;
+        rig.backend.fail_poll_wrdone(true);
+        rig.backend.refuse_cancel_wrdone(true);
+        rig.queue_chunk();
+        rig.poll(4U);
+        rig.expect(0U, 0U, 1U, 0U, 1U, CaptureState::FAULT);
+    }
+    // Stage timeouts with the cancel accepted and refused.
+    for (unsigned int refuse = 0U; refuse < 2U; ++refuse) {
+        const std::uint32_t pending = refuse != 0U ? 1U : 0U;
+        {
+            WorkerRig rig;
+            rig.backend.hold_crc(true);
+            rig.backend.refuse_cancel_crc(refuse != 0U);
+            rig.queue_chunk();
+            rig.poll(2U);
+            rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
+            rig.backend.advance(1001U);
+            rig.poll(1U);
+            rig.expect(1U, 0U, 0U, 0U, pending, CaptureState::FAULT);
+        }
+        {
+            WorkerRig rig;
+            rig.backend.hold_wrdma(true);
+            rig.backend.refuse_cancel_wrdma(refuse != 0U);
+            rig.queue_chunk();
+            rig.poll(3U);
+            rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
+            rig.backend.advance(1001U);
+            rig.poll(1U);
+            rig.expect(0U, 1U, 0U, 0U, pending, CaptureState::FAULT);
+        }
+        {
+            WorkerRig rig;
+            rig.backend.hold_wrdone(true);
+            rig.backend.refuse_cancel_wrdone(refuse != 0U);
+            rig.queue_chunk();
+            rig.poll(4U);
+            rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
+            rig.backend.advance(1001U);
+            rig.poll(1U);
+            rig.expect(0U, 0U, 1U, 0U, pending, CaptureState::FAULT);
+        }
+    }
+    // Stop while waiting for READY discards the record without an error.
+    {
+        WorkerRig rig;
+        rig.backend.set_ready(false);
+        rig.queue_chunk();
+        rig.poll(3U);
+        assert(rig.service.request_stop());
+        rig.poll(3U);
+        rig.expect(0U, 0U, 0U, 0U, 0U, CaptureState::STOPPED);
+    }
+    // Stop during CRC or the READY wait with a refused cancel faults the epoch.
+    {
+        WorkerRig rig;
+        rig.backend.hold_crc(true);
+        rig.backend.refuse_cancel_crc(true);
+        rig.queue_chunk();
+        rig.poll(2U);
+        assert(rig.service.request_stop());
+        rig.poll(1U);
+        rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::FAULT);
+    }
+    {
+        WorkerRig rig;
+        rig.backend.set_ready(false);
+        rig.backend.refuse_cancel_wrdma(true);
+        rig.queue_chunk();
+        rig.poll(3U);
+        assert(rig.service.request_stop());
+        rig.poll(1U);
+        rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::FAULT);
+    }
 }
 
 } // namespace
@@ -275,6 +513,8 @@ TransportBackend& sdk_transport_backend() {
 } // namespace ft::transport::internal
 
 int main() {
+    test_worker_transitions();
+
     FakeBackend      backend;
     TransportService service(backend);
     service.initialize();
