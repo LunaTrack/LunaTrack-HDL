@@ -25,7 +25,7 @@ namespace {
 
 // How the fake DMA completes a transfer. COMPLETE finishes at once. STUCK leaves the
 // channel enabled and ACTIVE until the test calls complete_stuck_dma().
-enum class FakeDmaMode { COMPLETE, STUCK };
+enum class FakeDmaMode : std::uint8_t { COMPLETE, STUCK };
 
 // Recorded fake state. The stubs below update these as the production driver calls
 // them, so the checks in main() can see what the driver did, not only the final CRC.
@@ -181,34 +181,35 @@ std::uint32_t CRC_ReadData32(CRC_TypeDef* crc) {
 void DMAC_Init(void) {
     sdk_test_dmac = {};
 }
+// The parameter list is fixed by the SDK declaration.
 void DMAC_Config(DMAC_ChannelNumTypeDef channel,
-                 std::uint32_t          srcAddr,
-                 std::uint32_t          dstAddr,
+                 std::uint32_t          source, // NOLINT(bugprone-easily-swappable-parameters)
+                 std::uint32_t          destination,
                  DMAC_AddrIncTypeDef,
                  DMAC_AddrIncTypeDef,
                  DMAC_WidthTypeDef,
                  DMAC_WidthTypeDef,
                  DMAC_BurstTypeDef,
                  DMAC_BurstTypeDef,
-                 std::uint32_t transferSize,
+                 std::uint32_t transfer_size,
                  DMAC_FlowControlTypeDef,
                  std::uint32_t,
                  std::uint32_t) {
     ++dma_config_count;
     DMAC_ChannelTypeDef& state = sdk_test_dmac.Channels[channel];
-    state.SrcAddr = srcAddr;
-    state.DstAddr = dstAddr;
-    state.Control = transferSize;
+    state.SrcAddr = source;
+    state.DstAddr = destination;
+    state.Control = transfer_size;
     state.Configuration = 1U | (1U << DMAC_CHANNEL_ACTIVE_OFFSET);
     sdk_test_dmac.EnabledChannels |= channel_bit(channel);
     if (channel != DMAC_CHANNEL1) return;
 
     // Only the CRC transfer on DMAC1 is modelled. Its source address must come from
     // sdk_transport_test_address32, and the transfer completes or sticks per dma_mode.
-    const auto source_address = dma_addresses.find(srcAddr);
+    const auto source_address = dma_addresses.find(source);
     assert(source_address != dma_addresses.end());
     last_dma_source = const_cast<const std::uint8_t*>(reinterpret_cast<const volatile std::uint8_t*>(source_address->second));
-    last_dma_bytes = transferSize;
+    last_dma_bytes = transfer_size;
     if (dma_mode == FakeDmaMode::COMPLETE) {
         consume_dma_source();
         sdk_test_dmac.EnabledChannels &= ~channel_bit(channel);
@@ -267,7 +268,7 @@ std::uint32_t sdk_test_read_csr(std::uint32_t csr) {
     }
     return 0U;
 }
-std::uint32_t UTIL_McycleToUs(std::uint64_t cycles) {
+std::uint32_t UTIL_McycleToUs(std::uint64_t cycles) { // NOLINT(readability-identifier-naming): SDK name.
     return static_cast<std::uint32_t>(cycles / 100U);
 }
 
@@ -389,7 +390,8 @@ int main() {
     for (std::uint32_t phase = SPI_PHASE_2; phase <= SPI_PHASE_6; ++phase) {
         for (std::uint32_t byte = 0U; byte < spi_phase_bytes[phase]; ++byte) {
             assert(transmitted < header.size());
-            assert((std::uint8_t) (sdk_test_spi1.PHASE_DATA[phase] >> (byte * 8U)) == header[transmitted++]);
+            assert((std::uint8_t) (sdk_test_spi1.PHASE_DATA[phase] >> (byte * 8U)) == header[transmitted]);
+            ++transmitted;
         }
     }
     assert(transmitted == header.size());

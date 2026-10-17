@@ -91,9 +91,9 @@ bool validate_record(const std::uint8_t* record, std::size_t record_bytes) {
 // CRC-16/CCITT of the same bytes is 0x29B1. These pin both CRC implementations to
 // the published values.
 void test_crc_vectors() {
-    constexpr std::array<std::uint8_t, 9U> input { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
-    assert(crc32_ieee(input.data(), input.size()) == 0xCBF43926U);
-    assert(ProtocolCodec::crc16_ccitt(input.data(), input.size()) == 0x29B1U);
+    constexpr std::array<std::uint8_t, 9U> CHECK_INPUT { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+    assert(crc32_ieee(CHECK_INPUT.data(), CHECK_INPUT.size()) == 0xCBF43926U);
+    assert(ProtocolCodec::crc16_ccitt(CHECK_INPUT.data(), CHECK_INPUT.size()) == 0x29B1U);
 }
 
 // Builds one record and compares its header against the golden vector in the JSON
@@ -165,28 +165,28 @@ void test_record_vector(const char* fixture_path) {
 // output buffer that is too small are rejected, then a 254-byte input that needs a full
 // 0xFF code block round-trips.
 void test_cobs_vectors_and_errors() {
-    constexpr std::array<std::uint8_t, 10U> decoded { 1U, 6U, 0x34U, 0x12U, 2U, 0U, 0xAAU, 0x55U, 0xB1U, 0xABU };
-    constexpr std::array<std::uint8_t, 11U> expected_encoded { 6U, 1U, 6U, 0x34U, 0x12U, 2U, 5U, 0xAAU, 0x55U, 0xB1U, 0xABU };
+    constexpr std::array<std::uint8_t, 10U> DECODED_VECTOR { 1U, 6U, 0x34U, 0x12U, 2U, 0U, 0xAAU, 0x55U, 0xB1U, 0xABU };
+    constexpr std::array<std::uint8_t, 11U> ENCODED_VECTOR { 6U, 1U, 6U, 0x34U, 0x12U, 2U, 5U, 0xAAU, 0x55U, 0xB1U, 0xABU };
 
     // Encode matches the known vector, and decoding the encoded bytes restores the input.
     std::array<std::uint8_t, CONTROL_ENCODED_MAX> encoded {};
     std::size_t                                   encoded_bytes = 0U;
-    assert(CobsCodec::encode(decoded.data(), decoded.size(), encoded.data(), encoded.size(), encoded_bytes));
-    assert(encoded_bytes == expected_encoded.size());
+    assert(CobsCodec::encode(DECODED_VECTOR.data(), DECODED_VECTOR.size(), encoded.data(), encoded.size(), encoded_bytes));
+    assert(encoded_bytes == ENCODED_VECTOR.size());
     for (std::size_t index = 0U; index < encoded_bytes; ++index) {
-        assert(encoded[index] == expected_encoded[index]);
+        assert(encoded[index] == ENCODED_VECTOR[index]);
     }
 
-    std::array<std::uint8_t, decoded.size()> roundtrip {};
-    std::size_t                              decoded_bytes = 0U;
+    std::array<std::uint8_t, DECODED_VECTOR.size()> roundtrip {};
+    std::size_t                                     decoded_bytes = 0U;
     assert(CobsCodec::decode(encoded.data(), encoded_bytes, roundtrip.data(), roundtrip.size(), decoded_bytes));
-    assert(decoded_bytes == decoded.size());
-    assert(roundtrip == decoded);
+    assert(decoded_bytes == DECODED_VECTOR.size());
+    assert(roundtrip == DECODED_VECTOR);
 
     // Malformed input and a one-byte output buffer are both rejected.
     const std::array<std::uint8_t, 2U> malformed { 0U, 1U };
     assert(!CobsCodec::decode(malformed.data(), malformed.size(), roundtrip.data(), roundtrip.size(), decoded_bytes));
-    assert(!CobsCodec::encode(decoded.data(), decoded.size(), encoded.data(), 1U, encoded_bytes));
+    assert(!CobsCodec::encode(DECODED_VECTOR.data(), DECODED_VECTOR.size(), encoded.data(), 1U, encoded_bytes));
 
     // 254 non-zero bytes need a full 0xFF code block; the encoded form is 256 bytes long.
     std::array<std::uint8_t, 254U> long_input {};
@@ -198,8 +198,11 @@ void test_cobs_vectors_and_errors() {
     assert(long_encoded_bytes == long_encoded.size());
     std::array<std::uint8_t, 254U> long_roundtrip {};
     std::size_t                    long_decoded_bytes = 0U;
-    assert(CobsCodec::decode(
-        long_encoded.data(), long_encoded_bytes, long_roundtrip.data(), long_roundtrip.size(), long_decoded_bytes));
+    assert(CobsCodec::decode(long_encoded.data(),
+                             long_encoded_bytes,
+                             long_roundtrip.data(),
+                             long_roundtrip.size(),
+                             long_decoded_bytes));
     assert(long_decoded_bytes == long_input.size());
     assert(long_roundtrip == long_input);
 }

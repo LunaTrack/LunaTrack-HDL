@@ -337,6 +337,8 @@ struct WorkerRig {
     }
 
     // Checks the error counters, sent records, stream-0 pending chunks and lifecycle state.
+    // The arguments follow the order of the TransportStatus fields they check.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     void expect(std::uint32_t crc,
                 std::uint32_t dma,
                 std::uint32_t spi,
