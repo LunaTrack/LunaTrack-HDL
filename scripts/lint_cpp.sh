@@ -44,4 +44,4 @@ clang-tidy --quiet --header-filter='src[\/]include' "${tidy_files[@]}" -- \
     -isystem "$libc_include/c++/11.1.0/riscv64-unknown-elf/rv32imafc/ilp32f" \
     -isystem "$gcc_include/include" -isystem "$gcc_include/include-fixed" -isystem "$libc_include" \
     -I src/include -I . -I logic -I .pio/build/debug -I "$framework/misc" -I "$framework/src" -I "$board" 2>&1 \
-    | grep -E '(warning|error):' | tr '\' '/' | sed "s|^$repo_native/||" | grep -E '^src/' | sort -u || true
+    | grep -E '(warning|error):' | tr '\\' '/' | sed "s|^$repo_native/||" | grep -E '^src/' | sort -u || true

@@ -625,7 +625,8 @@ const std::uint8_t* TransportService::chunk_address(std::uint8_t stream, std::ui
 } // namespace ft::transport
 
 // GPIO4 interrupt vector. Forwards the chunk toggle event to the bound service. Does
-// nothing before initialize() has bound one.
+// nothing before initialize() has bound one. The SDK vector table fixes this name.
+// NOLINTNEXTLINE(readability-identifier-naming)
 extern "C" void GPIO4_isr(void) {
     if (ft::transport::active_service != nullptr) {
         ft::transport::active_service->on_chunk_interrupt();

@@ -191,6 +191,9 @@ void ControlChannel::send_deferred_reply(TransportService& service) {
     this->flush_tx_frame();
 }
 
+// The raw request byte and the transaction id are distinct wire fields; every caller
+// passes them straight from the frame or the deferred reply.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void ControlChannel::cache_reply(std::uint8_t        request_type,
                                  std::uint16_t       transaction,
                                  ControlType         reply_type,
