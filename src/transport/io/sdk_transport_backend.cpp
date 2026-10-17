@@ -120,43 +120,38 @@ public:
                    const std::uint8_t* payload,
                    std::size_t         payload_bytes) override {
         this->enter_critical();
-        if (this->crc_pending) {
+        if (this->crc_state != CrcState::IDLE) {
             this->leave_critical();
             return;
         }
-        if (this->crc_busy || !this->crc_channel_idle()) {
-            this->crc_start_failed = true;
-            this->crc_pending = true;
+        if (!this->crc_channel_idle()) {
+            this->crc_state = CrcState::START_FAILED;
             this->leave_critical();
             return;
         }
 
-        this->crc_busy = true;
         CRC_ResetData(CRC0);
         this->crc_payload = payload;
         this->crc_payload_bytes = payload_bytes;
-        this->crc_pending = true;
-        this->crc_start_failed = false;
         DMAC_ClearChannelIntError(CRC_DMA_CHANNEL);
         DMAC_ClearChannelIntTC(CRC_DMA_CHANNEL);
-        this->crc_dma_phase = CrcDmaPhase::METADATA;
+        this->crc_state = CrcState::METADATA;
         this->start_crc_dma(metadata, metadata_bytes);
         this->leave_critical();
     }
 
     BackendPoll poll_crc(std::uint32_t& value) override {
-        if (this->crc_start_failed) {
-            this->crc_start_failed = false;
-            this->crc_pending = false;
+        if (this->crc_state == CrcState::START_FAILED) {
+            this->crc_state = CrcState::IDLE;
             return BackendPoll::ERROR;
         }
-        if (!this->crc_pending || !this->crc_busy) return BackendPoll::ERROR;
+        if (!this->crc_running()) return BackendPoll::ERROR;
         if (DMAC_IsChannelMaskedIntErrorActive(CRC_DMA_CHANNEL)) return BackendPoll::ERROR;
         if (!this->crc_channel_idle()) return BackendPoll::PENDING;
-        if (this->crc_dma_phase == CrcDmaPhase::METADATA) {
+        if (this->crc_state == CrcState::METADATA) {
             DMAC_ClearChannelIntTC(CRC_DMA_CHANNEL);
             this->start_crc_dma(this->crc_payload, this->crc_payload_bytes);
-            this->crc_dma_phase = CrcDmaPhase::PAYLOAD;
+            this->crc_state = CrcState::PAYLOAD;
             return BackendPoll::PENDING;
         }
         // CRC0 does not apply the IEEE final XOR in hardware, so the wire
@@ -208,7 +203,7 @@ public:
     BackendPoll poll_wrdma() override {
         if (!this->wrdma_pending) return BackendPoll::ERROR;
         if (!SPI_IsDone(SPI1)) return BackendPoll::PENDING;
-        if (!this->halt_dma_if_idle(SPI_DMA_CHANNEL)) return BackendPoll::PENDING;
+        if (!this->try_halt_dma(SPI_DMA_CHANNEL)) return BackendPoll::PENDING;
         const bool dma_error = DMAC_IsChannelMaskedIntErrorActive(SPI_DMA_CHANNEL);
         if (dma_error) DMAC_ClearChannelIntError(SPI_DMA_CHANNEL);
         DMAC_ClearChannelIntTC(SPI_DMA_CHANNEL);
@@ -217,25 +212,19 @@ public:
     }
 
     bool cancel_crc() override {
-        if (this->crc_start_failed) {
-            this->crc_start_failed = false;
-            this->crc_pending = false;
+        if (this->crc_state == CrcState::START_FAILED) {
+            this->crc_state = CrcState::IDLE;
             return true;
         }
-        if (!this->crc_busy) return true;
-        if (!this->halt_crc_dma_until_idle()) return false;
-        this->clear_crc_dma_status();
-        this->crc_pending = false;
-        this->crc_dma_phase = CrcDmaPhase::IDLE;
-        this->crc_payload = nullptr;
-        this->crc_payload_bytes = 0U;
-        this->crc_busy = false;
+        if (!this->crc_running()) return true;
+        if (!this->halt_crc_dma_blocking()) return false;
+        this->reset_crc_job();
         return true;
     }
 
     bool cancel_wrdma() override {
         SPI_DisableDMA(SPI1);
-        if (!this->halt_dma_if_idle(SPI_DMA_CHANNEL)) return false;
+        if (!this->try_halt_dma(SPI_DMA_CHANNEL)) return false;
         if (!SPI_IsDone(SPI1)) SPI_Reset(SPI1);
         DMAC_ClearChannelIntError(SPI_DMA_CHANNEL);
         DMAC_ClearChannelIntTC(SPI_DMA_CHANNEL);
@@ -283,7 +272,7 @@ public:
     }
 
 private:
-    enum class CrcDmaPhase : std::uint8_t { IDLE = 0U, METADATA = 1U, PAYLOAD = 2U };
+    enum class CrcState : std::uint8_t { IDLE, START_FAILED, METADATA, PAYLOAD };
 
     void start_crc_dma(const std::uint8_t* data, std::size_t bytes) {
         // Byte-wide DMA preserves the protocol's byte order for metadata and
@@ -311,7 +300,11 @@ private:
         return (DMAC_GetConfiguration(CRC_DMA_CHANNEL) & (1U << DMAC_CHANNEL_ACTIVE_OFFSET)) != 0U;
     }
 
-    bool halt_crc_dma_until_idle() {
+    bool crc_running() const {
+        return this->crc_state == CrcState::METADATA || this->crc_state == CrcState::PAYLOAD;
+    }
+
+    bool halt_crc_dma_blocking() {
         if (this->crc_channel_active()) {
             std::uint32_t configuration = DMAC_GetConfiguration(CRC_DMA_CHANNEL);
             configuration |= 1U << DMAC_CHANNEL_HALT_OFFSET;
@@ -338,18 +331,20 @@ private:
         DMAC_ClearChannelIntTC(CRC_DMA_CHANNEL);
     }
 
-    bool finish_record_crc() {
-        if (!this->crc_channel_idle()) return false;
+    void reset_crc_job() {
         this->clear_crc_dma_status();
-        this->crc_pending = false;
-        this->crc_dma_phase = CrcDmaPhase::IDLE;
+        this->crc_state = CrcState::IDLE;
         this->crc_payload = nullptr;
         this->crc_payload_bytes = 0U;
-        this->crc_busy = false;
+    }
+
+    bool finish_record_crc() {
+        if (!this->crc_channel_idle()) return false;
+        this->reset_crc_job();
         return true;
     }
 
-    bool halt_dma_if_idle(DMAC_ChannelNumTypeDef channel) {
+    bool try_halt_dma(DMAC_ChannelNumTypeDef channel) {
         if (!DMAC_IsEnabledChannel(channel)) return true;
         std::uint32_t configuration = DMAC_GetConfiguration(channel);
         configuration |= (1U << DMAC_CHANNEL_HALT_OFFSET);
@@ -371,10 +366,7 @@ private:
         CRC_SetPolyCoef(CRC0, 0x04C11DB7U);
     }
 
-    bool                crc_pending = false;
-    bool                crc_start_failed = false;
-    bool                crc_busy = false;
-    CrcDmaPhase         crc_dma_phase = CrcDmaPhase::IDLE;
+    CrcState            crc_state = CrcState::IDLE;
     const std::uint8_t* crc_payload = nullptr;
     std::size_t         crc_payload_bytes = 0U;
     std::uint32_t critical_mstatus = 0U;
