@@ -8,7 +8,19 @@
 
 #include "assertions/assertion_handler.hpp"
 
-namespace ft::clock::internal {
+namespace ft::clock {
+
+namespace {
+
+constexpr std::uint32_t PLL_MAX_DIVIDER = 512U;
+constexpr std::uint64_t HZ_PER_MHZ = 1000000ULL;
+
+struct PllDivider {
+    std::uint8_t high = 0U;
+    std::uint8_t low = 0U;
+    bool         trim = false;
+    bool         bypass = false;
+};
 
 constexpr bool decode_divider(std::uint8_t high, std::uint8_t low, bool bypass, std::uint32_t& divider) {
     if (bypass) {
@@ -40,41 +52,52 @@ constexpr bool encode_divider(std::uint32_t divider, PllDivider& encoded) {
     return true;
 }
 
-void PllAccessGuard::open() {
-    // IMPORTANT: MUST switch to HSI clock before doing anything with FCB.
-    // FCB deactivation will kill the PLL and it will make debugger panic
-    SYS_SwitchHSIClock();
+class PllAccessGuard {
+public:
+    PllAccessGuard() {
+        // IMPORTANT: MUST switch to HSI clock before doing anything with FCB.
+        // FCB deactivation will kill the PLL and it will make debugger panic
+        SYS_SwitchHSIClock();
 
-    PERIPHERAL_ENABLE(FCB, 0);
-    FCB_DeActivate();
+        PERIPHERAL_ENABLE(FCB, 0);
+        FCB_DeActivate();
 
-    int safety_ctr = 0;
+        int wait_polls = 0;
 
-    while (FCB_IsActive()) {
-        if (safety_ctr++ > 5000) PANIC("FCB Deactivation not successful");
+        while (FCB_IsActive()) {
+            if (wait_polls++ > 5000) PANIC("FCB Deactivation not successful");
+        }
+
+        this->active = true;
     }
 
-    active = true;
-}
+    PllAccessGuard(const PllAccessGuard&) = delete;
+    PllAccessGuard& operator=(const PllAccessGuard&) = delete;
 
-PllAccessGuard::~PllAccessGuard() {
-    if (!active) return;
-    // IMPORTANT: MUST call FCB_Activate before enabling PLL
-    // FPGA is owns PLL and it controls and initializes PLL. If FCB is deactivated, PLL will never lock.
-    FCB_Activate();
+    ~PllAccessGuard() {
+        if (!this->active) return;
+        // IMPORTANT: MUST call FCB_Activate before enabling PLL
+        // FPGA is owns PLL and it controls and initializes PLL. If FCB is deactivated, PLL will never lock.
+        FCB_Activate();
 
-    int safety_ctr = 0;
+        int wait_polls = 0;
 
-    while (!FCB_IsActive()) {
-        if (safety_ctr++ > 5000) PANIC("FCB Activation not successful");
+        while (!FCB_IsActive()) {
+            if (wait_polls++ > 5000) PANIC("FCB Activation not successful");
+        }
+
+        // Now we can safely switch to HSE.
+        SYS_SwitchPLLClock(board_hse_source());
+        PERIPHERAL_DISABLE(FCB, 0);
     }
 
-    // Now we can safely switch to HSE.
-    SYS_SwitchPLLClock(board_hse_source());
-    PERIPHERAL_DISABLE(FCB, 0);
-}
+private:
+    bool active = false;
+};
 
-XclkStatus configure_clkout4(std::uint32_t xclk_mhz) {
+} // namespace
+
+XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
     const std::uint32_t sysclk_hz = SYS_GetPLLFreq();
 
     if (xclk_mhz == 0U || sysclk_hz == 0U) return XclkStatus::INVALID_FREQUENCY;
@@ -89,8 +112,6 @@ XclkStatus configure_clkout4(std::uint32_t xclk_mhz) {
 
     {
         PllAccessGuard pll_access;
-
-        pll_access.open();
 
         FCB_ReadPLLConfig(&pll);
 
@@ -141,14 +162,6 @@ XclkStatus configure_clkout4(std::uint32_t xclk_mhz) {
                actual_xclk_mhz);
 
     return XclkStatus::OK;
-}
-
-} // namespace ft::clock::internal
-
-namespace ft::clock {
-
-XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
-    return internal::configure_clkout4(xclk_mhz);
 }
 
 } // namespace ft::clock
