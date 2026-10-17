@@ -2,14 +2,10 @@
 
 This checkout remains the authoritative AG32 FPGA/MCU repository. The pre-board components below evolve the shared protocol and hardware design without moving or rewriting the verified AG32 project.
 
-| Directory | Purpose | Board required? |
-| --- | --- | --- |
-| `protocol/` | Versioned cross-device contract and canonical vectors. | No |
-| `c5/` | ESP-IDF skeleton and portable protocol library. | Only for SPI/Wi-Fi drivers |
-| `pc/` | Windows receiver core and future Tauri UI. | No for unit tests |
-| `hardware/` | KiCad inputs, release review, and bring-up record. | No |
-
-Pre-board work must not claim that C5 SPI Slave HD, Wi-Fi forwarding, or end-to-end capture is validated. Those are hardware-backed milestones.
+| Directory   | Purpose                                                |
+| ----------- | ------------------------------------------------------ |
+| `protocol/` | Versioned cross-device contract and canonical vectors. |
+| `hardware/` | KiCad inputs, release review, and bring-up record.     |
 
 ## Target device
 
@@ -28,11 +24,6 @@ channel 1) reads the chunks out.
 ## Pre-board verification
 
 - `npm run test:protocol` validates the Node/AG32-compatible vectors.
-- Compile `c5/host_tests/protocol_selftest.c` with
-  `c5/components/facial_protocol/facial_protocol.c` for the portable C5
-  library vectors.
-- `cargo test --manifest-path pc/Cargo.toml` validates the Rust receiver
-  core, including continuity faults that require `RESTART_CAPTURE`.
 - `./scripts/regression.sh` remains the AG32 FPGA/codec regression.
 
 ## Current FPGA build
@@ -58,8 +49,8 @@ The batch keeps the original 24-setting matrix and adds 12 skew, hold,
 fitting and effort alternatives. It defaults to 36 explicit-seed fits,
 eight concurrent processes and retry 3, each with a private frozen netlist
 and database. `-Count` and `-Jobs` remain available. The active shell batch
-  intentionally does not expose fixed CPU affinity because it did not establish
-  deterministic AGM results.
+intentionally does not expose fixed CPU affinity because it did not establish
+deterministic AGM results.
 Results include per-candidate `summary.json`, final timing
 reports and `batch_summary.csv`. A passing candidate needs SYSCLK >=160 MHz,
 all camera clocks >=14 MHz, nonnegative setup/hold and no tool/routing errors.

@@ -49,7 +49,8 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
 - Deliberately removed tests (negative-control runner, fit/promote unit tests,
   verilator benchmark) are not to be restored.
 - The default `ft::app::Application` leaves `TransportService` disabled on
-  purpose. C5 and PC data code still use record v1 and need the v2 migration.
+  purpose. The C5 and PC data code, now in its own repository, still uses
+  record v1 and needs the v2 migration.
 - Hardware (PCB) design is finished and manufactured. Do not change anything
   under `hardware/` or `eda/` as part of software, RTL or documentation work.
 
@@ -85,7 +86,8 @@ an environment restriction, not a project failure.
 only; `logic/build` generated and ignored; `scripts`, `scripts/lib`,
 `scripts/test`; `tools` (sv2v, pin-map HTML and its backups); `testdata`
 (`pgm/` fixtures read by the regression, sweep tool); `src` MCU C++17;
-`protocol`, `c5`, `pc`, `hardware`, `eda`. Generated AGM outputs, board
+`protocol`, `hardware`, `eda`. The C5 firmware and PC receiver moved to a
+separate repository and are no longer part of this checkout. Generated AGM outputs, board
 products, simulation captures and dependencies stay untracked. Git policy
 (branches, `--no-ff` merges, policy changes on `main`) is in `AGENTS.md`.
 

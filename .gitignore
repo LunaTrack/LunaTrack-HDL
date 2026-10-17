@@ -38,10 +38,6 @@ logic/build/*_flat.v
 logic/sim/*.vvp
 logic/sim/*_flat.v
 
-# Pre-board C5/PC build products
-c5/build/
-pc/target/
-
 # Local test captures / transient outputs
 *.rtl.txt
 *.split.txt
@@ -53,9 +49,6 @@ pinmap_backup_*.json
 **/node_modules/
 **/__pycache__/
 *.pyc
-c5/sdkconfig
-c5/sdkconfig.old
-c5/managed_components/
 
 # KiCad local state, automatic backups and generated manufacturing exports
 eda/**/.history/
