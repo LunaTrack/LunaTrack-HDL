@@ -15,7 +15,7 @@ namespace ft::transport::internal {
 
 class ControlChannel {
 public:
-    void reset();
+    void reset(TransportBackend& backend);
     void poll(TransportService& service);
     void flush_pending(TransportService& service);
 
@@ -25,7 +25,6 @@ private:
     void flush_tx();
     void handle_frame(TransportService& service, const std::uint8_t* frame, std::size_t frame_bytes);
 
-    bool is_duplicate(std::uint8_t request_type, std::uint16_t transaction) const;
     void remember_reply(std::uint8_t        request_type,
                         std::uint16_t       transaction,
                         ControlType         reply_type,
@@ -37,15 +36,21 @@ private:
     std::uint8_t                                       encoded_receive_bytes = 0U;
     std::uint8_t                                       pending_tx_bytes = 0U;
     std::uint8_t                                       pending_tx_offset = 0U;
-    std::uint8_t                                       last_control_type = 0xFFU;
-    std::uint16_t                                      last_control_transaction = 0U;
-    ControlType                                        last_reply_type = ControlType::NACK;
-    std::array<std::uint8_t, 8U>                       last_reply {};
-    std::uint16_t                                      last_reply_bytes = 0U;
-    TransportBackend*                                  owner_backend = nullptr;
-    bool                                               pending = false;
-    std::uint8_t                                       pending_type = 0xFFU;
-    std::uint16_t                                      pending_transaction = 0U;
+    struct DeferredReply {
+        bool          active = false;
+        std::uint8_t  request_type = 0xFFU;
+        std::uint16_t transaction = 0U;
+    };
+    struct ReplyCache {
+        std::uint8_t                 request_type = 0xFFU; // 0xFF: nothing cached yet
+        std::uint16_t                transaction = 0U;
+        ControlType                  reply_type = ControlType::NACK;
+        std::array<std::uint8_t, 8U> payload {};
+        std::uint16_t                payload_bytes = 0U;
+    };
+    TransportBackend* backend = nullptr;
+    DeferredReply     deferred {};
+    ReplyCache        last_reply {};
 };
 
 } // namespace ft::transport::internal

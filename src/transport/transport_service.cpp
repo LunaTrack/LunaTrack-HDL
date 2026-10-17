@@ -51,7 +51,7 @@ void TransportService::initialize() {
         this->cursors[stream].next_slot = 0U;
         this->cursors[stream].pending = 0U;
     }
-    this->control_channel.reset();
+    this->control_channel.reset(*this->backend);
     this->chunk_levels = 0U;
     // Bind before enabling the GPIO interrupt in the backend.  A pending
     // edge during peripheral setup must target this service, never a stale

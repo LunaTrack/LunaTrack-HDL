@@ -6,21 +6,24 @@
 
 namespace ft::transport::internal {
 
-void ControlChannel::reset() {
+namespace {
+
+bool is_capture_command(std::uint8_t type) {
+    return type == (std::uint8_t) ControlType::START_CAPTURE || type == (std::uint8_t) ControlType::STOP_CAPTURE
+           || type == (std::uint8_t) ControlType::RESTART_CAPTURE;
+}
+
+} // namespace
+
+void ControlChannel::reset(TransportBackend& backend) {
     this->encoded_receive.fill(0U);
     this->pending_tx.fill(0U);
     this->encoded_receive_bytes = 0U;
     this->pending_tx_bytes = 0U;
     this->pending_tx_offset = 0U;
-    this->last_control_type = 0xFFU;
-    this->last_control_transaction = 0U;
-    this->last_reply_type = ControlType::NACK;
-    this->last_reply.fill(0U);
-    this->last_reply_bytes = 0U;
-    this->pending = false;
-    this->pending_type = 0xFFU;
-    this->pending_transaction = 0U;
-    this->owner_backend = nullptr;
+    this->last_reply = ReplyCache {};
+    this->deferred = DeferredReply {};
+    this->backend = &backend;
 }
 
 bool ControlChannel::send_reply(ControlType         type,
@@ -31,7 +34,6 @@ bool ControlChannel::send_reply(ControlType         type,
     if (this->pending_tx_bytes != 0U) return false;
 
     std::array<std::uint8_t, CONTROL_DECODED_MAX> decoded {};
-    std::array<std::uint8_t, CONTROL_ENCODED_MAX> encoded {};
     const std::size_t                             decoded_bytes = CONTROL_MIN_DECODED_BYTES + payload_bytes;
     decoded[0] = CONTROL_VERSION;
     decoded[1] = (std::uint8_t) type;
@@ -43,11 +45,7 @@ bool ControlChannel::send_reply(ControlType         type,
     const std::uint16_t crc = protocol::ProtocolCodec::crc16_ccitt(decoded.data(), 6U + payload_bytes);
     protocol::ProtocolCodec::write_le16(decoded.data() + 6U + payload_bytes, crc);
     std::size_t encoded_bytes = 0U;
-    if (!protocol::CobsCodec::encode(decoded.data(), decoded_bytes, encoded.data(), encoded.size(), encoded_bytes)) return false;
-    if (encoded_bytes + 1U > this->pending_tx.size()) return false;
-    for (std::size_t index = 0U; index < encoded_bytes; ++index) {
-        this->pending_tx[index] = encoded[index];
-    }
+    if (!protocol::CobsCodec::encode(decoded.data(), decoded_bytes, this->pending_tx.data(), CONTROL_ENCODED_MAX, encoded_bytes)) return false;
     this->pending_tx[encoded_bytes] = 0U;
     this->pending_tx_bytes = (std::uint8_t) (encoded_bytes + 1U);
     this->pending_tx_offset = 0U;
@@ -56,7 +54,6 @@ bool ControlChannel::send_reply(ControlType         type,
 }
 
 void ControlChannel::poll(TransportService& service) {
-    this->owner_backend = service.backend;
     this->flush_tx();
     std::uint8_t                                  byte = 0U;
     std::array<std::uint8_t, CONTROL_DECODED_MAX> decoded {};
@@ -66,7 +63,7 @@ void ControlChannel::poll(TransportService& service) {
         // space this iteration; consuming a command in that case would make
         // its response unrepeatable.
         if (this->pending_tx_bytes != 0U) break;
-        if (!this->owner_backend->uart_receive(byte)) break;
+        if (!this->backend->uart_receive(byte)) break;
         if (byte == 0U) {
             if (this->encoded_receive_bytes != 0U) {
                 std::size_t decoded_bytes = 0U;
@@ -92,11 +89,11 @@ void ControlChannel::poll(TransportService& service) {
 }
 
 void ControlChannel::flush_tx() {
-    if (this->owner_backend == nullptr || this->pending_tx_offset >= this->pending_tx_bytes) {
+    if (this->backend == nullptr || this->pending_tx_offset >= this->pending_tx_bytes) {
         return;
     }
-    const std::size_t sent = this->owner_backend->uart_send(this->pending_tx.data() + this->pending_tx_offset,
-                                                            this->pending_tx_bytes - this->pending_tx_offset);
+    const std::size_t sent = this->backend->uart_send(this->pending_tx.data() + this->pending_tx_offset,
+                                                      this->pending_tx_bytes - this->pending_tx_offset);
     const std::size_t remaining = this->pending_tx_bytes - this->pending_tx_offset;
     this->pending_tx_offset = (std::uint8_t) (this->pending_tx_offset + (sent > remaining ? remaining : sent));
     if (this->pending_tx_offset >= this->pending_tx_bytes) {
@@ -106,18 +103,17 @@ void ControlChannel::flush_tx() {
 }
 
 void ControlChannel::flush_pending(TransportService& service) {
-    this->owner_backend = service.backend;
     this->flush_tx();
-    if (!this->pending) return;
+    if (!this->deferred.active) return;
     const CaptureState capture_state = service.capture_state();
-    const bool         started = this->pending_type == (std::uint8_t) ControlType::START_CAPTURE
-                                 || this->pending_type == (std::uint8_t) ControlType::RESTART_CAPTURE;
-    const bool         stopped = this->pending_type == (std::uint8_t) ControlType::STOP_CAPTURE;
+    const bool         started = this->deferred.request_type == (std::uint8_t) ControlType::START_CAPTURE
+                                 || this->deferred.request_type == (std::uint8_t) ControlType::RESTART_CAPTURE;
+    const bool         stopped = this->deferred.request_type == (std::uint8_t) ControlType::STOP_CAPTURE;
     if (capture_state == CaptureState::FAULT) {
         if (this->pending_tx_bytes != 0U) return;
-        if (!this->send_reply(ControlType::NACK, this->pending_transaction, nullptr, 0U)) return;
-        this->remember_reply(this->pending_type, this->pending_transaction, ControlType::NACK, nullptr, 0U);
-        this->pending = false;
+        if (!this->send_reply(ControlType::NACK, this->deferred.transaction, nullptr, 0U)) return;
+        this->remember_reply(this->deferred.request_type, this->deferred.transaction, ControlType::NACK, nullptr, 0U);
+        this->deferred.active = false;
         return;
     }
     if ((started && capture_state != CaptureState::RUNNING) || (stopped && capture_state != CaptureState::STOPPED)) return;
@@ -130,14 +126,10 @@ void ControlChannel::flush_pending(TransportService& service) {
         protocol::ProtocolCodec::write_le16(reply.data(), service.status_report.capture_epoch);
         reply_bytes = 2U;
     }
-    if (!this->send_reply(reply_type, this->pending_transaction, reply.data(), reply_bytes)) return;
-    this->remember_reply(this->pending_type, this->pending_transaction, reply_type, reply.data(), reply_bytes);
-    this->pending = false;
+    if (!this->send_reply(reply_type, this->deferred.transaction, reply.data(), reply_bytes)) return;
+    this->remember_reply(this->deferred.request_type, this->deferred.transaction, reply_type, reply.data(), reply_bytes);
+    this->deferred.active = false;
     this->flush_tx();
-}
-
-bool ControlChannel::is_duplicate(std::uint8_t request_type, std::uint16_t transaction) const {
-    return request_type == this->last_control_type && transaction == this->last_control_transaction;
 }
 
 void ControlChannel::remember_reply(std::uint8_t        request_type,
@@ -145,12 +137,12 @@ void ControlChannel::remember_reply(std::uint8_t        request_type,
                                     ControlType         reply_type,
                                     const std::uint8_t* payload,
                                     std::uint16_t       payload_bytes) {
-    this->last_control_type = request_type;
-    this->last_control_transaction = transaction;
-    this->last_reply_type = reply_type;
-    this->last_reply_bytes = payload_bytes;
+    this->last_reply.request_type = request_type;
+    this->last_reply.transaction = transaction;
+    this->last_reply.reply_type = reply_type;
+    this->last_reply.payload_bytes = payload_bytes;
     for (std::size_t index = 0U; index < payload_bytes; ++index) {
-        this->last_reply[index] = payload[index];
+        this->last_reply.payload[index] = payload[index];
     }
 }
 
@@ -170,18 +162,16 @@ void ControlChannel::handle_frame(TransportService& service, const std::uint8_t*
         return;
     }
     const std::uint16_t transaction = protocol::ProtocolCodec::read_le16(frame + 2U);
-    if (this->pending && frame[1] == this->pending_type && transaction == this->pending_transaction) return;
+    if (this->deferred.active && frame[1] == this->deferred.request_type && transaction == this->deferred.transaction) return;
     // Only capture-control commands are serialized behind a pending state
     // change; queries and configuration are still answered immediately.
-    const bool capture_control = frame[1] == (std::uint8_t) ControlType::START_CAPTURE
-                                 || frame[1] == (std::uint8_t) ControlType::STOP_CAPTURE
-                                 || frame[1] == (std::uint8_t) ControlType::RESTART_CAPTURE;
-    if (this->pending && capture_control) {
+    const bool capture_control = is_capture_command(frame[1]);
+    if (this->deferred.active && capture_control) {
         this->send_reply(ControlType::NACK, transaction, nullptr, 0U);
         return;
     }
-    if (this->is_duplicate(frame[1], transaction)) {
-        this->send_reply(this->last_reply_type, transaction, this->last_reply.data(), this->last_reply_bytes);
+    if (frame[1] == this->last_reply.request_type && transaction == this->last_reply.transaction) {
+        this->send_reply(this->last_reply.reply_type, transaction, this->last_reply.payload.data(), this->last_reply.payload_bytes);
         return;
     }
 
@@ -225,16 +215,11 @@ void ControlChannel::handle_frame(TransportService& service, const std::uint8_t*
         accepted = true;
         break;
     }
-    if (!accepted && type != ControlType::CONFIGURE_CAPTURE) {
-        reply_type = ControlType::NACK;
-        reply_bytes = 0U;
-    }
-    const bool state_change
-        = type == ControlType::START_CAPTURE || type == ControlType::STOP_CAPTURE || type == ControlType::RESTART_CAPTURE;
+    const bool state_change = is_capture_command(frame[1]);
     if (state_change && accepted) {
-        this->pending = true;
-        this->pending_type = frame[1];
-        this->pending_transaction = transaction;
+        this->deferred.active = true;
+        this->deferred.request_type = frame[1];
+        this->deferred.transaction = transaction;
         return;
     }
     if (this->send_reply(reply_type, transaction, reply.data(), reply_bytes)) {
