@@ -1,7 +1,5 @@
 #include "transport/internal/transport_backend.hpp"
 
-#include <array>
-
 #include <board.h>
 #include <crc.h>
 #include <dmac.h>
@@ -10,8 +8,6 @@
 #include <spi.h>
 #include <uart.h>
 #include <util.h>
-
-#include "transport/protocol/protocol_codec.hpp"
 
 #if defined(FT_CRC_BACKEND_HOST_TEST)
 // Host-test hook that maps a pointer to a fake DMA address. Defined in the test
