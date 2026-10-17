@@ -1,12 +1,12 @@
 /*
- * Headless bench linker script for the AG32 test image.
+ * AG32 linker script that reserves the upper half of SRAM for the FPGA.
  *
- * The FPGA test image writes the upper 64 KiB of AG32 SRAM through AHB:
+ * The FPGA capture pipeline writes the upper 64 KiB of AG32 SRAM through AHB:
  *   MCU:  0x20000000 - 0x2000FFFF
  *   FPGA: 0x20010000 - 0x2001FFFF
  *
- * This is intentionally project-owned and is selected only by env:bench.
- * Production environments continue to use the SDK linker scripts.
+ * This is intentionally project-owned. Selected for all firmware environments
+ * in platformio.ini; the SDK linker scripts are left unchanged.
  */
 
 PROVIDE(FLASH_BASE = 0x80000000);
@@ -16,7 +16,7 @@ PROVIDE(OPTBY_SIZE = 256);
 PROVIDE(ITIM_BASE  = 0x10000000);
 PROVIDE(ITIM_SIZE  = 16K);
 PROVIDE(SRAM_BASE  = 0x20000000);
-/* Keep the upper 64 KiB exclusively available to the FPGA test image. */
+/* Keep the upper 64 KiB exclusively available to the FPGA capture pipeline. */
 SRAM_SIZE = 64K;
 PROVIDE(ROM_BASE   = 0x00010000);
 PROVIDE(ROM_SIZE   = 8K);

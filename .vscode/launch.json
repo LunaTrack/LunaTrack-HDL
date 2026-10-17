@@ -11,20 +11,6 @@
         {
             "type": "platformio-debug",
             "request": "launch",
-            "name": "PIO Debug [bench]",
-            "executable": "D:/_esp32/facial_v2_hdl/.pio/build/bench/facial_v2.elf",
-            "projectEnvName": "bench",
-            "toolchainBinDir": "C:/Users/user/.platformio/packages/toolchain-agrv/bin",
-            "internalConsoleOptions": "openOnSessionStart",
-            "svdPath": "C:/Users/user/.platformio/platforms/AgRV/misc/svd/AgRV2K.svd",
-            "preLaunchTask": {
-                "type": "PlatformIO",
-                "task": "Pre-Debug (bench)"
-            }
-        },
-        {
-            "type": "platformio-debug",
-            "request": "launch",
             "name": "PIO Debug",
             "executable": "D:/_esp32/facial_v2_hdl/.pio/build/debug/facial_v2.elf",
             "projectEnvName": "debug",
