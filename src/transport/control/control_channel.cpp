@@ -75,7 +75,7 @@ void ControlChannel::poll(TransportService& service) {
                                                  decoded.data(),
                                                  decoded.size(),
                                                  decoded_bytes)) {
-                    ++service.state.status.control_format_errors;
+                    ++service.status_report.control_format_errors;
                 } else {
                     this->handle_frame(service, decoded.data(), decoded_bytes);
                 }
@@ -84,7 +84,7 @@ void ControlChannel::poll(TransportService& service) {
         } else if (this->encoded_receive_bytes < this->encoded_receive.size()) {
             this->encoded_receive[this->encoded_receive_bytes++] = byte;
         } else {
-            ++service.state.status.control_format_errors;
+            ++service.status_report.control_format_errors;
             this->encoded_receive_bytes = 0U;
         }
     }
@@ -127,7 +127,7 @@ void ControlChannel::flush_pending(TransportService& service) {
     std::uint16_t                reply_bytes = 0U;
     if (started) {
         reply_type = ControlType::EPOCH_STARTED;
-        protocol::ProtocolCodec::write_le16(reply.data(), service.state.status.capture_epoch);
+        protocol::ProtocolCodec::write_le16(reply.data(), service.status_report.capture_epoch);
         reply_bytes = 2U;
     }
     if (!this->send_reply(reply_type, this->pending_transaction, reply.data(), reply_bytes)) return;
@@ -156,17 +156,17 @@ void ControlChannel::remember_reply(std::uint8_t        request_type,
 
 void ControlChannel::handle_frame(TransportService& service, const std::uint8_t* frame, std::size_t frame_bytes) {
     if (frame_bytes < CONTROL_MIN_DECODED_BYTES || frame[0] != CONTROL_VERSION) {
-        ++service.state.status.control_format_errors;
+        ++service.status_report.control_format_errors;
         return;
     }
     const std::uint16_t payload_bytes = protocol::ProtocolCodec::read_le16(frame + 4U);
     if (payload_bytes > CONTROL_MAX_PAYLOAD || frame_bytes != CONTROL_MIN_DECODED_BYTES + payload_bytes) {
-        ++service.state.status.control_format_errors;
+        ++service.status_report.control_format_errors;
         return;
     }
     const std::uint16_t expected_crc = protocol::ProtocolCodec::read_le16(frame + 6U + payload_bytes);
     if (expected_crc != protocol::ProtocolCodec::crc16_ccitt(frame, 6U + payload_bytes)) {
-        ++service.state.status.control_crc_errors;
+        ++service.status_report.control_crc_errors;
         return;
     }
     const std::uint16_t transaction = protocol::ProtocolCodec::read_le16(frame + 2U);
@@ -193,8 +193,8 @@ void ControlChannel::handle_frame(TransportService& service, const std::uint8_t*
     switch (type) {
     case ControlType::HELLO:
     case ControlType::STATUS:
-        protocol::ProtocolCodec::write_le16(reply.data(), service.state.status.capture_epoch);
-        protocol::ProtocolCodec::write_le32(reply.data() + 2U, service.state.status.records_sent);
+        protocol::ProtocolCodec::write_le16(reply.data(), service.status_report.capture_epoch);
+        protocol::ProtocolCodec::write_le32(reply.data() + 2U, service.status_report.records_sent);
         {
             const CaptureState state = service.capture_state();
             reply[6] = (state == CaptureState::STARTING || state == CaptureState::RUNNING) ? 1U : 0U;

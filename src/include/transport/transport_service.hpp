@@ -37,23 +37,31 @@ private:
 
     void publish_capture_state(CaptureState value) {
         this->lifecycle_state = value;
-        this->state.status.capture_state = value;
+        this->status_report.capture_state = value;
     }
 
-    enum class WorkerState : std::uint8_t { IDLE = 0U, CRC = 1U, WRDMA = 2U, WRDONE = 3U };
+    enum class WorkerState : std::uint8_t { IDLE = 0U, CRC = 1U, WAIT_READY = 2U, WRDMA = 3U, WRDONE = 4U };
 
     void                begin_new_epoch();
     void                start_epoch();
     bool                enqueue_chunk(std::uint8_t stream);
     void                process_worker();
-    void                complete_worker(bool success);
-    void                discard_worker();
+    void                start_next_chunk();
+    void                try_start_wrdma(std::uint32_t now);
+    bool                handle_stage_timeout(std::uint32_t now);
+    void                poll_crc_stage(std::uint32_t now);
+    void                poll_wait_ready_stage(std::uint32_t now);
+    void                poll_wrdma_stage(std::uint32_t now);
+    void                poll_wrdone_stage(std::uint32_t now);
+    void                release_active_chunk();
+    void                finish_record();
+    void                fail_record();
+    void                fail_stage(bool cancelled);
     void                retire_outstanding(std::uint8_t stream);
     void                poll_lifecycle();
     void                send_stop_request();
     void                request_abort();
     void                refresh_status_mirrors();
-    bool                ready_is_asserted() const;
     const std::uint8_t* chunk_address(std::uint8_t stream, std::uint8_t chunk) const;
 
     struct StreamCursor {
@@ -70,7 +78,8 @@ private:
     };
 
     internal::TransportBackend* backend = nullptr;
-    TransportState              state {};
+    TransportStatus             status_report {};
+    std::uint8_t                next_stream_to_send = 0U;
     internal::ControlChannel    control_channel {};
 
     // Shared with GPIO4_isr.  The ISR reads and writes these freely; main-loop
@@ -86,8 +95,6 @@ private:
     ChunkDescriptor                                  current_descriptor {};
     std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> current_header {};
     WorkerState                                      worker_state = WorkerState::IDLE;
-    bool                                             wrdma_started = false;
-    bool                                             has_current = false;
     bool                                             stop_signal_sent = false;
     bool                                             restart_after_stop = false;
     bool                                             start_ack_pending = false;

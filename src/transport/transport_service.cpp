@@ -34,8 +34,9 @@ TransportService::TransportService() : backend(&internal::sdk_transport_backend(
 TransportService::TransportService(internal::TransportBackend& backend) : backend(&backend) {}
 
 void TransportService::initialize() {
-    this->state = TransportState {};
-    this->state.status.capture_state = CaptureState::STOPPED;
+    this->status_report = TransportStatus {};
+    this->next_stream_to_send = 0U;
+    this->status_report.capture_state = CaptureState::STOPPED;
     this->lifecycle_state = CaptureState::STOPPED;
     this->stop_requested = false;
     this->stop_signal_sent = false;
@@ -45,8 +46,6 @@ void TransportService::initialize() {
     this->restart_after_stop = false;
     this->start_ack_pending = false;
     this->worker_state = WorkerState::IDLE;
-    this->wrdma_started = false;
-    this->has_current = false;
     for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
         this->cursors[stream].next_sequence = 0U;
         this->cursors[stream].next_slot = 0U;
@@ -73,14 +72,16 @@ void TransportService::poll() {
             ++this->source_overruns;
         }
     }
-    bool abort_requested = false;
-    {
-        CriticalSection critical(*this->backend);
-        abort_requested = this->fault_pending;
-        this->fault_pending = false;
-    }
-    if (abort_requested) {
-        this->request_abort();
+    if (this->fault_pending) {
+        bool abort_requested;
+        {
+            CriticalSection critical(*this->backend);
+            abort_requested = this->fault_pending;
+            this->fault_pending = false;
+        }
+        if (abort_requested) {
+            this->request_abort();
+        }
     }
     if (this->stop_requested && !this->stop_signal_sent) {
         this->send_stop_request();
@@ -93,14 +94,14 @@ void TransportService::poll() {
 }
 
 const TransportStatus& TransportService::status() const {
-    return this->state.status;
+    return this->status_report;
 }
 
 bool TransportService::request_start() {
     if (this->capture_state() == CaptureState::FAULT) return false;
     if (this->capture_state() == CaptureState::RUNNING || this->capture_state() == CaptureState::STARTING) return true;
     if (this->capture_state() != CaptureState::STOPPED || this->stop_requested
-        || this->has_current || this->worker_state != WorkerState::IDLE || this->backend->capture_status())
+        || this->worker_state != WorkerState::IDLE || this->backend->capture_status())
         return false;
 
     this->start_epoch();
@@ -162,18 +163,18 @@ void TransportService::on_gpio4_interrupt() {
 }
 
 void TransportService::begin_new_epoch() {
-    ++this->state.status.capture_epoch;
-    if (this->state.status.capture_epoch == 0U) ++this->state.status.capture_epoch;
+    ++this->status_report.capture_epoch;
+    if (this->status_report.capture_epoch == 0U) ++this->status_report.capture_epoch;
     {
         CriticalSection critical(*this->backend);
         for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
             this->cursors[stream].next_sequence = 0U;
-            this->state.status.pending_chunks[stream] = 0U;
+            this->status_report.pending_chunks[stream] = 0U;
             this->cursors[stream].next_slot = 0U;
             this->cursors[stream].pending = 0U;
         }
     }
-    this->state.round_robin_stream = 0U;
+    this->next_stream_to_send = 0U;
     this->chunk_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
 }
 
@@ -236,180 +237,180 @@ bool TransportService::enqueue_chunk(std::uint8_t stream) {
 }
 
 void TransportService::process_worker() {
-    if (this->stop_requested
-        && (this->worker_state == WorkerState::CRC || (this->worker_state == WorkerState::WRDMA && !this->wrdma_started))) {
+    if (this->stop_requested && (this->worker_state == WorkerState::CRC || this->worker_state == WorkerState::WAIT_READY)) {
         const bool cancelled
             = this->worker_state == WorkerState::CRC ? this->backend->cancel_crc() : this->backend->cancel_wrdma();
         if (!cancelled) {
             this->request_abort();
             return;
         }
-        this->discard_worker();
+        this->release_active_chunk();
         return;
     }
-    if (this->worker_state == WorkerState::IDLE && !this->has_current) {
-        if (this->stop_requested && this->capture_state() != CaptureState::STARTING
-            && this->capture_state() != CaptureState::RUNNING)
-            return;
-        for (std::uint8_t attempt = 0U; attempt < TRANSPORT_STREAM_COUNT; ++attempt) {
-            const std::uint8_t stream = (std::uint8_t) ((this->state.round_robin_stream + attempt) % TRANSPORT_STREAM_COUNT);
-            std::uint32_t next_sequence;
-            std::uint8_t  next_slot;
-            std::uint8_t  pending;
-            {
-                CriticalSection critical(*this->backend);
-                next_sequence = this->cursors[stream].next_sequence;
-                next_slot = this->cursors[stream].next_slot;
-                pending = this->cursors[stream].pending;
-            }
-            if (pending == 0U) continue;
-            const std::uint8_t slot = (std::uint8_t) ((next_slot + CAMERA_CHUNK_COUNT - pending) % CAMERA_CHUNK_COUNT);
-            this->current_descriptor.stream_id = stream;
-            this->current_descriptor.capture_epoch = this->state.status.capture_epoch;
-            this->current_descriptor.sequence = next_sequence - pending;
-            this->current_descriptor.payload_address = (std::uintptr_t) this->chunk_address(stream, slot);
-            this->state.round_robin_stream = (std::uint8_t) ((stream + 1U) % TRANSPORT_STREAM_COUNT);
-            this->has_current = true;
-            TransportHeader fields;
-            fields.stream_id = this->current_descriptor.stream_id;
-            fields.capture_epoch = this->current_descriptor.capture_epoch;
-            fields.sequence = this->current_descriptor.sequence;
-            fields.payload_bytes = TRANSPORT_CHUNK_BYTES;
-            protocol::ProtocolCodec::build_metadata(this->current_header, fields);
-            const std::uint8_t* payload = (const std::uint8_t*) this->current_descriptor.payload_address;
-            this->backend->start_crc(this->current_header.data(), TRANSPORT_METADATA_BYTES, payload, TRANSPORT_CHUNK_BYTES);
-            this->worker_state = WorkerState::CRC;
-            this->worker_deadline_us = this->backend->now_us() + WORKER_TIMEOUT_US;
-            return;
-        }
+    if (this->worker_state == WorkerState::IDLE) {
+        this->start_next_chunk();
         return;
     }
 
     const std::uint32_t now = this->backend->now_us();
-    if ((this->worker_state == WorkerState::CRC || this->worker_state == WorkerState::WRDMA
-         || this->worker_state == WorkerState::WRDONE)
-        && !(this->worker_state == WorkerState::WRDMA && !this->wrdma_started)
-        && deadline_expired(now, this->worker_deadline_us)) {
-        bool           cancelled = false;
-        std::uint32_t* error_counter = nullptr;
-        if (this->worker_state == WorkerState::CRC) {
-            cancelled = this->backend->cancel_crc();
-            error_counter = &this->state.status.crc_errors;
-        } else if (this->worker_state == WorkerState::WRDMA) {
-            cancelled = this->backend->cancel_wrdma();
-            error_counter = &this->state.status.dma_errors;
+    if (this->handle_stage_timeout(now)) return;
+
+    switch (this->worker_state) {
+    case WorkerState::CRC:
+        this->poll_crc_stage(now);
+        break;
+    case WorkerState::WAIT_READY:
+        this->poll_wait_ready_stage(now);
+        break;
+    case WorkerState::WRDMA:
+        this->poll_wrdma_stage(now);
+        break;
+    case WorkerState::WRDONE:
+        this->poll_wrdone_stage(now);
+        break;
+    case WorkerState::IDLE:
+        break;
+    }
+}
+
+void TransportService::start_next_chunk() {
+    if (this->stop_requested && this->capture_state() != CaptureState::STARTING
+        && this->capture_state() != CaptureState::RUNNING)
+        return;
+    for (std::uint8_t attempt = 0U; attempt < TRANSPORT_STREAM_COUNT; ++attempt) {
+        const std::uint8_t stream = (std::uint8_t) ((this->next_stream_to_send + attempt) % TRANSPORT_STREAM_COUNT);
+        std::uint32_t next_sequence;
+        std::uint8_t  next_slot;
+        std::uint8_t  pending;
+        {
+            CriticalSection critical(*this->backend);
+            next_sequence = this->cursors[stream].next_sequence;
+            next_slot = this->cursors[stream].next_slot;
+            pending = this->cursors[stream].pending;
+        }
+        if (pending == 0U) continue;
+        const std::uint8_t slot = (std::uint8_t) ((next_slot + CAMERA_CHUNK_COUNT - pending) % CAMERA_CHUNK_COUNT);
+        this->current_descriptor.stream_id = stream;
+        this->current_descriptor.capture_epoch = this->status_report.capture_epoch;
+        this->current_descriptor.sequence = next_sequence - pending;
+        this->current_descriptor.payload_address = (std::uintptr_t) this->chunk_address(stream, slot);
+        this->next_stream_to_send = (std::uint8_t) ((stream + 1U) % TRANSPORT_STREAM_COUNT);
+        TransportHeader fields;
+        fields.stream_id = this->current_descriptor.stream_id;
+        fields.capture_epoch = this->current_descriptor.capture_epoch;
+        fields.sequence = this->current_descriptor.sequence;
+        fields.payload_bytes = TRANSPORT_CHUNK_BYTES;
+        protocol::ProtocolCodec::build_metadata(this->current_header, fields);
+        const std::uint8_t* payload = (const std::uint8_t*) this->current_descriptor.payload_address;
+        this->backend->start_crc(this->current_header.data(), TRANSPORT_METADATA_BYTES, payload, TRANSPORT_CHUNK_BYTES);
+        this->worker_state = WorkerState::CRC;
+        this->worker_deadline_us = this->backend->now_us() + WORKER_TIMEOUT_US;
+        return;
+    }
+}
+
+void TransportService::try_start_wrdma(std::uint32_t now) {
+    const std::uint8_t* payload = (const std::uint8_t*) this->current_descriptor.payload_address;
+    if (!this->backend->start_wrdma(
+            this->current_header.data(), this->current_header.size(), payload, TRANSPORT_CHUNK_BYTES)) {
+        ++this->status_report.dma_errors;
+        this->fail_record();
+        return;
+    }
+    this->worker_state = WorkerState::WRDMA;
+    this->worker_deadline_us = now + WORKER_TIMEOUT_US;
+}
+
+bool TransportService::handle_stage_timeout(std::uint32_t now) {
+    if (!deadline_expired(now, this->worker_deadline_us)) return false;
+    bool cancelled;
+    switch (this->worker_state) {
+    case WorkerState::CRC:
+        cancelled = this->backend->cancel_crc();
+        ++this->status_report.crc_errors;
+        break;
+    case WorkerState::WRDMA:
+        cancelled = this->backend->cancel_wrdma();
+        ++this->status_report.dma_errors;
+        break;
+    case WorkerState::WRDONE:
+        cancelled = this->backend->cancel_wrdone();
+        ++this->status_report.spi_errors;
+        break;
+    default:
+        return false;
+    }
+    this->fail_stage(cancelled);
+    return true;
+}
+
+void TransportService::poll_crc_stage(std::uint32_t now) {
+    std::uint32_t     crc = 0U;
+    const BackendPoll result = this->backend->poll_crc(crc);
+    if (result == BackendPoll::ERROR) {
+        ++this->status_report.crc_errors;
+        this->fail_stage(this->backend->cancel_crc());
+    } else if (result == BackendPoll::DONE) {
+        protocol::ProtocolCodec::write_le32(this->current_header.data() + TRANSPORT_CRC_OFFSET, crc);
+        this->worker_state = WorkerState::WAIT_READY;
+        if (this->backend->c5_ready()) this->try_start_wrdma(now);
+    }
+}
+
+void TransportService::poll_wait_ready_stage(std::uint32_t now) {
+    if (!this->backend->c5_ready()) {
+        ++this->status_report.ready_low_polls;
+        return;
+    }
+    this->try_start_wrdma(now);
+}
+
+void TransportService::poll_wrdma_stage(std::uint32_t now) {
+    const BackendPoll result = this->backend->poll_wrdma();
+    if (result == BackendPoll::ERROR) {
+        ++this->status_report.dma_errors;
+        this->fail_stage(this->backend->cancel_wrdma());
+    } else if (result == BackendPoll::DONE) {
+        if (!this->backend->start_wrdone()) {
+            ++this->status_report.spi_errors;
+            this->fail_record();
         } else {
-            cancelled = this->backend->cancel_wrdone();
-            error_counter = &this->state.status.spi_errors;
-        }
-        ++*error_counter;
-        if (!cancelled) {
-            this->request_abort();
-            return;
-        }
-        this->complete_worker(false);
-        return;
-    }
-
-    if (this->worker_state == WorkerState::CRC) {
-        std::uint32_t     crc = 0U;
-        const BackendPoll result = this->backend->poll_crc(crc);
-        if (result == BackendPoll::ERROR) {
-            ++this->state.status.crc_errors;
-            if (this->backend->cancel_crc()) this->complete_worker(false);
-            else {
-                this->request_abort();
-            }
-        } else if (result == BackendPoll::DONE) {
-            protocol::ProtocolCodec::write_le32(this->current_header.data() + TRANSPORT_CRC_OFFSET, crc);
-            const std::uint8_t* payload = (const std::uint8_t*) this->current_descriptor.payload_address;
-            this->worker_state = WorkerState::WRDMA;
-            this->wrdma_started = false;
-            if (this->ready_is_asserted()) {
-                if (!this->backend->start_wrdma(
-                        this->current_header.data(), this->current_header.size(), payload, TRANSPORT_CHUNK_BYTES)) {
-                    ++this->state.status.dma_errors;
-                    this->complete_worker(false);
-                    return;
-                }
-                this->wrdma_started = true;
-                this->worker_deadline_us = now + WORKER_TIMEOUT_US;
-            }
-        }
-        return;
-    }
-
-    if (this->worker_state == WorkerState::WRDMA) {
-        if (!this->wrdma_started) {
-            if (!this->ready_is_asserted()) {
-                ++this->state.status.ready_low_polls;
-                return;
-            }
-            const std::uint8_t* payload = (const std::uint8_t*) this->current_descriptor.payload_address;
-            if (!this->backend->start_wrdma(
-                    this->current_header.data(), this->current_header.size(), payload, TRANSPORT_CHUNK_BYTES)) {
-                ++this->state.status.dma_errors;
-                this->complete_worker(false);
-                return;
-            }
-            this->wrdma_started = true;
+            this->worker_state = WorkerState::WRDONE;
             this->worker_deadline_us = now + WORKER_TIMEOUT_US;
-            return;
-        }
-        const BackendPoll result = this->backend->poll_wrdma();
-        if (result == BackendPoll::ERROR) {
-            ++this->state.status.dma_errors;
-            if (this->backend->cancel_wrdma()) this->complete_worker(false);
-            else {
-                this->request_abort();
-            }
-        } else if (result == BackendPoll::DONE) {
-            if (!this->backend->start_wrdone()) {
-                ++this->state.status.spi_errors;
-                this->complete_worker(false);
-            } else {
-                this->worker_state = WorkerState::WRDONE;
-                this->wrdma_started = false;
-                this->worker_deadline_us = now + WORKER_TIMEOUT_US;
-            }
-        }
-        return;
-    }
-
-    if (this->worker_state == WorkerState::WRDONE) {
-        const BackendPoll result = this->backend->poll_wrdone();
-        if (result == BackendPoll::ERROR) {
-            ++this->state.status.spi_errors;
-            if (this->backend->cancel_wrdone()) this->complete_worker(false);
-            else {
-                this->request_abort();
-            }
-        } else if (result == BackendPoll::DONE) {
-            this->complete_worker(true);
         }
     }
 }
 
-void TransportService::complete_worker(bool success) {
-    if (this->has_current) {
-        this->retire_outstanding(this->current_descriptor.stream_id);
-        if (success) ++this->state.status.records_sent;
+void TransportService::poll_wrdone_stage(std::uint32_t) {
+    const BackendPoll result = this->backend->poll_wrdone();
+    if (result == BackendPoll::ERROR) {
+        ++this->status_report.spi_errors;
+        this->fail_stage(this->backend->cancel_wrdone());
+    } else if (result == BackendPoll::DONE) {
+        this->finish_record();
     }
-    if (!success) this->request_abort();
-    this->current_descriptor = ChunkDescriptor {};
-    this->current_header.fill(0U);
-    this->has_current = false;
-    this->worker_state = WorkerState::IDLE;
-    this->wrdma_started = false;
 }
 
-void TransportService::discard_worker() {
-    if (this->has_current) this->retire_outstanding(this->current_descriptor.stream_id);
+void TransportService::release_active_chunk() {
+    this->retire_outstanding(this->current_descriptor.stream_id);
     this->current_descriptor = ChunkDescriptor {};
     this->current_header.fill(0U);
-    this->has_current = false;
     this->worker_state = WorkerState::IDLE;
-    this->wrdma_started = false;
+}
+
+void TransportService::finish_record() {
+    this->release_active_chunk();
+    ++this->status_report.records_sent;
+}
+
+void TransportService::fail_record() {
+    this->release_active_chunk();
+    this->request_abort();
+}
+
+void TransportService::fail_stage(bool cancelled) {
+    if (cancelled) this->fail_record();
+    else this->request_abort();
 }
 
 void TransportService::retire_outstanding(std::uint8_t stream) {
@@ -417,7 +418,7 @@ void TransportService::retire_outstanding(std::uint8_t stream) {
     if (this->cursors[stream].pending != 0U) {
         this->cursors[stream].pending = (std::uint8_t) (this->cursors[stream].pending - 1U);
     }
-    this->state.status.pending_chunks[stream] = this->cursors[stream].pending;
+    this->status_report.pending_chunks[stream] = this->cursors[stream].pending;
 }
 
 void TransportService::poll_lifecycle() {
@@ -437,11 +438,11 @@ void TransportService::poll_lifecycle() {
     if (!this->stop_signal_sent) return;
     if (deadline_expired(this->backend->now_us(), this->stop_deadline_us))
         PANIC("capture stop acknowledgment timeout");
-    if (this->has_current || this->worker_state != WorkerState::IDLE) return;
+    if (this->worker_state != WorkerState::IDLE) return;
     {
         CriticalSection critical(*this->backend);
         for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
-            this->state.status.pending_chunks[stream] = 0U;
+            this->status_report.pending_chunks[stream] = 0U;
             this->cursors[stream].pending = 0U;
         }
     }
@@ -457,17 +458,10 @@ void TransportService::poll_lifecycle() {
         this->backend->clear_gpio4_interrupt(GPIO4_CHUNK_MASK);
         this->chunk_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
     }
-    if (faulted) {
-        // Keep FAULT latched after the hardware is idle.  This prevents a
-        // failed STOP from producing a normal ACK; only an explicit RESTART
-        // may create the next epoch.
-        if (this->restart_after_stop) {
-            this->restart_after_stop = false;
-            this->start_epoch();
-        }
-        return;
-    }
-    this->publish_capture_state(CaptureState::STOPPED);
+    // Keep FAULT latched after the hardware is idle.  This prevents a
+    // failed STOP from producing a normal ACK; only an explicit RESTART
+    // may create the next epoch.
+    if (!faulted) this->publish_capture_state(CaptureState::STOPPED);
     if (this->restart_after_stop) {
         this->restart_after_stop = false;
         this->start_epoch();
@@ -475,16 +469,12 @@ void TransportService::poll_lifecycle() {
 }
 
 void TransportService::refresh_status_mirrors() {
-    this->state.status.source_overruns = this->source_overruns;
-    this->state.status.queue_overruns = this->queue_overruns;
+    this->status_report.source_overruns = this->source_overruns;
+    this->status_report.queue_overruns = this->queue_overruns;
     for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
-        this->state.status.next_sequence[stream] = this->cursors[stream].next_sequence;
-        this->state.status.pending_chunks[stream] = this->cursors[stream].pending;
+        this->status_report.next_sequence[stream] = this->cursors[stream].next_sequence;
+        this->status_report.pending_chunks[stream] = this->cursors[stream].pending;
     }
-}
-
-bool TransportService::ready_is_asserted() const {
-    return this->backend->c5_ready();
 }
 
 const std::uint8_t* TransportService::chunk_address(std::uint8_t stream, std::uint8_t chunk) const {

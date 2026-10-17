@@ -78,12 +78,6 @@ struct TransportStatus {
     std::uint32_t                                     dma_errors = 0U;
 };
 
-struct TransportState {
-    TransportStatus                                  status {};
-    std::array<std::uint8_t, TRANSPORT_STREAM_COUNT> next_chunk {};
-    std::uint8_t                                     round_robin_stream = 0U;
-};
-
 static_assert(TRANSPORT_HEADER_BYTES == 18U, "v2 wire header size changed");
 static_assert(TRANSPORT_RECORD_BYTES == 1418U, "v2 wire record size changed");
 static_assert(TRANSPORT_METADATA_BYTES + sizeof(std::uint32_t) == TRANSPORT_HEADER_BYTES, "wire CRC offset changed");

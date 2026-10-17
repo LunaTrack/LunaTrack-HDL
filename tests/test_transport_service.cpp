@@ -486,7 +486,7 @@ public:
     }
 
     static void seed_epoch(TransportService& service, std::uint16_t epoch) {
-        service.state.status.capture_epoch = epoch;
+        service.status_report.capture_epoch = epoch;
     }
 };
 
