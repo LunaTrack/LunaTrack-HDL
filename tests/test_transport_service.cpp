@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "assertions/assertion_handler.hpp"
-#include "transport/internal/chunk_queue.hpp"
 #include "transport/protocol/cobs_codec.hpp"
 #include "transport/protocol/cobs_codec.hpp"
 #include "transport/protocol/protocol_codec.hpp"
@@ -17,7 +16,6 @@ namespace {
 
 using ft::transport::BackendPoll;
 using ft::transport::CaptureState;
-using ft::transport::ChunkDescriptor;
 using ft::transport::TransportService;
 using ft::transport::internal::TransportBackend;
 
@@ -246,7 +244,7 @@ namespace ft::transport {
 class TransportServiceTestAccess {
 public:
     static void seed_sequence(TransportService& service, std::uint8_t stream, std::uint32_t sequence) {
-        service.next_sequence[stream].store(sequence, std::memory_order_relaxed);
+        service.cursors[stream].next_sequence = sequence;
     }
 
     static void seed_epoch(TransportService& service, std::uint16_t epoch) {
@@ -277,16 +275,6 @@ TransportBackend& sdk_transport_backend() {
 } // namespace ft::transport::internal
 
 int main() {
-    ft::transport::internal::ChunkQueue queue;
-    ChunkDescriptor                     queued {};
-    for (std::uint32_t index = 0U; index < 100000U; ++index) {
-        queued.sequence = index;
-        assert(queue.push(queued));
-        ChunkDescriptor popped {};
-        assert(queue.pop(popped));
-        assert(popped.sequence == index);
-    }
-
     FakeBackend      backend;
     TransportService service(backend);
     service.initialize();

@@ -12,6 +12,21 @@ bool deadline_expired(std::uint32_t now, std::uint32_t deadline) {
     return (std::int32_t) (now - deadline) >= 0;
 }
 
+class CriticalSection {
+public:
+    explicit CriticalSection(internal::TransportBackend& backend) : backend(backend) {
+        this->backend.enter_critical();
+    }
+    ~CriticalSection() {
+        this->backend.leave_critical();
+    }
+    CriticalSection(const CriticalSection&) = delete;
+    CriticalSection& operator=(const CriticalSection&) = delete;
+
+private:
+    internal::TransportBackend& backend;
+};
+
 } // namespace
 
 TransportService::TransportService() : backend(&internal::sdk_transport_backend()) {}
@@ -21,22 +36,21 @@ TransportService::TransportService(internal::TransportBackend& backend) : backen
 void TransportService::initialize() {
     this->state = TransportState {};
     this->state.status.capture_state = CaptureState::STOPPED;
-    this->lifecycle_state.store(static_cast<std::uint32_t>(CaptureState::STOPPED), std::memory_order_relaxed);
-    this->stop_requested.store(0U, std::memory_order_relaxed);
-    this->stop_signal_sent.store(0U, std::memory_order_relaxed);
-    this->fault_pending.store(0U, std::memory_order_relaxed);
-    this->source_overruns.store(0U, std::memory_order_relaxed);
-    this->queue_overruns.store(0U, std::memory_order_relaxed);
+    this->lifecycle_state = CaptureState::STOPPED;
+    this->stop_requested = false;
+    this->stop_signal_sent = false;
+    this->fault_pending = false;
+    this->source_overruns = 0U;
+    this->queue_overruns = 0U;
     this->restart_after_stop = false;
     this->start_ack_pending = false;
     this->worker_state = WorkerState::IDLE;
     this->wrdma_started = false;
     this->has_current = false;
-    this->next_slot.fill(0U);
     for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
-        this->outstanding[stream].store(0U, std::memory_order_relaxed);
-        this->next_sequence[stream].store(0U, std::memory_order_relaxed);
-        this->queues[stream].reset();
+        this->cursors[stream].next_sequence = 0U;
+        this->cursors[stream].next_slot = 0U;
+        this->cursors[stream].pending = 0U;
     }
     this->control_channel.reset();
     this->chunk_levels = 0U;
@@ -50,17 +64,25 @@ void TransportService::initialize() {
 }
 
 void TransportService::poll() {
-    if (this->stop_requested.load(std::memory_order_acquire) == 0U
+    if (!this->stop_requested
         && (this->capture_state() == CaptureState::STARTING || this->capture_state() == CaptureState::RUNNING)
         && this->backend->ahb_overflow()) {
-        if (this->fault_pending.exchange(1U, std::memory_order_acq_rel) == 0U)
-            this->source_overruns.fetch_add(1U, std::memory_order_relaxed);
+        CriticalSection critical(*this->backend);
+        if (!this->fault_pending) {
+            this->fault_pending = true;
+            ++this->source_overruns;
+        }
     }
-    if (this->fault_pending.exchange(0U, std::memory_order_acq_rel) != 0U) {
+    bool abort_requested = false;
+    {
+        CriticalSection critical(*this->backend);
+        abort_requested = this->fault_pending;
+        this->fault_pending = false;
+    }
+    if (abort_requested) {
         this->request_abort();
     }
-    if (this->stop_requested.load(std::memory_order_acquire) != 0U
-        && this->stop_signal_sent.load(std::memory_order_acquire) == 0U) {
+    if (this->stop_requested && !this->stop_signal_sent) {
         this->send_stop_request();
     }
     this->refresh_status_mirrors();
@@ -77,7 +99,7 @@ const TransportStatus& TransportService::status() const {
 bool TransportService::request_start() {
     if (this->capture_state() == CaptureState::FAULT) return false;
     if (this->capture_state() == CaptureState::RUNNING || this->capture_state() == CaptureState::STARTING) return true;
-    if (this->capture_state() != CaptureState::STOPPED || this->stop_requested.load(std::memory_order_acquire) != 0U
+    if (this->capture_state() != CaptureState::STOPPED || this->stop_requested
         || this->has_current || this->worker_state != WorkerState::IDLE || this->backend->capture_status())
         return false;
 
@@ -87,9 +109,12 @@ bool TransportService::request_start() {
 
 bool TransportService::request_stop() {
     if (this->capture_state() == CaptureState::STOPPED) return true;
-    if (this->stop_requested.load(std::memory_order_acquire) != 0U) return true;
+    if (this->stop_requested) return true;
 
-    this->stop_requested.store(1U, std::memory_order_release);
+    {
+        CriticalSection critical(*this->backend);
+        this->stop_requested = true;
+    }
     if (this->capture_state() != CaptureState::FAULT) this->publish_capture_state(CaptureState::STOPPING);
     this->send_stop_request();
     return true;
@@ -98,7 +123,10 @@ bool TransportService::request_stop() {
 bool TransportService::request_restart() {
     if (this->capture_state() == CaptureState::FAULT) {
         this->restart_after_stop = true;
-        this->stop_requested.store(1U, std::memory_order_release);
+        {
+            CriticalSection critical(*this->backend);
+            this->stop_requested = true;
+        }
         this->stop_deadline_us = this->backend->now_us() + STOP_TIMEOUT_US;
         this->send_stop_request();
         return true;
@@ -117,10 +145,12 @@ void TransportService::on_gpio4_interrupt() {
     this->chunk_levels = levels;
 
     if (this->capture_state() != CaptureState::STARTING && this->capture_state() != CaptureState::RUNNING) return;
-    if (this->stop_requested.load(std::memory_order_acquire) != 0U) return;
+    if (this->stop_requested) return;
     if (this->backend->ahb_overflow()) {
-        if (this->fault_pending.exchange(1U, std::memory_order_acq_rel) == 0U)
-            this->source_overruns.fetch_add(1U, std::memory_order_relaxed);
+        if (!this->fault_pending) {
+            this->fault_pending = true;
+            ++this->source_overruns;
+        }
         return;
     }
 
@@ -134,35 +164,34 @@ void TransportService::on_gpio4_interrupt() {
 void TransportService::begin_new_epoch() {
     ++this->state.status.capture_epoch;
     if (this->state.status.capture_epoch == 0U) ++this->state.status.capture_epoch;
-    this->backend->enter_critical();
-    for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
-        this->queues[stream].reset();
-        this->next_sequence[stream].store(0U, std::memory_order_relaxed);
-        this->state.status.pending_chunks[stream] = 0U;
-        this->next_slot[stream] = 0U;
-        this->outstanding[stream].store(0U, std::memory_order_relaxed);
+    {
+        CriticalSection critical(*this->backend);
+        for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
+            this->cursors[stream].next_sequence = 0U;
+            this->state.status.pending_chunks[stream] = 0U;
+            this->cursors[stream].next_slot = 0U;
+            this->cursors[stream].pending = 0U;
+        }
     }
-    this->backend->leave_critical();
     this->state.round_robin_stream = 0U;
     this->chunk_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
 }
 
 void TransportService::start_epoch() {
-    this->backend->enter_critical();
+    CriticalSection critical(*this->backend);
     this->backend->clear_gpio4_interrupt(GPIO4_CHUNK_MASK);
     this->begin_new_epoch();
-    this->stop_requested.store(0U, std::memory_order_release);
-    this->stop_signal_sent.store(0U, std::memory_order_release);
-    this->fault_pending.store(0U, std::memory_order_release);
+    this->stop_requested = false;
+    this->stop_signal_sent = false;
+    this->fault_pending = false;
     this->start_ack_pending = true;
     this->start_deadline_us = this->backend->now_us() + START_TIMEOUT_US;
     this->publish_capture_state(CaptureState::STARTING);
     this->backend->set_capture_ctrl(true);
-    this->backend->leave_critical();
 }
 
 void TransportService::send_stop_request() {
-    if (this->stop_signal_sent.load(std::memory_order_acquire) != 0U) return;
+    if (this->stop_signal_sent) return;
     // Finish the pending HIGH acknowledgment before issuing the LOW request.
     // The start deadline bounds this wait; the request is retried on later polls.
     if (this->start_ack_pending) {
@@ -174,55 +203,40 @@ void TransportService::send_stop_request() {
         this->start_ack_pending = false;
     }
     this->backend->set_capture_ctrl(false);
-    this->stop_signal_sent.store(1U, std::memory_order_release);
+    this->stop_signal_sent = true;
     this->stop_deadline_us = this->backend->now_us() + STOP_TIMEOUT_US;
 }
 
 void TransportService::request_abort() {
     this->publish_capture_state(CaptureState::FAULT);
-    this->stop_requested.store(1U, std::memory_order_release);
+    {
+        CriticalSection critical(*this->backend);
+        this->stop_requested = true;
+    }
     this->send_stop_request();
 }
 
 bool TransportService::enqueue_chunk(std::uint8_t stream) {
-    if (this->fault_pending.load(std::memory_order_acquire) != 0U) return false;
-    const std::uint32_t pending_count = this->outstanding[stream].load(std::memory_order_acquire);
-    if (pending_count >= TRANSPORT_QUEUE_CAPACITY) {
-        this->source_overruns.fetch_add(1U, std::memory_order_relaxed);
-        this->queue_overruns.fetch_add(1U, std::memory_order_relaxed);
-        this->fault_pending.store(1U, std::memory_order_release);
-        this->stop_requested.store(1U, std::memory_order_release);
-        this->stop_signal_sent.store(0U, std::memory_order_release);
+    if (this->fault_pending) return false;
+    volatile StreamCursor& cursor = this->cursors[stream];
+    if (cursor.pending >= TRANSPORT_QUEUE_CAPACITY) {
+        ++this->source_overruns;
+        ++this->queue_overruns;
+        this->fault_pending = true;
+        // stop_signal_sent is main-loop only: the ISR gets here only while
+        // stop_requested is false, so no stop signal has been sent yet.
+        this->stop_requested = true;
         return false;
     }
 
-    ChunkDescriptor descriptor;
-    descriptor.stream_id = stream;
-    descriptor.slot = this->next_slot[stream];
-    descriptor.sequence = this->next_sequence[stream].load(std::memory_order_relaxed);
-    descriptor.capture_epoch = this->state.status.capture_epoch;
-    descriptor.payload_address = (std::uintptr_t) this->chunk_address(stream, descriptor.slot);
-
-    this->backend->enter_critical();
-    const bool pushed = this->queues[stream].push(descriptor);
-    this->backend->leave_critical();
-    if (!pushed) {
-        this->source_overruns.fetch_add(1U, std::memory_order_relaxed);
-        this->queue_overruns.fetch_add(1U, std::memory_order_relaxed);
-        this->fault_pending.store(1U, std::memory_order_release);
-        this->stop_requested.store(1U, std::memory_order_release);
-        this->stop_signal_sent.store(0U, std::memory_order_release);
-        return false;
-    }
-
-    this->outstanding[stream].fetch_add(1U, std::memory_order_release);
-    this->next_sequence[stream].fetch_add(1U, std::memory_order_relaxed);
-    this->next_slot[stream] = (std::uint8_t) ((this->next_slot[stream] + 1U) % CAMERA_CHUNK_COUNT);
+    cursor.pending = (std::uint8_t) (cursor.pending + 1U);
+    cursor.next_sequence = cursor.next_sequence + 1U;
+    cursor.next_slot = (std::uint8_t) ((cursor.next_slot + 1U) % CAMERA_CHUNK_COUNT);
     return true;
 }
 
 void TransportService::process_worker() {
-    if (this->stop_requested.load(std::memory_order_acquire) != 0U
+    if (this->stop_requested
         && (this->worker_state == WorkerState::CRC || (this->worker_state == WorkerState::WRDMA && !this->wrdma_started))) {
         const bool cancelled
             = this->worker_state == WorkerState::CRC ? this->backend->cancel_crc() : this->backend->cancel_wrdma();
@@ -234,12 +248,26 @@ void TransportService::process_worker() {
         return;
     }
     if (this->worker_state == WorkerState::IDLE && !this->has_current) {
-        if (this->stop_requested.load(std::memory_order_acquire) != 0U && this->capture_state() != CaptureState::STARTING
+        if (this->stop_requested && this->capture_state() != CaptureState::STARTING
             && this->capture_state() != CaptureState::RUNNING)
             return;
         for (std::uint8_t attempt = 0U; attempt < TRANSPORT_STREAM_COUNT; ++attempt) {
             const std::uint8_t stream = (std::uint8_t) ((this->state.round_robin_stream + attempt) % TRANSPORT_STREAM_COUNT);
-            if (!this->queues[stream].pop(this->current_descriptor)) continue;
+            std::uint32_t next_sequence;
+            std::uint8_t  next_slot;
+            std::uint8_t  pending;
+            {
+                CriticalSection critical(*this->backend);
+                next_sequence = this->cursors[stream].next_sequence;
+                next_slot = this->cursors[stream].next_slot;
+                pending = this->cursors[stream].pending;
+            }
+            if (pending == 0U) continue;
+            const std::uint8_t slot = (std::uint8_t) ((next_slot + CAMERA_CHUNK_COUNT - pending) % CAMERA_CHUNK_COUNT);
+            this->current_descriptor.stream_id = stream;
+            this->current_descriptor.capture_epoch = this->state.status.capture_epoch;
+            this->current_descriptor.sequence = next_sequence - pending;
+            this->current_descriptor.payload_address = (std::uintptr_t) this->chunk_address(stream, slot);
             this->state.round_robin_stream = (std::uint8_t) ((stream + 1U) % TRANSPORT_STREAM_COUNT);
             this->has_current = true;
             TransportHeader fields;
@@ -385,55 +413,50 @@ void TransportService::discard_worker() {
 }
 
 void TransportService::retire_outstanding(std::uint8_t stream) {
-    // Only the service context decrements; the ISR only increments, so a
-    // non-zero load cannot reach zero concurrently before this fetch_sub.
-    if (this->outstanding[stream].load(std::memory_order_acquire) != 0U) {
-        this->outstanding[stream].fetch_sub(1U, std::memory_order_acq_rel);
+    CriticalSection critical(*this->backend);
+    if (this->cursors[stream].pending != 0U) {
+        this->cursors[stream].pending = (std::uint8_t) (this->cursors[stream].pending - 1U);
     }
-    this->state.status.pending_chunks[stream] = this->outstanding[stream].load(std::memory_order_acquire);
+    this->state.status.pending_chunks[stream] = this->cursors[stream].pending;
 }
 
 void TransportService::poll_lifecycle() {
     if (this->capture_state() == CaptureState::STARTING) {
-        if (this->fault_pending.load(std::memory_order_acquire) != 0U) return;
+        if (this->fault_pending) return;
         if (this->backend->capture_status()) {
-            if (this->fault_pending.load(std::memory_order_acquire) != 0U) return;
+            if (this->fault_pending) return;
             this->start_ack_pending = false;
-            std::uint32_t expected = static_cast<std::uint32_t>(CaptureState::STARTING);
-            if (this->lifecycle_state.compare_exchange_strong(expected,
-                                                              static_cast<std::uint32_t>(CaptureState::RUNNING),
-                                                              std::memory_order_acq_rel,
-                                                              std::memory_order_acquire)) {
-                this->state.status.capture_state = CaptureState::RUNNING;
-            }
+            if (this->capture_state() == CaptureState::STARTING) this->publish_capture_state(CaptureState::RUNNING);
             return;
         }
         if (deadline_expired(this->backend->now_us(), this->start_deadline_us))
             PANIC("capture start acknowledgment timeout");
         return;
     }
-    if (this->stop_requested.load(std::memory_order_acquire) == 0U) return;
-    if (this->stop_signal_sent.load(std::memory_order_acquire) == 0U) return;
+    if (!this->stop_requested) return;
+    if (!this->stop_signal_sent) return;
     if (deadline_expired(this->backend->now_us(), this->stop_deadline_us))
         PANIC("capture stop acknowledgment timeout");
     if (this->has_current || this->worker_state != WorkerState::IDLE) return;
-    this->backend->enter_critical();
-    for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
-        ChunkDescriptor discarded;
-        while (this->queues[stream].pop(discarded)) {
+    {
+        CriticalSection critical(*this->backend);
+        for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
+            this->state.status.pending_chunks[stream] = 0U;
+            this->cursors[stream].pending = 0U;
         }
-        this->state.status.pending_chunks[stream] = 0U;
-        this->outstanding[stream].store(0U, std::memory_order_release);
     }
-    this->backend->leave_critical();
     if (this->backend->capture_status()) return;
     const bool faulted = this->capture_state() == CaptureState::FAULT;
-    this->stop_requested.store(0U, std::memory_order_release);
-    this->stop_signal_sent.store(0U, std::memory_order_release);
-    this->backend->enter_critical();
-    this->backend->clear_gpio4_interrupt(GPIO4_CHUNK_MASK);
-    this->chunk_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
-    this->backend->leave_critical();
+    {
+        CriticalSection critical(*this->backend);
+        this->stop_requested = false;
+    }
+    this->stop_signal_sent = false;
+    {
+        CriticalSection critical(*this->backend);
+        this->backend->clear_gpio4_interrupt(GPIO4_CHUNK_MASK);
+        this->chunk_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
+    }
     if (faulted) {
         // Keep FAULT latched after the hardware is idle.  This prevents a
         // failed STOP from producing a normal ACK; only an explicit RESTART
@@ -452,11 +475,11 @@ void TransportService::poll_lifecycle() {
 }
 
 void TransportService::refresh_status_mirrors() {
-    this->state.status.source_overruns = this->source_overruns.load(std::memory_order_acquire);
-    this->state.status.queue_overruns = this->queue_overruns.load(std::memory_order_acquire);
+    this->state.status.source_overruns = this->source_overruns;
+    this->state.status.queue_overruns = this->queue_overruns;
     for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
-        this->state.status.next_sequence[stream] = this->next_sequence[stream].load(std::memory_order_acquire);
-        this->state.status.pending_chunks[stream] = this->outstanding[stream].load(std::memory_order_acquire);
+        this->state.status.next_sequence[stream] = this->cursors[stream].next_sequence;
+        this->state.status.pending_chunks[stream] = this->cursors[stream].pending;
     }
 }
 

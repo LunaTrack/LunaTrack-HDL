@@ -1,11 +1,9 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
-#include "transport/internal/chunk_queue.hpp"
 #include "transport/internal/control_channel.hpp"
 #include "transport/internal/transport_backend.hpp"
 #include "transport/transport_types.hpp"
@@ -34,11 +32,11 @@ private:
     friend class TransportServiceTestAccess;
 
     CaptureState capture_state() const {
-        return static_cast<CaptureState>(this->lifecycle_state.load(std::memory_order_acquire));
+        return this->lifecycle_state;
     }
 
     void publish_capture_state(CaptureState value) {
-        this->lifecycle_state.store(static_cast<std::uint32_t>(value), std::memory_order_release);
+        this->lifecycle_state = value;
         this->state.status.capture_state = value;
     }
 
@@ -58,26 +56,39 @@ private:
     bool                ready_is_asserted() const;
     const std::uint8_t* chunk_address(std::uint8_t stream, std::uint8_t chunk) const;
 
-    internal::TransportBackend*                                    backend = nullptr;
-    TransportState                                                 state {};
-    internal::ControlChannel                                       control_channel {};
-    std::uint8_t                                                   chunk_levels = 0U;
-    std::array<internal::ChunkQueue, TRANSPORT_STREAM_COUNT>       queues {};
-    std::array<std::uint8_t, TRANSPORT_STREAM_COUNT>               next_slot {};
-    std::array<std::atomic<std::uint32_t>, TRANSPORT_STREAM_COUNT> next_sequence {};
-    std::array<std::atomic<std::uint32_t>, TRANSPORT_STREAM_COUNT> outstanding {};
-    std::atomic<std::uint32_t>                                     source_overruns { 0U };
-    std::atomic<std::uint32_t>                                     queue_overruns { 0U };
+    struct StreamCursor {
+        std::uint32_t next_sequence = 0U; // sequence of the next chunk the FPGA completes
+        std::uint8_t  next_slot = 0U;     // SRAM slot of that chunk, modulo CAMERA_CHUNK_COUNT
+        std::uint8_t  pending = 0U;       // chunks owned by the MCU, including the one being sent
+    };
+
+    struct ChunkDescriptor {
+        std::uint8_t   stream_id = 0U;
+        std::uint16_t  capture_epoch = 0U;
+        std::uint32_t  sequence = 0U;
+        std::uintptr_t payload_address = 0U;
+    };
+
+    internal::TransportBackend* backend = nullptr;
+    TransportState              state {};
+    internal::ControlChannel    control_channel {};
+
+    // Shared with GPIO4_isr.  The ISR reads and writes these freely; main-loop
+    // code writes them only inside a CriticalSection.
+    volatile StreamCursor cursors[TRANSPORT_STREAM_COUNT] {};
+    std::uint8_t          chunk_levels = 0U;
+    volatile CaptureState lifecycle_state = CaptureState::STOPPED;
+    volatile bool         stop_requested = false;
+    volatile bool         fault_pending = false;
+    volatile std::uint32_t source_overruns = 0U;
+    volatile std::uint32_t queue_overruns = 0U;
 
     ChunkDescriptor                                  current_descriptor {};
     std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> current_header {};
     WorkerState                                      worker_state = WorkerState::IDLE;
     bool                                             wrdma_started = false;
     bool                                             has_current = false;
-    std::atomic<std::uint32_t>                       lifecycle_state { static_cast<std::uint32_t>(CaptureState::STOPPED) };
-    std::atomic<std::uint32_t>                       stop_requested { 0U };
-    std::atomic<std::uint32_t>                       stop_signal_sent { 0U };
-    std::atomic<std::uint32_t>                       fault_pending { 0U };
+    bool                                             stop_signal_sent = false;
     bool                                             restart_after_stop = false;
     bool                                             start_ack_pending = false;
     std::uint32_t                                    start_deadline_us = 0U;

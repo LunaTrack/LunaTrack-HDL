@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -63,14 +62,6 @@ struct TransportHeader {
     std::uint32_t crc32_ieee = 0U;
 };
 
-struct ChunkDescriptor {
-    std::uint8_t   stream_id = 0U;
-    std::uint8_t   slot = 0U;
-    std::uint16_t  capture_epoch = 0U;
-    std::uint32_t  sequence = 0U;
-    std::uintptr_t payload_address = 0U;
-};
-
 struct TransportStatus {
     std::uint32_t                                     records_sent = 0U;
     std::uint32_t                                     spi_errors = 0U;
@@ -92,8 +83,6 @@ struct TransportState {
     std::array<std::uint8_t, TRANSPORT_STREAM_COUNT> next_chunk {};
     std::uint8_t                                     round_robin_stream = 0U;
 };
-
-static_assert(std::atomic<std::uint32_t>::is_always_lock_free, "transport queue requires lock-free 32-bit atomics");
 
 static_assert(TRANSPORT_HEADER_BYTES == 18U, "v2 wire header size changed");
 static_assert(TRANSPORT_RECORD_BYTES == 1418U, "v2 wire record size changed");
