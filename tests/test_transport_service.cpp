@@ -1,13 +1,12 @@
 #include <array>
 #include <cassert>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstdint>
 #include <deque>
 #include <vector>
 
 #include "assertions/assertion_handler.hpp"
-#include "transport/protocol/cobs_codec.hpp"
 #include "transport/protocol/cobs_codec.hpp"
 #include "transport/protocol/protocol_codec.hpp"
 #include "transport/transport_service.hpp"
