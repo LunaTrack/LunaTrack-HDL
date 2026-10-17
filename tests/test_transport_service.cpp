@@ -19,6 +19,8 @@ using ft::transport::CaptureState;
 using ft::transport::TransportService;
 using ft::transport::internal::TransportBackend;
 
+// Reference IEEE CRC-32 (reflected polynomial 0xEDB88320, initial value and final
+// XOR 0xFFFFFFFF). The fake backend reports this CRC for the metadata bytes only.
 std::uint32_t crc32_ieee(const void* data, std::size_t bytes) {
     const std::uint8_t* source = static_cast<const std::uint8_t*>(data);
     std::uint32_t       crc = 0xFFFFFFFFU;
@@ -36,14 +38,20 @@ std::vector<std::uint8_t> decode_reply(const std::vector<std::uint8_t>& tx) {
     std::size_t length = 0U;
     while (length < tx.size() && tx[length] != 0U) ++length;
     std::array<std::uint8_t, ft::transport::CONTROL_DECODED_MAX> decoded {};
-    std::size_t decoded_bytes = 0U;
+    std::size_t                                                  decoded_bytes = 0U;
     const bool ok = ft::transport::protocol::CobsCodec::decode(tx.data(), length, decoded.data(), decoded.size(), decoded_bytes);
     assert(ok);
     return std::vector<std::uint8_t>(decoded.begin(), decoded.begin() + decoded_bytes);
 }
 
+// Host model of the transport backend. Every hardware signal is a plain field, and
+// the test drives it directly: chunk_event() toggles a GPIO4 chunk bit, advance()
+// moves the clock, and each poll_* call completes its stage one step at a time unless
+// the test has held or failed it. The single-threaded host run never races the ISR,
+// so critical sections are no-ops.
 class FakeBackend final : public TransportBackend {
 public:
+    // Backend interface: GPIO and lifecycle signals.
     void         initialize() override {}
     std::uint8_t gpio4_levels() const override {
         return this->gpio4;
@@ -57,6 +65,8 @@ public:
     bool c5_ready() const override {
         return this->ready;
     }
+    // With auto-acknowledge on, the capture-status level follows CAPTURE_CTRL. Lowering
+    // CAPTURE_CTRL also clears the chunk bits and the overflow flag.
     void set_capture_ctrl(bool enabled) override {
         this->capture_ctrl_level = enabled;
         if (this->auto_acknowledge) this->capture_status_level = enabled;
@@ -67,6 +77,7 @@ public:
     }
     void clear_gpio4_interrupt(std::uint8_t) override {}
 
+    // Backend interface: UART. The RX queue is fed by push_uart(); TX is captured for the test.
     bool uart_receive(std::uint8_t& value) override {
         if (this->rx.empty()) return false;
         value = this->rx.front();
@@ -78,10 +89,14 @@ public:
         this->tx.insert(this->tx.end(), data, data + accepted);
         return accepted;
     }
+
+    // Backend interface: time, controlled by advance().
     std::uint32_t now_us() const override {
         return this->now;
     }
 
+    // Backend interface: CRC stage. The CRC value is ready at once; poll_crc() reports it
+    // on the next call, unless the test holds it or makes it fail.
     void start_crc(const std::uint8_t* metadata,
                    std::size_t         metadata_bytes,
                    const std::uint8_t* payload,
@@ -106,6 +121,9 @@ public:
         this->crc_pending = false;
         return true;
     }
+
+    // Backend interface: SPI WRDMA and WRDONE stages. A WRDMA failure is one-shot: it clears
+    // itself after reporting ERROR, so the retry path can succeed.
     bool start_wrdma(const std::uint8_t*, std::size_t, const std::uint8_t*, std::size_t) override {
         if (this->fail_start_wrdma_enabled) return false;
         this->wrdma_pending = true;
@@ -144,9 +162,12 @@ public:
         this->wrdone_pending = false;
         return true;
     }
+
+    // Backend interface: critical sections. No-ops on the host (see the class comment).
     void enter_critical() override {}
     void leave_critical() override {}
 
+    // Recorded observations of what the service sent to the backend.
     std::uint32_t crc_starts() const {
         return this->crc_start_count;
     }
@@ -160,6 +181,9 @@ public:
         return this->last_payload_address;
     }
 
+    // Test stimulus: GPIO levels, acknowledgments and the clock.
+    // chunk_event() toggles the GPIO4 chunk bit for one stream. The test then calls
+    // on_chunk_interrupt() to deliver the interrupt.
     void chunk_event(std::uint8_t stream) {
         this->gpio4 ^= (std::uint8_t) (1U << (stream + 1U));
     }
@@ -181,6 +205,9 @@ public:
     void set_ready(bool ready) {
         this->ready = ready;
     }
+
+    // Failure-injection knobs. hold_* keeps a stage pending, fail_* makes it report ERROR,
+    // and refuse_cancel_* makes the matching cancel return false.
     void hold_crc(bool hold) {
         this->hold_crc_enabled = hold;
     }
@@ -214,6 +241,8 @@ public:
     void refuse_cancel_wrdone(bool refuse) {
         this->refuse_cancel_wrdone_enabled = refuse;
     }
+
+    // UART stimulus and observation: queue a request frame, cap the TX FIFO, read the reply.
     void push_uart(const std::vector<std::uint8_t>& frame) {
         for (const std::uint8_t byte : frame) this->rx.push_back(byte);
     }
@@ -227,36 +256,46 @@ public:
     }
 
 private:
-    std::uint8_t              gpio4 = 0U;
-    bool                      capture_status_level = false;
-    bool                      capture_ctrl_level = false;
-    bool                      auto_acknowledge = true;
-    bool                      overflow = false;
-    bool                      ready = true;
-    std::uint32_t             now = 0U;
+    // Signal levels driven by the test, and the clock.
+    std::uint8_t  gpio4 = 0U;
+    bool          capture_status_level = false;
+    bool          capture_ctrl_level = false;
+    bool          auto_acknowledge = true;
+    bool          overflow = false;
+    bool          ready = true;
+    std::uint32_t now = 0U;
+
+    // CRC state and the metadata of the most recent record.
     std::uint32_t             crc_value = 0U;
     std::uint32_t             crc_start_count = 0U;
     std::vector<std::uint8_t> last_metadata {};
     std::uintptr_t            last_payload_address = 0U;
     bool                      crc_pending = false;
     bool                      hold_crc_enabled = false;
-    bool                      wrdma_pending = false;
-    bool                      hold_wrdma_enabled = false;
-    bool                      fail_wrdma_enabled = false;
-    bool                      wrdone_pending = false;
-    bool                      fail_crc_poll_enabled = false;
-    bool                      fail_start_wrdma_enabled = false;
-    bool                      fail_start_wrdone_enabled = false;
-    bool                      fail_poll_wrdone_enabled = false;
-    bool                      hold_wrdone_enabled = false;
-    bool                      refuse_cancel_crc_enabled = false;
-    bool                      refuse_cancel_wrdma_enabled = false;
-    bool                      refuse_cancel_wrdone_enabled = false;
+
+    // WRDMA and WRDONE pending flags and their failure-injection flags.
+    bool wrdma_pending = false;
+    bool hold_wrdma_enabled = false;
+    bool fail_wrdma_enabled = false;
+    bool wrdone_pending = false;
+    bool fail_crc_poll_enabled = false;
+    bool fail_start_wrdma_enabled = false;
+    bool fail_start_wrdone_enabled = false;
+    bool fail_poll_wrdone_enabled = false;
+    bool hold_wrdone_enabled = false;
+    bool refuse_cancel_crc_enabled = false;
+    bool refuse_cancel_wrdma_enabled = false;
+    bool refuse_cancel_wrdone_enabled = false;
+
+    // UART queues.
     std::deque<std::uint8_t>  rx {};
     std::vector<std::uint8_t> tx {};
     std::size_t               uart_tx_limit = 1024U;
 };
 
+// Builds one complete control request frame. Decoded layout: version (byte 0), command
+// type (byte 1), transaction ID (bytes 2-3), reserved zero (bytes 4-5), and a CRC-16
+// over bytes 0-5 (bytes 6-7). The result is COBS-encoded and ends with a zero delimiter.
 std::vector<std::uint8_t> make_control_frame(ft::transport::ControlType type, std::uint16_t transaction) {
     std::array<std::uint8_t, ft::transport::CONTROL_DECODED_MAX> decoded {};
     ft::transport::protocol::ProtocolCodec::write_le16(decoded.data() + 2U, transaction);
@@ -265,6 +304,7 @@ std::vector<std::uint8_t> make_control_frame(ft::transport::ControlType type, st
     ft::transport::protocol::ProtocolCodec::write_le16(decoded.data() + 4U, 0U);
     const std::uint16_t crc = ft::transport::protocol::ProtocolCodec::crc16_ccitt(decoded.data(), 6U);
     ft::transport::protocol::ProtocolCodec::write_le16(decoded.data() + 6U, crc);
+
     std::array<std::uint8_t, ft::transport::CONTROL_ENCODED_MAX> encoded {};
     std::size_t                                                  encoded_bytes = 0U;
     const bool                                                   encoded_ok
@@ -275,17 +315,20 @@ std::vector<std::uint8_t> make_control_frame(ft::transport::ControlType type, st
     return result;
 }
 
-
-// Running service with one chunk on stream 0 queued.
+// Test rig: a service that is started and RUNNING with no chunks queued. Each test
+// queues chunks with queue_chunk(), runs the worker with poll(), and checks the
+// counters and lifecycle state with expect().
 struct WorkerRig {
     FakeBackend      backend;
-    TransportService service {backend};
+    TransportService service { backend };
 
     WorkerRig() {
         this->service.initialize();
         assert(this->service.request_start());
         this->service.poll();
     }
+
+    // Raises one chunk interrupt on stream 0, the way the GPIO4 ISR would.
     void queue_chunk() {
         this->backend.chunk_event(0U);
         this->service.on_chunk_interrupt();
@@ -293,6 +336,8 @@ struct WorkerRig {
     void poll(unsigned int count) {
         for (unsigned int index = 0U; index < count; ++index) this->service.poll();
     }
+
+    // Checks the error counters, sent records, stream-0 pending chunks and lifecycle state.
     void expect(std::uint32_t crc,
                 std::uint32_t dma,
                 std::uint32_t spi,
@@ -309,8 +354,11 @@ struct WorkerRig {
     }
 };
 
+// Each block is one worker transition. It fails or holds one hardware stage, then
+// checks the error counter, pending chunks, and lifecycle state that follow.
 void test_worker_transitions() {
-    // CRC poll error.
+    // A CRC poll error faults the epoch and counts one CRC error. With the cancel refused,
+    // the chunk stays owned by the service.
     {
         WorkerRig rig;
         rig.backend.fail_crc_poll(true);
@@ -326,7 +374,9 @@ void test_worker_transitions() {
         rig.poll(2U);
         rig.expect(1U, 0U, 0U, 0U, 1U, CaptureState::FAULT);
     }
-    // READY low after CRC: wait without a timeout, then complete.
+
+    // READY low after CRC: the service waits without a timeout, then completes the record
+    // once READY returns. The ready_low_polls counter tracks the wait.
     {
         WorkerRig rig;
         rig.backend.set_ready(false);
@@ -344,6 +394,7 @@ void test_worker_transitions() {
         assert(rig.service.status().ready_low_polls == 2U);
         rig.expect(0U, 0U, 0U, 1U, 0U, CaptureState::RUNNING);
     }
+
     // start_wrdma failure from the CRC-done path and from the READY wait.
     {
         WorkerRig rig;
@@ -363,7 +414,8 @@ void test_worker_transitions() {
         rig.poll(1U);
         rig.expect(0U, 1U, 0U, 0U, 0U, CaptureState::FAULT);
     }
-    // WRDMA poll error.
+
+    // WRDMA poll error, with and without a refused cancel.
     {
         WorkerRig rig;
         rig.backend.fail_wrdma(true);
@@ -379,7 +431,8 @@ void test_worker_transitions() {
         rig.poll(3U);
         rig.expect(0U, 1U, 0U, 0U, 1U, CaptureState::FAULT);
     }
-    // start_wrdone failure.
+
+    // start_wrdone failure is counted as an SPI error.
     {
         WorkerRig rig;
         rig.backend.fail_start_wrdone(true);
@@ -387,7 +440,8 @@ void test_worker_transitions() {
         rig.poll(3U);
         rig.expect(0U, 0U, 1U, 0U, 0U, CaptureState::FAULT);
     }
-    // WRDONE poll error.
+
+    // WRDONE poll error is counted as an SPI error, with and without a refused cancel.
     {
         WorkerRig rig;
         rig.backend.fail_poll_wrdone(true);
@@ -403,7 +457,9 @@ void test_worker_transitions() {
         rig.poll(4U);
         rig.expect(0U, 0U, 1U, 0U, 1U, CaptureState::FAULT);
     }
-    // Stage timeouts with the cancel accepted and refused.
+
+    // Stage timeouts: a stage held past the 1001 us deadline faults the epoch. The pending
+    // chunk is released only when the cancel is accepted (refuse == 0).
     for (unsigned int refuse = 0U; refuse < 2U; ++refuse) {
         const std::uint32_t pending = refuse != 0U ? 1U : 0U;
         {
@@ -440,6 +496,7 @@ void test_worker_transitions() {
             rig.expect(0U, 0U, 1U, 0U, pending, CaptureState::FAULT);
         }
     }
+
     // Stop while waiting for READY discards the record without an error.
     {
         WorkerRig rig;
@@ -450,6 +507,7 @@ void test_worker_transitions() {
         rig.poll(3U);
         rig.expect(0U, 0U, 0U, 0U, 0U, CaptureState::STOPPED);
     }
+
     // Stop during CRC or the READY wait with a refused cancel faults the epoch.
     {
         WorkerRig rig;
@@ -477,14 +535,17 @@ void test_worker_transitions() {
 
 namespace ft::transport {
 
-// This accessor exists only in the host regression translation unit.  It
-// seeds wrap-boundary state without adding a production register or method.
+// Test-only access to TransportService internals. It exists only in this host
+// regression translation unit and seeds wrap-boundary state without adding a
+// production register or method.
 class TransportServiceTestAccess {
 public:
+    // Sets the next sequence a stream will complete, so a test can start near the 32-bit wrap.
     static void seed_sequence(TransportService& service, std::uint8_t stream, std::uint32_t sequence) {
         service.stream_cursors[stream].next_sequence = sequence;
     }
 
+    // Sets the current capture epoch, so a test can start near the 16-bit wrap.
     static void seed_epoch(TransportService& service, std::uint16_t epoch) {
         service.status_report.capture_epoch = epoch;
     }
@@ -505,6 +566,8 @@ void AssertionHandler::fail(const AssertionInfo& info) {
 
 namespace ft::transport::internal {
 
+// Supplies the production link symbol. The default TransportService constructor reaches
+// this instance; every test in this file passes its own FakeBackend instead.
 TransportBackend& sdk_transport_backend() {
     static FakeBackend backend;
     return backend;
@@ -513,8 +576,10 @@ TransportBackend& sdk_transport_backend() {
 } // namespace ft::transport::internal
 
 int main() {
+    // Worker transitions: each failure and timeout path, one per block above.
     test_worker_transitions();
 
+    // Happy path: START, then one chunk on stream 0 is sent.
     FakeBackend      backend;
     TransportService service(backend);
     service.initialize();
@@ -528,6 +593,7 @@ int main() {
     for (unsigned int index = 0U; index < 4U; ++index) service.poll();
     assert(service.status().records_sent == 1U);
 
+    // Two more chunks, one on stream 1 and one on stream 0, are both sent.
     backend.chunk_event(1U);
     service.on_chunk_interrupt();
     backend.chunk_event(0U);
@@ -535,6 +601,7 @@ int main() {
     for (unsigned int index = 0U; index < 8U; ++index) service.poll();
     assert(service.status().records_sent == 3U);
 
+    // A chunk that arrives while READY is low waits, then is sent once READY returns.
     backend.set_ready(false);
     backend.chunk_event(2U);
     service.on_chunk_interrupt();
@@ -548,11 +615,13 @@ int main() {
     service.poll();
     assert(service.status().records_sent == 4U);
 
+    // RESTART starts a new capture epoch (epoch 2) and resumes running.
     assert(service.request_restart());
     for (unsigned int index = 0U; index < 4U; ++index) service.poll();
     assert(service.status().capture_state == ft::transport::CaptureState::RUNNING);
     assert(service.status().capture_epoch == 2U);
 
+    // STOP leaves no stream-1 chunk pending, even though one was queued before the stop.
     backend.chunk_event(1U);
     service.on_chunk_interrupt();
     assert(service.request_stop());
@@ -580,9 +649,9 @@ int main() {
     assert(crc_stop_service.status().records_sent == 0U);
     assert(crc_stop_service.status().pending_chunks[0] == 0U);
 
-    // State-changing commands are serialized.  A duplicate STOP received
-    // while STOPPING is held until the one transition completes, then the
-    // completed reply is safe to replay with the same transaction ID.
+    // Control commands are serialized. A duplicate STOP received while STOPPING is held
+    // until the one transition completes. After that, a replay of the completed STOP with
+    // the same transaction ID returns the same reply bytes.
     FakeBackend      control_backend;
     TransportService control_service(control_backend);
     control_service.initialize();
@@ -629,12 +698,14 @@ int main() {
     pending_service.poll();
     const std::vector<std::uint8_t> nack_reply = decode_reply(pending_backend.take_uart_tx());
     assert(nack_reply[1] == static_cast<std::uint8_t>(ft::transport::ControlType::NACK));
+    // Once the capture-status acknowledgment is HIGH, the START reply is sent and the
+    // service reaches RUNNING.
     pending_backend.set_capture_status(true);
     pending_service.poll();
     assert(pending_service.status().capture_state == CaptureState::RUNNING);
 
-    // A one-byte TX FIFO never blocks the main loop; repeated polls drain a
-    // complete bounded response without losing the command protocol state.
+    // A one-byte TX FIFO never blocks the main loop. Repeated polls drain a complete
+    // bounded response without losing the command protocol state.
     control_backend.set_uart_tx_limit(1U);
     control_backend.push_uart(make_control_frame(ft::transport::ControlType::STATUS, 12U));
     for (unsigned int poll = 0U; poll < 128U; ++poll) {
@@ -715,6 +786,7 @@ int main() {
     wrap_service.poll();
     ft::transport::TransportServiceTestAccess::seed_sequence(wrap_service, 0U, 0xFFFFFFFFU);
     ft::transport::TransportServiceTestAccess::seed_epoch(wrap_service, 0xFFFFU);
+    // The first record carries sequence 0xFFFFFFFF and the top epoch. The next one wraps to 0.
     wrap_backend.chunk_event(0U);
     wrap_service.on_chunk_interrupt();
     for (unsigned int index = 0U; index < 4U; ++index) wrap_service.poll();
@@ -725,6 +797,7 @@ int main() {
     wrap_service.on_chunk_interrupt();
     for (unsigned int index = 0U; index < 4U; ++index) wrap_service.poll();
     assert(wrap_backend.last_sequence() == 0U);
+    // After a stop and a new start, the epoch wraps from 0xFFFF to 1 and skips zero.
     assert(wrap_service.request_stop());
     wrap_service.poll();
     wrap_service.poll();
@@ -732,6 +805,8 @@ int main() {
     wrap_service.poll();
     assert(wrap_service.status().capture_epoch == 1U);
 
+    // Fifteen chunk interrupts before the worker runs overrun the backlog. The epoch
+    // faults, and a RESTART recovers it.
     FakeBackend      overflow_backend;
     TransportService overflow_service(overflow_backend);
     overflow_service.initialize();
@@ -783,6 +858,7 @@ int main() {
     std::uint32_t slot_seen = 0U;
     std::uint32_t slot_sent = 0U;
     for (unsigned int round = 0U; round < 8U; ++round) {
+        // Hold the CRC stage so three chunks queue up, then release it and drain them.
         slot_backend.hold_crc(true);
         for (unsigned int index = 0U; index < 3U; ++index) {
             slot_backend.chunk_event(2U);
@@ -792,6 +868,8 @@ int main() {
         slot_backend.hold_crc(false);
         slot_sent += 3U;
         for (unsigned int guard = 0U; guard < 100U && slot_service.status().records_sent < slot_sent; ++guard) {
+            // Each new CRC start must carry the next sequence, and its payload must sit in
+            // the stream-2 region at slot (sequence modulo CAMERA_CHUNK_COUNT).
             while (slot_seen < slot_backend.crc_starts()) {
                 assert(slot_backend.crc_starts() == slot_seen + 1U);
                 assert(slot_backend.last_sequence() == slot_seen);
@@ -858,6 +936,7 @@ int main() {
     delayed_service.poll();
     assert(delayed_service.status().capture_state == CaptureState::STOPPED);
     assert(delayed_service.status().records_sent == 0U);
+    // A new START after the stop begins epoch 2 and sends the first record there.
     assert(delayed_service.request_start());
     delayed_backend.chunk_event(0U);
     delayed_service.on_chunk_interrupt();
@@ -870,7 +949,8 @@ int main() {
     delayed_service.poll();
     assert(delayed_service.status().capture_state == CaptureState::RUNNING);
 
-    FakeBackend      uart_ack_backend;
+    // The START reply is withheld until the capture-status acknowledgment arrives.
+    FakeBackend uart_ack_backend;
     uart_ack_backend.set_auto_acknowledge(false);
     TransportService uart_ack_service(uart_ack_backend);
     uart_ack_service.initialize();
@@ -900,6 +980,8 @@ int main() {
     assert(fifo_service.status().source_overruns == 1U);
     assert(fifo_service.status().queue_overruns == 0U);
     assert(!fifo_backend.capture_ctrl());
+    // After RESTART, a new overflow while running counts a second source overrun and
+    // faults the new epoch.
     assert(fifo_service.request_restart());
     fifo_service.poll();
     fifo_service.poll();

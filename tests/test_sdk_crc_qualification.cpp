@@ -14,6 +14,8 @@
 #include "transport/internal/transport_backend.hpp"
 #include "uart.h"
 
+// Peripheral register images for the fake SDK. The production SDK backend writes
+// these through the same SDK calls it uses on hardware.
 CRC_TypeDef  sdk_test_crc0 {};
 DMAC_TypeDef sdk_test_dmac {};
 SPI_TypeDef  sdk_test_spi1 {};
@@ -21,8 +23,19 @@ UART_TypeDef sdk_test_uart1 {};
 
 namespace {
 
+// How the fake DMA completes a transfer. COMPLETE finishes at once. STUCK leaves the
+// channel enabled and ACTIVE until the test calls complete_stuck_dma().
 enum class FakeDmaMode { COMPLETE, STUCK };
 
+// Recorded fake state. The stubs below update these as the production driver calls
+// them, so the checks in main() can see what the driver did, not only the final CRC.
+//   dma_mode, halt_clears_active:    how DMAC1 finishes, and whether a halt clears ACTIVE.
+//   corrupt_dma_bytes:              when set, flips the first byte fed to CRC0. No block below sets it.
+//   dma_addresses, next_dma_address: fake DMA addresses mapped back to host pointers.
+//   dma_config_count, crc_*_count:  how many DMA and CRC register operations ran.
+//   halt_active_clear_with_enable_count: halts that cleared ACTIVE while the channel was still enabled.
+//   last_dma_*:                     the source, byte count and bytes consumed by the last DMAC1 transfer.
+//   gpio_*, spi_phase_bytes:        GPIO direction and level registers, and the byte count per SPI phase.
 FakeDmaMode                                             dma_mode = FakeDmaMode::COMPLETE;
 bool                                                    halt_clears_active = false;
 bool                                                    corrupt_dma_bytes = false;
@@ -41,16 +54,21 @@ std::array<std::uint32_t, GPIO9 + 1U>                   gpio_outputs {};
 std::array<std::uint32_t, GPIO9 + 1U>                   gpio_levels {};
 std::array<std::uint32_t, SPI_PHASE_7 + 1U>             spi_phase_bytes {};
 
+// The enable bit for one DMA channel in the EnabledChannels and IntTCStatus registers.
 std::uint32_t channel_bit(DMAC_ChannelNumTypeDef channel) {
     return 1U << static_cast<std::uint32_t>(channel);
 }
 
+// Sets or clears the ACTIVE bit of one channel's configuration register.
 void set_channel_active(DMAC_ChannelNumTypeDef channel, bool active) {
     const std::uint32_t mask = 1U << DMAC_CHANNEL_ACTIVE_OFFSET;
     if (active) sdk_test_dmac.Channels[channel].Configuration |= mask;
     else sdk_test_dmac.Channels[channel].Configuration &= ~mask;
 }
 
+// Stands in for the DMA engine: copies the source bytes as the transfer reads them, then
+// feeds each byte into CRC0 with CRC_FeedData8, the way the hardware CRC path sees them.
+// With corrupt_dma_bytes set, the first byte is flipped before it reaches the CRC.
 void consume_dma_source() {
     assert(last_dma_source != nullptr);
     assert(last_dma_bytes <= last_dma_consumed.size());
@@ -62,6 +80,8 @@ void consume_dma_source() {
     }
 }
 
+// Finishes a STUCK transfer by hand: consumes the source, disables the channel, clears
+// ACTIVE, and raises the terminal-count status. The test calls this to let the driver proceed.
 void complete_stuck_dma() {
     assert(DMAC_IsEnabledChannel(DMAC_CHANNEL1));
     consume_dma_source();
@@ -70,6 +90,8 @@ void complete_stuck_dma() {
     sdk_test_dmac.IntTCStatus |= channel_bit(DMAC_CHANNEL1);
 }
 
+// Reference IEEE CRC-32 (reflected polynomial 0xEDB88320, initial value and final
+// XOR 0xFFFFFFFF). The CRC0 result must match this over the whole record.
 std::uint32_t crc32_ieee(const void* data, std::size_t bytes) {
     const std::uint8_t* source = static_cast<const std::uint8_t*>(data);
     std::uint32_t       crc = 0xFFFFFFFFU;
@@ -84,6 +106,8 @@ std::uint32_t crc32_ieee(const void* data, std::size_t bytes) {
 
 } // namespace
 
+// Hands out a fake DMA address for a host pointer. The production driver programs DMA
+// with this address, and DMAC_Config maps it back to the pointer.
 std::uint32_t sdk_transport_test_address32(const volatile void* pointer) {
     const std::uint32_t address = next_dma_address++;
     dma_addresses.emplace(address, pointer);
@@ -92,6 +116,8 @@ std::uint32_t sdk_transport_test_address32(const volatile void* pointer) {
 
 extern "C" {
 
+// GPIO stubs. GPIO_SetInput and GPIO_SetOutput record the direction; GPIO_SetHigh and
+// GPIO_SetLow drive the level register; GPIO_GetValue reads it back.
 void SYS_EnableAPBClock(std::uint32_t) {}
 void GPIO_SetInput(std::uint32_t port, std::uint32_t mask) {
     gpio_inputs[port] |= mask;
@@ -112,6 +138,8 @@ std::uint32_t GPIO_GetValue(std::uint32_t port, std::uint32_t mask) {
     return gpio_levels[port] & mask;
 }
 
+// CRC0 stubs. The CR setters update only their own field, the same way the SDK does.
+// CRC_FeedData8 runs the reflected CRC-32 step on the data register, one byte at a time.
 void CRC_SetPolySize(CRC_TypeDef* crc, std::uint32_t value) {
     crc->CR = (crc->CR & ~0x18U) | value;
 }
@@ -147,6 +175,9 @@ std::uint32_t CRC_ReadData32(CRC_TypeDef* crc) {
     return crc->DR;
 }
 
+// DMAC stubs. DMAC_Config records the channel and, for DMAC1, runs the transfer
+// immediately or leaves it STUCK, depending on dma_mode. The other calls read and clear
+// the channel registers the driver polls.
 void DMAC_Init(void) {
     sdk_test_dmac = {};
 }
@@ -172,6 +203,8 @@ void DMAC_Config(DMAC_ChannelNumTypeDef channel,
     sdk_test_dmac.EnabledChannels |= channel_bit(channel);
     if (channel != DMAC_CHANNEL1) return;
 
+    // Only the CRC transfer on DMAC1 is modelled. Its source address must come from
+    // sdk_transport_test_address32, and the transfer completes or sticks per dma_mode.
     const auto source_address = dma_addresses.find(srcAddr);
     assert(source_address != dma_addresses.end());
     last_dma_source = const_cast<const std::uint8_t*>(reinterpret_cast<const volatile std::uint8_t*>(source_address->second));
@@ -203,6 +236,8 @@ void DMAC_ClearChannelIntError(DMAC_ChannelNumTypeDef channel) {
 void DMAC_ClearChannelIntTC(DMAC_ChannelNumTypeDef channel) {
     sdk_test_dmac.IntTCStatus &= ~channel_bit(channel);
 }
+// A halt request on DMAC1 with halt_clears_active set clears ACTIVE, and the stub
+// counts it when the channel is still enabled. The check in main() depends on that count.
 void DMAC_SetConfiguration(DMAC_ChannelNumTypeDef channel, std::uint32_t configuration) {
     const std::uint32_t active = sdk_test_dmac.Channels[channel].Configuration & (1U << DMAC_CHANNEL_ACTIVE_OFFSET);
     sdk_test_dmac.Channels[channel].Configuration = (configuration & ~(1U << DMAC_CHANNEL_ACTIVE_OFFSET)) | active;
@@ -217,6 +252,7 @@ std::uint32_t DMAC_GetConfiguration(DMAC_ChannelNumTypeDef channel) {
     return sdk_test_dmac.Channels[channel].Configuration;
 }
 
+// Interrupt, CSR and clock stubs. mcycle advances by a fixed 100000 cycles on each read.
 void          INT_EnableIRQ(std::uint32_t, std::uint32_t) {}
 void          INT_EnableIntGlobal(void) {}
 void          INT_DisableIntGlobal(void) {}
@@ -235,6 +271,9 @@ std::uint32_t UTIL_McycleToUs(std::uint64_t cycles) {
     return static_cast<std::uint32_t>(cycles / 100U);
 }
 
+// SPI1 stubs. SPI_SetPhaseCtrl records the byte count per phase, and SPI_SetPhaseData
+// records the 32-bit word the driver loads into that phase. The transfer always reports
+// done and error-free.
 void SPI_Init(SPI_TypeDef*, std::uint32_t) {}
 void SPI_SetPhaseCtrl(SPI_TypeDef*, SPI_PhaseNumberTypeDef phase, std::uint32_t, std::uint32_t, std::uint32_t bytes) {
     spi_phase_bytes[phase] = bytes;
@@ -252,6 +291,8 @@ bool SPI_IsError(SPI_TypeDef*) {
 void SPI_Reset(SPI_TypeDef*) {}
 void SPI_DisableDMA(SPI_TypeDef*) {}
 
+// UART stubs. The driver only initializes the UART and polls its status, so receive
+// returns nothing and the TX FIFO always reports full.
 void          UART_Init(UART_TypeDef*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
 std::uint32_t UART_ReceiveCh(UART_TypeDef*, unsigned char*, std::uint32_t) {
     return 0U;
@@ -262,6 +303,9 @@ bool UART_IsTxFifoFull(UART_TypeDef*) {
 
 } // extern "C"
 
+// Qualifies the production CRC and SPI backend against the register stubs above. Each
+// block drives one behavior of the driver and checks the CRC result, the DMA and CRC
+// register activity, or the GPIO and SPI state it left behind.
 int main() {
     using ft::transport::BackendPoll;
     using ft::transport::internal::sdk_transport_backend;
@@ -282,6 +326,8 @@ int main() {
     std::copy(metadata.begin(), metadata.end(), wire_crc_input.begin());
     std::copy(payload.begin(), payload.end(), wire_crc_input.begin() + metadata.size());
 
+    // A normal record CRC: the driver runs two DMA transfers (metadata, then payload),
+    // and the result equals the reference CRC-32 over the metadata followed by the payload.
     std::uint32_t       record_crc = 0U;
     const std::uint32_t before_record = dma_config_count;
     backend.start_crc(metadata.data(), metadata.size(), payload.data(), payload.size());
@@ -290,6 +336,8 @@ int main() {
     assert(record_crc == crc32_ieee(wire_crc_input.data(), wire_crc_input.size()));
     assert(dma_config_count - before_record == 2U);
 
+    // A stuck CRC DMA is halted by cancel_crc. The halt clears ACTIVE while the channel is
+    // still enabled, and the cancel must leave the channel disabled with no source left.
     dma_mode = FakeDmaMode::STUCK;
     halt_clears_active = true;
     const std::uint32_t halt_active_clear_before = halt_active_clear_with_enable_count;
@@ -303,6 +351,8 @@ int main() {
     assert(last_dma_source == nullptr);
     halt_clears_active = false;
 
+    // A STUCK DMA that is still ACTIVE cannot be cancelled: cancel_crc is refused until the
+    // DMA reports idle. Only then does the cancel succeed.
     dma_mode = FakeDmaMode::STUCK;
     const std::uint32_t before_record_dma = dma_config_count;
     backend.start_crc(metadata.data(), metadata.size(), payload.data(), payload.size());
@@ -312,6 +362,9 @@ int main() {
     complete_stuck_dma();
     assert(backend.cancel_crc());
 
+    // GPIO wiring must match the board: the chunk and capture-status pins are inputs,
+    // AHB overflow is an input, and CAPTURE_CTRL is an output. The reads reflect the
+    // level register, and CAPTURE_CTRL drives the pin only as the backend sets it.
     using namespace ft::transport;
     assert(gpio_inputs[GPIO4] == (GPIO4_CHUNK_MASK | GPIO4_CAPTURE_STATUS));
     assert(gpio_inputs[GPIO9] == GPIO9_AHB_OVF);
@@ -326,6 +379,9 @@ int main() {
     backend.set_capture_ctrl(false);
     assert((gpio_levels[GPIO9] & GPIO9_CAPTURE_CTRL) == 0U);
 
+    // SPI WRDMA: the header is sent over SPI1 phases 2 through 6. Phase 6 carries the
+    // remainder bytes that do not fill a 32-bit word, and phase 7 carries the payload.
+    // Every header byte must appear once, in order, in the phase data words.
     std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> header {};
     for (std::size_t index = 0U; index < header.size(); ++index) header[index] = (std::uint8_t) index;
     assert(backend.start_wrdma(header.data(), header.size(), payload.data(), payload.size()));
@@ -339,6 +395,7 @@ int main() {
     assert(transmitted == header.size());
     assert(spi_phase_bytes[SPI_PHASE_6] == header.size() % sizeof(std::uint32_t));
     assert(spi_phase_bytes[SPI_PHASE_7] == payload.size());
+    // Once DMA channel 0 reports idle, poll_wrdma completes.
     set_channel_active(DMAC_CHANNEL0, false);
     assert(backend.poll_wrdma() == BackendPoll::DONE);
 
