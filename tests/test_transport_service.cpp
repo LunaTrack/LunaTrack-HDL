@@ -522,6 +522,86 @@ int main() {
     overflow_service.poll();
     assert(overflow_service.status().capture_state == ft::transport::CaptureState::RUNNING);
 
+    // Fourteen outstanding chunks are accepted; the fifteenth is a queue
+    // overrun that counts once as a source overrun and faults the epoch.
+    FakeBackend      limit_backend;
+    TransportService limit_service(limit_backend);
+    limit_service.initialize();
+    assert(limit_service.request_start());
+    limit_service.poll();
+    limit_backend.hold_crc(true);
+    for (unsigned int index = 0U; index < 14U; ++index) {
+        limit_backend.chunk_event(0U);
+        limit_service.on_gpio4_interrupt();
+    }
+    limit_service.poll();
+    assert(limit_service.status().pending_chunks[0] == 14U);
+    assert(limit_service.status().capture_state == CaptureState::RUNNING);
+    assert(limit_service.status().queue_overruns == 0U);
+    limit_backend.chunk_event(0U);
+    limit_service.on_gpio4_interrupt();
+    limit_service.poll();
+    assert(limit_service.status().queue_overruns == 1U);
+    assert(limit_service.status().source_overruns == 1U);
+    assert(limit_service.status().capture_state == CaptureState::FAULT);
+
+    // Slots wrap modulo the 15 SRAM chunks while a backlog is pending; the
+    // sequence advances by one for every record.
+    FakeBackend      slot_backend;
+    TransportService slot_service(slot_backend);
+    slot_service.initialize();
+    assert(slot_service.request_start());
+    slot_service.poll();
+    std::uint32_t slot_seen = 0U;
+    std::uint32_t slot_sent = 0U;
+    for (unsigned int round = 0U; round < 8U; ++round) {
+        slot_backend.hold_crc(true);
+        for (unsigned int index = 0U; index < 3U; ++index) {
+            slot_backend.chunk_event(2U);
+            slot_service.on_gpio4_interrupt();
+        }
+        slot_service.poll();
+        slot_backend.hold_crc(false);
+        slot_sent += 3U;
+        for (unsigned int guard = 0U; guard < 100U && slot_service.status().records_sent < slot_sent; ++guard) {
+            while (slot_seen < slot_backend.crc_starts()) {
+                assert(slot_backend.crc_starts() == slot_seen + 1U);
+                assert(slot_backend.last_sequence() == slot_seen);
+                assert(slot_backend.last_payload()
+                       == ft::transport::CAMERA_SRAM_BASE + 2U * ft::transport::CAMERA_REGION_BYTES
+                              + (slot_seen % ft::transport::CAMERA_CHUNK_COUNT) * ft::transport::TRANSPORT_CHUNK_BYTES);
+                ++slot_seen;
+            }
+            slot_service.poll();
+        }
+        assert(slot_service.status().records_sent == slot_sent);
+    }
+    assert(slot_service.status().records_sent >= 20U);
+    assert(slot_service.status().capture_state == CaptureState::RUNNING);
+
+    // Sequence wrap with several chunks pending on the same stream.
+    FakeBackend      wrap3_backend;
+    TransportService wrap3_service(wrap3_backend);
+    wrap3_service.initialize();
+    assert(wrap3_service.request_start());
+    wrap3_service.poll();
+    ft::transport::TransportServiceTestAccess::seed_sequence(wrap3_service, 0U, 0xFFFFFFFFU);
+    wrap3_backend.hold_crc(true);
+    for (unsigned int index = 0U; index < 3U; ++index) {
+        wrap3_backend.chunk_event(0U);
+        wrap3_service.on_gpio4_interrupt();
+    }
+    wrap3_service.poll();
+    assert(wrap3_service.status().pending_chunks[0] == 3U);
+    assert(wrap3_backend.last_sequence() == 0xFFFFFFFFU);
+    wrap3_backend.hold_crc(false);
+    for (unsigned int index = 0U; index < 4U; ++index) wrap3_service.poll();
+    assert(wrap3_service.status().records_sent == 1U);
+    assert(wrap3_backend.last_sequence() == 0U);
+    for (unsigned int index = 0U; index < 4U; ++index) wrap3_service.poll();
+    assert(wrap3_service.status().records_sent == 2U);
+    assert(wrap3_backend.last_sequence() == 1U);
+
     // An early camera can complete chunks while the all-camera ACK is LOW.
     // A STOP during arming waits for the HIGH ACK before sending LOW.
     FakeBackend delayed_backend;
