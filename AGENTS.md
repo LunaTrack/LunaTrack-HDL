@@ -32,6 +32,6 @@ recovery.
 
 ## Branch naming and shared policy changes
 
-Use `main` as the integration branch, `feature/` for features, `refactor/` for refactors, `bugfix/` for ordinary bug fixes, and `hotfix/` for urgent fixes. Do not use `codex/` as the default branch prefix in this repository. Create production RTL and shared firmware changes on a dedicated feature branch.
+Use `main` as the integration branch, `feature/` for features, `refactor/` for refactors, `bugfix/` for ordinary bug fixes, `hotfix/` for urgent fixes, and `experimental/` for exploratory redesigns that may be abandoned or later integrated. Do not use `codex/` as the default branch prefix in this repository. Create production RTL and shared firmware changes on a dedicated feature branch.
 
 Make repository-wide policy changes, including updates to these agent instructions, directly on `main` as separate commits, then merge `main` into affected development branches. Preserve feature integration boundaries with `git merge --no-ff`.
