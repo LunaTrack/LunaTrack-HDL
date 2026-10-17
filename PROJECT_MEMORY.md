@@ -17,7 +17,7 @@ newline-conversion problem. Historical results and provenance remain unchanged.
 Archived history lives in [PROJECT_MEMORY_ARCHIVE.md](PROJECT_MEMORY_ARCHIVE.md).
 Open it only to investigate why an old decision was made; it is stale.
 
-## Current checkpoint — 2026-10-15
+## Current checkpoint — 2026-10-18
 
 Current sources of truth: `logic/rtl/*.sv` (constants in `logic/rtl/common.sv`:
 NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
@@ -34,9 +34,18 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
 - All firmware environments link with `linker/sram_fpga_reserved.ld`, which
   keeps the upper 64 KiB of SRAM (`0x20010000`) exclusive to the FPGA writer.
   It was previously named `bench_flash_rodata.ld` and used only by the bench.
-- Check `logic/board.bin.source.json` before flashing: an earlier `board.bin`
-  was promoted from a headless fit, and no production image had been
-  qualified for the redesigned pipeline.
+- The local `logic/board.bin` (untracked, provenance in
+  `logic/board.bin.source.json`) was promoted on 2026-10-17 from batch
+  candidate `seed256_base` of the redesigned pipeline. Its mapping manifest
+  matches the current `logic/rtl/*.sv`. Its `fmax.rpt` reports SYSCLK at
+  169.578 MHz and camera PCLKs at 166.251, 185.736 and 114.051 MHz. Recheck
+  the source record before flashing after any later RTL change.
+- `.vscode/launch.json` is a local, untracked debugger configuration. It holds
+  developer-specific absolute paths and must not be committed.
+- The 2026-10-18 pre-merge audit passed the functional regression with
+  `SKIP_AG32_COMPAT=1`, the MCU host tests, the protocol and quantization
+  tests, `scripts/lint_cpp.sh`, and the debug and release firmware builds. The
+  AG32 SDK-model bench was not run because the SDK model was not installed.
 - Deliberately removed tests (negative-control runner, fit/promote unit tests,
   verilator benchmark) are not to be restored.
 - The default `ft::app::Application` leaves `TransportService` disabled on
@@ -66,6 +75,9 @@ reapplies project-owned cleanup; `map_logic.sh` runs sv2v and AGM/Yosys mapping;
 `fit_batch.sh` is the 36-profile batch; `promote_logic.sh` qualifies and installs
 a candidate (`--validate-only`, `--force`); `regression.sh` is the functional
 regression; `build_and_test.sh` chains prepare, regression, map and batch.
+The full regression needs the SDK `alta_rv32` model through `AGRV_RV32_MODEL`
+or `--alta-rv32-model-path`; `SKIP_AG32_COMPAT=1` runs only a diagnostic
+subset. `--output-dir` must stay under `logic/build`.
 PlatformIO may need permission to write `platforms.lock` under its home; that is
 an environment restriction, not a project failure.
 
