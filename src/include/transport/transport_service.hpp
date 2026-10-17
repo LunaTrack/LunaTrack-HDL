@@ -1,31 +1,43 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
-#include "transport/internal/chunk_queue.hpp"
 #include "transport/internal/control_channel.hpp"
 #include "transport/internal/transport_backend.hpp"
 #include "transport/transport_types.hpp"
 
 namespace ft::transport {
 
+// Owns the capture lifecycle and the record sender for the three camera streams.
+// The main loop drives the service through initialize(), poll(), and the
+// request_*() calls issued by the control channel. The only interrupt context is
+// on_chunk_interrupt(), reached from GPIO4_isr when a camera stream toggles its
+// chunk-done pin. initialize() must be called before poll().
 class TransportService {
 public:
     TransportService();
     explicit TransportService(internal::TransportBackend& backend);
 
-    void                   initialize();
-    void                   poll();
+    // Resets lifecycle and stream state, binds this service to GPIO4_isr, and
+    // initializes the backend hardware. Must be called before poll().
+    void initialize();
+    // Main-loop entry point. Advances fault handling, the lifecycle, the control
+    // channel, and the record sender.
+    void poll();
+    // Latest status snapshot, refreshed on every poll().
     const TransportStatus& status() const;
 
+    // Lifecycle requests from the control channel. Each returns true when the
+    // request is accepted or already satisfied, and false when it is refused in
+    // the current state.
     bool request_start();
     bool request_stop();
     bool request_restart();
 
-    void on_gpio4_interrupt();
+    // Interrupt entry point for GPIO4 chunk toggles. Called only from GPIO4_isr.
+    void on_chunk_interrupt();
 
 private:
     friend class internal::ControlChannel;
@@ -33,56 +45,116 @@ private:
     // has no production implementation or runtime register surface.
     friend class TransportServiceTestAccess;
 
+    // Lifecycle helpers. The lifecycle moves STOPPED -> STARTING -> RUNNING ->
+    // STOPPING -> STOPPED, and FAULT is latched until RESTART.
     CaptureState capture_state() const {
-        return static_cast<CaptureState>(this->lifecycle_state.load(std::memory_order_acquire));
+        return this->lifecycle;
     }
 
-    void publish_capture_state(CaptureState value) {
-        this->lifecycle_state.store(static_cast<std::uint32_t>(value), std::memory_order_release);
-        this->state.status.capture_state = value;
+    // Updates the ISR-visible lifecycle and the status snapshot together.
+    void set_capture_state(CaptureState value) {
+        this->lifecycle = value;
+        this->status_report.capture_state = value;
     }
 
-    enum class WorkerState : std::uint8_t { IDLE = 0U, CRC = 1U, WRDMA = 2U, WRDONE = 3U };
+    void reset_streams_for_new_epoch();
+    void start_capture();
+    void poll_lifecycle();
+    void lower_capture_ctrl();
+    void enter_fault();
 
-    void                begin_new_epoch();
-    void                start_epoch();
-    bool                enqueue_chunk(std::uint8_t stream);
-    void                process_worker();
-    void                complete_worker(bool success);
-    void                discard_worker();
-    void                retire_outstanding(std::uint8_t stream);
-    void                poll_lifecycle();
-    void                send_stop_request();
-    void                request_abort();
-    void                refresh_status_mirrors();
-    bool                ready_is_asserted() const;
+    // Record sender. Sends one record at a time, cycling through the camera
+    // streams. A stage that fails or times out ends the record through fail_stage().
+    //
+    // Stages, in order:
+    enum class SendStage : std::uint8_t {
+        IDLE = 0U,       // No record in flight. The next pending chunk may be started.
+        CRC = 1U,        // CRC0 computes the CRC over the 14 metadata bytes and the payload by DMA.
+        WAIT_READY = 2U, // Waits for the C5 READY pin to assert before writing.
+        WRDMA = 3U,      // SPI quad DMA writes the header and payload to C5.
+        WRDONE = 4U      // The WR_DONE command closes the record.
+    };
+
+    void poll_sender();
+    void start_next_chunk();
+    void try_start_wrdma(std::uint32_t now);
+    bool handle_stage_timeout(std::uint32_t now);
+    void poll_crc_stage(std::uint32_t now);
+    void poll_wait_ready_stage(std::uint32_t now);
+    void poll_wrdma_stage(std::uint32_t now);
+    void poll_wrdone_stage(std::uint32_t now);
+    void release_active_chunk();
+    void finish_record();
+    void fail_record();
+    void fail_stage(bool cancelled);
+
+    // Stream and chunk accounting. Chunks are counted by the ISR as they complete
+    // and released by the sender after each record is finished or abandoned.
+    bool                accept_chunk(std::uint8_t stream);
+    void                retire_pending_chunk(std::uint8_t stream);
     const std::uint8_t* chunk_address(std::uint8_t stream, std::uint8_t chunk) const;
 
-    internal::TransportBackend*                                    backend = nullptr;
-    TransportState                                                 state {};
-    internal::ControlChannel                                       control_channel {};
-    std::uint8_t                                                   chunk_levels = 0U;
-    std::array<internal::ChunkQueue, TRANSPORT_STREAM_COUNT>       queues {};
-    std::array<std::uint8_t, TRANSPORT_STREAM_COUNT>               next_slot {};
-    std::array<std::atomic<std::uint32_t>, TRANSPORT_STREAM_COUNT> next_sequence {};
-    std::array<std::atomic<std::uint32_t>, TRANSPORT_STREAM_COUNT> outstanding {};
-    std::atomic<std::uint32_t>                                     source_overruns { 0U };
-    std::atomic<std::uint32_t>                                     queue_overruns { 0U };
+    // Per-stream cursor shared with the ISR. Tracks where the next completed chunk
+    // lands in the FPGA SRAM ring and how many chunks the MCU still owns.
+    struct StreamCursor {
+        std::uint32_t next_sequence = 0U; // sequence of the next chunk the FPGA completes
+        std::uint8_t  next_slot = 0U;     // SRAM slot of that chunk, modulo CAMERA_CHUNK_COUNT
+        std::uint8_t  pending = 0U;       // chunks owned by the MCU, including the one being sent
+    };
 
-    ChunkDescriptor                                  current_descriptor {};
-    std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> current_header {};
-    WorkerState                                      worker_state = WorkerState::IDLE;
-    bool                                             wrdma_started = false;
-    bool                                             has_current = false;
-    std::atomic<std::uint32_t>                       lifecycle_state { static_cast<std::uint32_t>(CaptureState::STOPPED) };
-    std::atomic<std::uint32_t>                       stop_requested { 0U };
-    std::atomic<std::uint32_t>                       stop_signal_sent { 0U };
-    std::atomic<std::uint32_t>                       fault_pending { 0U };
-    bool                                             restart_after_stop = false;
-    bool                                             start_ack_pending = false;
-    std::uint32_t                                    start_deadline_us = 0U;
-    std::uint32_t                                    worker_deadline_us = 0U;
-    std::uint32_t                                    stop_deadline_us = 0U;
+    // Identity and SRAM location of the chunk currently being sent. The fields
+    // match the record header, plus the payload address for the DMA.
+    struct ChunkDescriptor {
+        std::uint8_t   stream_id = 0U;
+        std::uint16_t  capture_epoch = 0U;
+        std::uint32_t  sequence = 0U;
+        std::uintptr_t payload_address = 0U;
+    };
+
+    // Status snapshot refresh.
+    void update_status_report();
+
+    // Lifecycle and sender flags, used only by the main loop.
+    bool capture_ctrl_lowered = false;
+    bool restart_after_stop = false;
+    bool start_ack_pending = false;
+
+    // Record sender state, used only by the main loop.
+    ChunkDescriptor                                  active_chunk {};
+    std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> active_header {};
+    SendStage                                        send_stage = SendStage::IDLE;
+
+    // Timing deadlines, as microsecond timestamps from TransportBackend::now_us().
+    // Each is compared with deadline_expired() so that counter wrap is handled.
+    std::uint32_t start_deadline_us = 0U; // START acknowledgment, bounded by START_TIMEOUT_US
+    std::uint32_t stage_deadline_us = 0U; // current sender stage, bounded by WORKER_TIMEOUT_US
+    std::uint32_t stop_deadline_us = 0U;  // STOP drain and status drop, bounded by STOP_TIMEOUT_US
+
+    // State shared with GPIO4_isr.  The ISR reads and writes these freely; main-loop
+    // code writes them only inside a CriticalSection.
+    //
+    // The ISR is never preempted by main-loop code, but main-loop code can be
+    // preempted by the ISR at any point, so every main-loop read-modify-write of a
+    // field below must be inside a CriticalSection. The one exception is initialize(),
+    // which writes these before the GPIO4 interrupt is enabled.
+    //
+    // The ISR (on_chunk_interrupt() and accept_chunk()) reads lifecycle,
+    // stop_requested, and fault_pending. It writes chunk_toggle_levels,
+    // stream_cursors, fault_pending, stop_requested, source_overruns, and
+    // queue_overruns.
+    volatile StreamCursor  stream_cursors[TRANSPORT_STREAM_COUNT] {};
+    std::uint8_t           chunk_toggle_levels = 0U;
+    volatile CaptureState  lifecycle = CaptureState::STOPPED;
+    volatile bool          stop_requested = false;
+    volatile bool          fault_pending = false;
+    volatile std::uint32_t source_overruns = 0U;
+    volatile std::uint32_t queue_overruns = 0U;
+
+    // Collaborators and the published status snapshot, owned by the main loop.
+    internal::TransportBackend* backend = nullptr;
+    TransportStatus             status_report {};
+    std::uint8_t                next_stream_to_send = 0U;
+    internal::ControlChannel    control_channel {};
 };
 
 } // namespace ft::transport

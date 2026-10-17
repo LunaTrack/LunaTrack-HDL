@@ -3,7 +3,7 @@
 #include <cstdint>
 
 struct SPI_TypeDef {
-    std::uint32_t PHASE_DATA[8]{};
+    std::uint32_t PHASE_DATA[8] {};
 };
 extern SPI_TypeDef sdk_test_spi1;
 #define SPI1 (&sdk_test_spi1)
@@ -31,24 +31,13 @@ constexpr std::uint32_t SPI_INTERRUPT_OFF = 0U;
 
 extern "C" {
 void SPI_Init(SPI_TypeDef* spi, std::uint32_t config);
-void SPI_SetPhaseCtrl(
-    SPI_TypeDef* spi,
-    SPI_PhaseNumberTypeDef phase,
-    std::uint32_t action,
-    std::uint32_t mode,
-    std::uint32_t count
-);
-void SPI_SetPhaseData(
-    SPI_TypeDef* spi,
-    SPI_PhaseNumberTypeDef phase,
-    std::uint32_t value
-);
-void SPI_Start(
-    SPI_TypeDef* spi,
-    std::uint32_t phase_count,
-    std::uint32_t dma,
-    std::uint32_t interrupt
-);
+void SPI_SetPhaseCtrl(SPI_TypeDef*           spi,
+                      SPI_PhaseNumberTypeDef phase,
+                      std::uint32_t          action,
+                      std::uint32_t          mode,
+                      std::uint32_t          count);
+void SPI_SetPhaseData(SPI_TypeDef* spi, SPI_PhaseNumberTypeDef phase, std::uint32_t value);
+void SPI_Start(SPI_TypeDef* spi, std::uint32_t phase_count, std::uint32_t dma, std::uint32_t interrupt);
 bool SPI_IsDone(SPI_TypeDef* spi);
 bool SPI_IsError(SPI_TypeDef* spi);
 void SPI_Reset(SPI_TypeDef* spi);

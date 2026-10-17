@@ -13,17 +13,13 @@ constexpr std::uint32_t GPIO_INTMODE_BOTHEDGE = 3U;
 constexpr std::uint32_t GPIO4_IRQn = 4U;
 
 extern "C" {
-void SYS_EnableAPBClock(std::uint32_t mask);
-void GPIO_SetInput(std::uint32_t port, std::uint32_t mask);
-void GPIO_SetOutput(std::uint32_t port, std::uint32_t mask);
-void GPIO_SetLow(std::uint32_t port, std::uint32_t mask);
-void GPIO_SetHigh(std::uint32_t port, std::uint32_t mask);
-void GPIO_IntConfig(
-    std::uint32_t port,
-    std::uint32_t mask,
-    std::uint32_t mode
-);
-void GPIO_ClearInt(std::uint32_t port, std::uint32_t mask);
-void GPIO_EnableInt(std::uint32_t port, std::uint32_t mask);
+void          SYS_EnableAPBClock(std::uint32_t mask);
+void          GPIO_SetInput(std::uint32_t port, std::uint32_t mask);
+void          GPIO_SetOutput(std::uint32_t port, std::uint32_t mask);
+void          GPIO_SetLow(std::uint32_t port, std::uint32_t mask);
+void          GPIO_SetHigh(std::uint32_t port, std::uint32_t mask);
+void          GPIO_IntConfig(std::uint32_t port, std::uint32_t mask, std::uint32_t mode);
+void          GPIO_ClearInt(std::uint32_t port, std::uint32_t mask);
+void          GPIO_EnableInt(std::uint32_t port, std::uint32_t mask);
 std::uint32_t GPIO_GetValue(std::uint32_t port, std::uint32_t mask);
 }
