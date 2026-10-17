@@ -407,8 +407,10 @@ void TransportService::start_next_chunk() {
         fields.sequence = this->active_chunk.sequence;
         fields.payload_bytes = TRANSPORT_CHUNK_BYTES;
         protocol::ProtocolCodec::build_metadata(this->active_header, fields);
-        this->backend->start_crc(
-            this->active_header.data(), TRANSPORT_METADATA_BYTES, this->active_chunk.payload, TRANSPORT_CHUNK_BYTES);
+        this->backend->start_crc(this->active_header.data(),
+                                 TRANSPORT_METADATA_BYTES,
+                                 this->active_chunk.payload,
+                                 TRANSPORT_CHUNK_BYTES);
         this->send_stage = SendStage::CRC;
         this->stage_deadline_us = this->backend->now_us() + WORKER_TIMEOUT_US;
         return;
@@ -418,8 +420,10 @@ void TransportService::start_next_chunk() {
 void TransportService::try_start_wrdma(std::uint32_t now) {
     // Start the SPI quad write of the header and payload. A refused start is a DMA
     // error and ends the record.
-    if (!this->backend->start_wrdma(
-            this->active_header.data(), this->active_header.size(), this->active_chunk.payload, TRANSPORT_CHUNK_BYTES)) {
+    if (!this->backend->start_wrdma(this->active_header.data(),
+                                    this->active_header.size(),
+                                    this->active_chunk.payload,
+                                    TRANSPORT_CHUNK_BYTES)) {
         ++this->status_report.dma_errors;
         this->fail_record();
         return;

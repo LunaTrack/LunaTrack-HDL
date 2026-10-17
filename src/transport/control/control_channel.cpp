@@ -99,8 +99,11 @@ void ControlChannel::poll(TransportService& service) {
             if (this->rx_frame_bytes != 0U) {
                 // COBS-decode the collected bytes. A decode failure is a format error.
                 std::size_t decoded_bytes = 0U;
-                if (!protocol::CobsCodec::decode(
-                        this->rx_frame.data(), this->rx_frame_bytes, decoded.data(), decoded.size(), decoded_bytes)) {
+                if (!protocol::CobsCodec::decode(this->rx_frame.data(),
+                                                 this->rx_frame_bytes,
+                                                 decoded.data(),
+                                                 decoded.size(),
+                                                 decoded_bytes)) {
                     ++service.status_report.control_format_errors;
                 } else {
                     this->handle_frame(service, decoded.data(), decoded_bytes);
@@ -244,8 +247,10 @@ void ControlChannel::handle_frame(TransportService& service, const std::uint8_t*
     // Retransmission of the last answered command: replay the cached reply
     // without running the command again.
     if (frame[1] == this->last_reply.request_type && transaction == this->last_reply.transaction) {
-        this->send_reply(
-            this->last_reply.reply_type, transaction, this->last_reply.payload.data(), this->last_reply.payload_bytes);
+        this->send_reply(this->last_reply.reply_type,
+                         transaction,
+                         this->last_reply.payload.data(),
+                         this->last_reply.payload_bytes);
         return;
     }
 

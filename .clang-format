@@ -25,6 +25,7 @@ ColumnLimit: 130
 PenaltyExcessCharacter: 1000000
 BinPackArguments: false
 BinPackParameters: OnePerLine
+AllowAllArgumentsOnNextLine: false
 AllowAllParametersOfDeclarationOnNextLine: false
 BreakAfterReturnType: Automatic
 PenaltyReturnTypeOnItsOwnLine: 1000000

@@ -223,8 +223,11 @@ public:
             for (std::size_t index = 0U; index < bytes; ++index) {
                 phase_data |= (std::uint32_t) header[offset + index] << (index * 8U);
             }
-            SPI_SetPhaseCtrl(
-                SPI1, (SPI_PhaseNumberTypeDef) phase, SPI_PHASE_ACTION_TX, SPI_PHASE_MODE_QUAD, (std::uint32_t) bytes);
+            SPI_SetPhaseCtrl(SPI1,
+                             (SPI_PhaseNumberTypeDef) phase,
+                             SPI_PHASE_ACTION_TX,
+                             SPI_PHASE_MODE_QUAD,
+                             (std::uint32_t) bytes);
             SPI_SetPhaseData(SPI1, (SPI_PhaseNumberTypeDef) phase, phase_data);
         }
 

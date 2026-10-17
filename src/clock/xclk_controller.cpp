@@ -137,8 +137,10 @@ XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
         // current PLL configuration and decode that divider first.
         FCB_ReadPLLConfig(&pll);
 
-        if (!decode_divider(
-                (std::uint8_t) pll.CLKOUT0_HIGH, (std::uint8_t) pll.CLKOUT0_LOW, pll.CLKOUT0_BYPASS != 0U, sysclk_divider)) {
+        if (!decode_divider((std::uint8_t) pll.CLKOUT0_HIGH,
+                            (std::uint8_t) pll.CLKOUT0_LOW,
+                            pll.CLKOUT0_BYPASS != 0U,
+                            sysclk_divider)) {
             return XclkStatus::PLL_CONFIG_INVALID;
         }
 
