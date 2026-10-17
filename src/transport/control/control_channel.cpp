@@ -16,11 +16,11 @@ bool is_capture_command(std::uint8_t type) {
 } // namespace
 
 void ControlChannel::reset(TransportBackend& backend) {
-    this->encoded_receive.fill(0U);
-    this->pending_tx.fill(0U);
-    this->encoded_receive_bytes = 0U;
-    this->pending_tx_bytes = 0U;
-    this->pending_tx_offset = 0U;
+    this->rx_frame.fill(0U);
+    this->tx_frame.fill(0U);
+    this->rx_frame_bytes = 0U;
+    this->tx_frame_bytes = 0U;
+    this->tx_frame_offset = 0U;
     this->last_reply = ReplyCache {};
     this->deferred = DeferredReply {};
     this->backend = &backend;
@@ -31,7 +31,7 @@ bool ControlChannel::send_reply(ControlType         type,
                                 const std::uint8_t* payload,
                                 std::uint16_t       payload_bytes) {
     if (payload_bytes > CONTROL_MAX_PAYLOAD) return false;
-    if (this->pending_tx_bytes != 0U) return false;
+    if (this->tx_frame_bytes != 0U) return false;
 
     std::array<std::uint8_t, CONTROL_DECODED_MAX> decoded {};
     const std::size_t                             decoded_bytes = CONTROL_MIN_DECODED_BYTES + payload_bytes;
@@ -45,16 +45,16 @@ bool ControlChannel::send_reply(ControlType         type,
     const std::uint16_t crc = protocol::ProtocolCodec::crc16_ccitt(decoded.data(), 6U + payload_bytes);
     protocol::ProtocolCodec::write_le16(decoded.data() + 6U + payload_bytes, crc);
     std::size_t encoded_bytes = 0U;
-    if (!protocol::CobsCodec::encode(decoded.data(), decoded_bytes, this->pending_tx.data(), CONTROL_ENCODED_MAX, encoded_bytes)) return false;
-    this->pending_tx[encoded_bytes] = 0U;
-    this->pending_tx_bytes = (std::uint8_t) (encoded_bytes + 1U);
-    this->pending_tx_offset = 0U;
-    this->flush_tx();
+    if (!protocol::CobsCodec::encode(decoded.data(), decoded_bytes, this->tx_frame.data(), CONTROL_ENCODED_MAX, encoded_bytes)) return false;
+    this->tx_frame[encoded_bytes] = 0U;
+    this->tx_frame_bytes = (std::uint8_t) (encoded_bytes + 1U);
+    this->tx_frame_offset = 0U;
+    this->flush_tx_frame();
     return true;
 }
 
 void ControlChannel::poll(TransportService& service) {
-    this->flush_tx();
+    this->flush_tx_frame();
     std::uint8_t                                  byte = 0U;
     std::array<std::uint8_t, CONTROL_DECODED_MAX> decoded {};
     for (std::size_t count = 0U; count < 64U; ++count) {
@@ -62,13 +62,13 @@ void ControlChannel::poll(TransportService& service) {
         // accepting another command.  The UART backend may have no FIFO
         // space this iteration; consuming a command in that case would make
         // its response unrepeatable.
-        if (this->pending_tx_bytes != 0U) break;
+        if (this->tx_frame_bytes != 0U) break;
         if (!this->backend->uart_receive(byte)) break;
         if (byte == 0U) {
-            if (this->encoded_receive_bytes != 0U) {
+            if (this->rx_frame_bytes != 0U) {
                 std::size_t decoded_bytes = 0U;
-                if (!protocol::CobsCodec::decode(this->encoded_receive.data(),
-                                                 this->encoded_receive_bytes,
+                if (!protocol::CobsCodec::decode(this->rx_frame.data(),
+                                                 this->rx_frame_bytes,
                                                  decoded.data(),
                                                  decoded.size(),
                                                  decoded_bytes)) {
@@ -77,42 +77,42 @@ void ControlChannel::poll(TransportService& service) {
                     this->handle_frame(service, decoded.data(), decoded_bytes);
                 }
             }
-            this->encoded_receive_bytes = 0U;
-        } else if (this->encoded_receive_bytes < this->encoded_receive.size()) {
-            this->encoded_receive[this->encoded_receive_bytes++] = byte;
+            this->rx_frame_bytes = 0U;
+        } else if (this->rx_frame_bytes < this->rx_frame.size()) {
+            this->rx_frame[this->rx_frame_bytes++] = byte;
         } else {
             ++service.status_report.control_format_errors;
-            this->encoded_receive_bytes = 0U;
+            this->rx_frame_bytes = 0U;
         }
     }
-    this->flush_tx();
+    this->flush_tx_frame();
 }
 
-void ControlChannel::flush_tx() {
-    if (this->backend == nullptr || this->pending_tx_offset >= this->pending_tx_bytes) {
+void ControlChannel::flush_tx_frame() {
+    if (this->backend == nullptr || this->tx_frame_offset >= this->tx_frame_bytes) {
         return;
     }
-    const std::size_t sent = this->backend->uart_send(this->pending_tx.data() + this->pending_tx_offset,
-                                                      this->pending_tx_bytes - this->pending_tx_offset);
-    const std::size_t remaining = this->pending_tx_bytes - this->pending_tx_offset;
-    this->pending_tx_offset = (std::uint8_t) (this->pending_tx_offset + (sent > remaining ? remaining : sent));
-    if (this->pending_tx_offset >= this->pending_tx_bytes) {
-        this->pending_tx_bytes = 0U;
-        this->pending_tx_offset = 0U;
+    const std::size_t sent = this->backend->uart_send(this->tx_frame.data() + this->tx_frame_offset,
+                                                      this->tx_frame_bytes - this->tx_frame_offset);
+    const std::size_t remaining = this->tx_frame_bytes - this->tx_frame_offset;
+    this->tx_frame_offset = (std::uint8_t) (this->tx_frame_offset + (sent > remaining ? remaining : sent));
+    if (this->tx_frame_offset >= this->tx_frame_bytes) {
+        this->tx_frame_bytes = 0U;
+        this->tx_frame_offset = 0U;
     }
 }
 
-void ControlChannel::flush_pending(TransportService& service) {
-    this->flush_tx();
+void ControlChannel::send_deferred_reply(TransportService& service) {
+    this->flush_tx_frame();
     if (!this->deferred.active) return;
     const CaptureState capture_state = service.capture_state();
     const bool         started = this->deferred.request_type == (std::uint8_t) ControlType::START_CAPTURE
                                  || this->deferred.request_type == (std::uint8_t) ControlType::RESTART_CAPTURE;
     const bool         stopped = this->deferred.request_type == (std::uint8_t) ControlType::STOP_CAPTURE;
     if (capture_state == CaptureState::FAULT) {
-        if (this->pending_tx_bytes != 0U) return;
+        if (this->tx_frame_bytes != 0U) return;
         if (!this->send_reply(ControlType::NACK, this->deferred.transaction, nullptr, 0U)) return;
-        this->remember_reply(this->deferred.request_type, this->deferred.transaction, ControlType::NACK, nullptr, 0U);
+        this->cache_reply(this->deferred.request_type, this->deferred.transaction, ControlType::NACK, nullptr, 0U);
         this->deferred.active = false;
         return;
     }
@@ -127,12 +127,12 @@ void ControlChannel::flush_pending(TransportService& service) {
         reply_bytes = 2U;
     }
     if (!this->send_reply(reply_type, this->deferred.transaction, reply.data(), reply_bytes)) return;
-    this->remember_reply(this->deferred.request_type, this->deferred.transaction, reply_type, reply.data(), reply_bytes);
+    this->cache_reply(this->deferred.request_type, this->deferred.transaction, reply_type, reply.data(), reply_bytes);
     this->deferred.active = false;
-    this->flush_tx();
+    this->flush_tx_frame();
 }
 
-void ControlChannel::remember_reply(std::uint8_t        request_type,
+void ControlChannel::cache_reply(std::uint8_t        request_type,
                                     std::uint16_t       transaction,
                                     ControlType         reply_type,
                                     const std::uint8_t* payload,
@@ -223,7 +223,7 @@ void ControlChannel::handle_frame(TransportService& service, const std::uint8_t*
         return;
     }
     if (this->send_reply(reply_type, transaction, reply.data(), reply_bytes)) {
-        this->remember_reply(frame[1], transaction, reply_type, reply.data(), reply_bytes);
+        this->cache_reply(frame[1], transaction, reply_type, reply.data(), reply_bytes);
     }
 }
 

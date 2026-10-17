@@ -23,7 +23,7 @@ public:
     bool request_stop();
     bool request_restart();
 
-    void on_gpio4_interrupt();
+    void on_chunk_interrupt();
 
 private:
     friend class internal::ControlChannel;
@@ -32,20 +32,20 @@ private:
     friend class TransportServiceTestAccess;
 
     CaptureState capture_state() const {
-        return this->lifecycle_state;
+        return this->lifecycle;
     }
 
-    void publish_capture_state(CaptureState value) {
-        this->lifecycle_state = value;
+    void set_capture_state(CaptureState value) {
+        this->lifecycle = value;
         this->status_report.capture_state = value;
     }
 
-    enum class WorkerState : std::uint8_t { IDLE = 0U, CRC = 1U, WAIT_READY = 2U, WRDMA = 3U, WRDONE = 4U };
+    enum class SendStage : std::uint8_t { IDLE = 0U, CRC = 1U, WAIT_READY = 2U, WRDMA = 3U, WRDONE = 4U };
 
-    void                begin_new_epoch();
-    void                start_epoch();
-    bool                enqueue_chunk(std::uint8_t stream);
-    void                process_worker();
+    void                reset_streams_for_new_epoch();
+    void                start_capture();
+    bool                accept_chunk(std::uint8_t stream);
+    void                poll_sender();
     void                start_next_chunk();
     void                try_start_wrdma(std::uint32_t now);
     bool                handle_stage_timeout(std::uint32_t now);
@@ -57,11 +57,11 @@ private:
     void                finish_record();
     void                fail_record();
     void                fail_stage(bool cancelled);
-    void                retire_outstanding(std::uint8_t stream);
+    void                retire_pending_chunk(std::uint8_t stream);
     void                poll_lifecycle();
-    void                send_stop_request();
-    void                request_abort();
-    void                refresh_status_mirrors();
+    void                lower_capture_ctrl();
+    void                enter_fault();
+    void                update_status_report();
     const std::uint8_t* chunk_address(std::uint8_t stream, std::uint8_t chunk) const;
 
     struct StreamCursor {
@@ -84,22 +84,22 @@ private:
 
     // Shared with GPIO4_isr.  The ISR reads and writes these freely; main-loop
     // code writes them only inside a CriticalSection.
-    volatile StreamCursor cursors[TRANSPORT_STREAM_COUNT] {};
-    std::uint8_t          chunk_levels = 0U;
-    volatile CaptureState lifecycle_state = CaptureState::STOPPED;
+    volatile StreamCursor stream_cursors[TRANSPORT_STREAM_COUNT] {};
+    std::uint8_t          chunk_toggle_levels = 0U;
+    volatile CaptureState lifecycle = CaptureState::STOPPED;
     volatile bool         stop_requested = false;
     volatile bool         fault_pending = false;
     volatile std::uint32_t source_overruns = 0U;
     volatile std::uint32_t queue_overruns = 0U;
 
-    ChunkDescriptor                                  current_descriptor {};
-    std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> current_header {};
-    WorkerState                                      worker_state = WorkerState::IDLE;
-    bool                                             stop_signal_sent = false;
+    ChunkDescriptor                                  active_chunk {};
+    std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> active_header {};
+    SendStage                                      send_stage = SendStage::IDLE;
+    bool                                             capture_ctrl_lowered = false;
     bool                                             restart_after_stop = false;
     bool                                             start_ack_pending = false;
     std::uint32_t                                    start_deadline_us = 0U;
-    std::uint32_t                                    worker_deadline_us = 0U;
+    std::uint32_t                                    stage_deadline_us = 0U;
     std::uint32_t                                    stop_deadline_us = 0U;
 };
 

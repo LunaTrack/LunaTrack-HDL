@@ -37,28 +37,28 @@ void TransportService::initialize() {
     this->status_report = TransportStatus {};
     this->next_stream_to_send = 0U;
     this->status_report.capture_state = CaptureState::STOPPED;
-    this->lifecycle_state = CaptureState::STOPPED;
+    this->lifecycle = CaptureState::STOPPED;
     this->stop_requested = false;
-    this->stop_signal_sent = false;
+    this->capture_ctrl_lowered = false;
     this->fault_pending = false;
     this->source_overruns = 0U;
     this->queue_overruns = 0U;
     this->restart_after_stop = false;
     this->start_ack_pending = false;
-    this->worker_state = WorkerState::IDLE;
+    this->send_stage = SendStage::IDLE;
     for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
-        this->cursors[stream].next_sequence = 0U;
-        this->cursors[stream].next_slot = 0U;
-        this->cursors[stream].pending = 0U;
+        this->stream_cursors[stream].next_sequence = 0U;
+        this->stream_cursors[stream].next_slot = 0U;
+        this->stream_cursors[stream].pending = 0U;
     }
     this->control_channel.reset(*this->backend);
-    this->chunk_levels = 0U;
+    this->chunk_toggle_levels = 0U;
     // Bind before enabling the GPIO interrupt in the backend.  A pending
     // edge during peripheral setup must target this service, never a stale
     // instance (or a null pointer).
     active_service = this;
     this->backend->initialize();
-    this->chunk_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
+    this->chunk_toggle_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
     this->backend->set_capture_ctrl(false);
 }
 
@@ -80,17 +80,17 @@ void TransportService::poll() {
             this->fault_pending = false;
         }
         if (abort_requested) {
-            this->request_abort();
+            this->enter_fault();
         }
     }
-    if (this->stop_requested && !this->stop_signal_sent) {
-        this->send_stop_request();
+    if (this->stop_requested && !this->capture_ctrl_lowered) {
+        this->lower_capture_ctrl();
     }
-    this->refresh_status_mirrors();
+    this->update_status_report();
     this->control_channel.poll(*this);
     this->poll_lifecycle();
-    this->process_worker();
-    this->control_channel.flush_pending(*this);
+    this->poll_sender();
+    this->control_channel.send_deferred_reply(*this);
 }
 
 const TransportStatus& TransportService::status() const {
@@ -101,10 +101,10 @@ bool TransportService::request_start() {
     if (this->capture_state() == CaptureState::FAULT) return false;
     if (this->capture_state() == CaptureState::RUNNING || this->capture_state() == CaptureState::STARTING) return true;
     if (this->capture_state() != CaptureState::STOPPED || this->stop_requested
-        || this->worker_state != WorkerState::IDLE || this->backend->capture_status())
+        || this->send_stage != SendStage::IDLE || this->backend->capture_status())
         return false;
 
-    this->start_epoch();
+    this->start_capture();
     return true;
 }
 
@@ -116,8 +116,8 @@ bool TransportService::request_stop() {
         CriticalSection critical(*this->backend);
         this->stop_requested = true;
     }
-    if (this->capture_state() != CaptureState::FAULT) this->publish_capture_state(CaptureState::STOPPING);
-    this->send_stop_request();
+    if (this->capture_state() != CaptureState::FAULT) this->set_capture_state(CaptureState::STOPPING);
+    this->lower_capture_ctrl();
     return true;
 }
 
@@ -129,7 +129,7 @@ bool TransportService::request_restart() {
             this->stop_requested = true;
         }
         this->stop_deadline_us = this->backend->now_us() + STOP_TIMEOUT_US;
-        this->send_stop_request();
+        this->lower_capture_ctrl();
         return true;
     }
     if (this->capture_state() == CaptureState::STOPPED) {
@@ -139,11 +139,11 @@ bool TransportService::request_restart() {
     return this->request_stop();
 }
 
-void TransportService::on_gpio4_interrupt() {
+void TransportService::on_chunk_interrupt() {
     this->backend->clear_gpio4_interrupt(GPIO4_CHUNK_MASK);
     const std::uint8_t levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
-    const std::uint8_t changed = levels ^ this->chunk_levels;
-    this->chunk_levels = levels;
+    const std::uint8_t changed = levels ^ this->chunk_toggle_levels;
+    this->chunk_toggle_levels = levels;
 
     if (this->capture_state() != CaptureState::STARTING && this->capture_state() != CaptureState::RUNNING) return;
     if (this->stop_requested) return;
@@ -158,41 +158,41 @@ void TransportService::on_gpio4_interrupt() {
     for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
         const std::uint8_t bit = (std::uint8_t) (1U << (stream + 1U));
         if ((changed & bit) == 0U) continue;
-        this->enqueue_chunk(stream);
+        this->accept_chunk(stream);
     }
 }
 
-void TransportService::begin_new_epoch() {
+void TransportService::reset_streams_for_new_epoch() {
     ++this->status_report.capture_epoch;
     if (this->status_report.capture_epoch == 0U) ++this->status_report.capture_epoch;
     {
         CriticalSection critical(*this->backend);
         for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
-            this->cursors[stream].next_sequence = 0U;
+            this->stream_cursors[stream].next_sequence = 0U;
             this->status_report.pending_chunks[stream] = 0U;
-            this->cursors[stream].next_slot = 0U;
-            this->cursors[stream].pending = 0U;
+            this->stream_cursors[stream].next_slot = 0U;
+            this->stream_cursors[stream].pending = 0U;
         }
     }
     this->next_stream_to_send = 0U;
-    this->chunk_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
+    this->chunk_toggle_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
 }
 
-void TransportService::start_epoch() {
+void TransportService::start_capture() {
     CriticalSection critical(*this->backend);
     this->backend->clear_gpio4_interrupt(GPIO4_CHUNK_MASK);
-    this->begin_new_epoch();
+    this->reset_streams_for_new_epoch();
     this->stop_requested = false;
-    this->stop_signal_sent = false;
+    this->capture_ctrl_lowered = false;
     this->fault_pending = false;
     this->start_ack_pending = true;
     this->start_deadline_us = this->backend->now_us() + START_TIMEOUT_US;
-    this->publish_capture_state(CaptureState::STARTING);
+    this->set_capture_state(CaptureState::STARTING);
     this->backend->set_capture_ctrl(true);
 }
 
-void TransportService::send_stop_request() {
-    if (this->stop_signal_sent) return;
+void TransportService::lower_capture_ctrl() {
+    if (this->capture_ctrl_lowered) return;
     // Finish the pending HIGH acknowledgment before issuing the LOW request.
     // The start deadline bounds this wait; the request is retried on later polls.
     if (this->start_ack_pending) {
@@ -204,27 +204,27 @@ void TransportService::send_stop_request() {
         this->start_ack_pending = false;
     }
     this->backend->set_capture_ctrl(false);
-    this->stop_signal_sent = true;
+    this->capture_ctrl_lowered = true;
     this->stop_deadline_us = this->backend->now_us() + STOP_TIMEOUT_US;
 }
 
-void TransportService::request_abort() {
-    this->publish_capture_state(CaptureState::FAULT);
+void TransportService::enter_fault() {
+    this->set_capture_state(CaptureState::FAULT);
     {
         CriticalSection critical(*this->backend);
         this->stop_requested = true;
     }
-    this->send_stop_request();
+    this->lower_capture_ctrl();
 }
 
-bool TransportService::enqueue_chunk(std::uint8_t stream) {
+bool TransportService::accept_chunk(std::uint8_t stream) {
     if (this->fault_pending) return false;
-    volatile StreamCursor& cursor = this->cursors[stream];
+    volatile StreamCursor& cursor = this->stream_cursors[stream];
     if (cursor.pending >= TRANSPORT_QUEUE_CAPACITY) {
         ++this->source_overruns;
         ++this->queue_overruns;
         this->fault_pending = true;
-        // stop_signal_sent is main-loop only: the ISR gets here only while
+        // capture_ctrl_lowered is main-loop only: the ISR gets here only while
         // stop_requested is false, so no stop signal has been sent yet.
         this->stop_requested = true;
         return false;
@@ -236,18 +236,18 @@ bool TransportService::enqueue_chunk(std::uint8_t stream) {
     return true;
 }
 
-void TransportService::process_worker() {
-    if (this->stop_requested && (this->worker_state == WorkerState::CRC || this->worker_state == WorkerState::WAIT_READY)) {
+void TransportService::poll_sender() {
+    if (this->stop_requested && (this->send_stage == SendStage::CRC || this->send_stage == SendStage::WAIT_READY)) {
         const bool cancelled
-            = this->worker_state == WorkerState::CRC ? this->backend->cancel_crc() : this->backend->cancel_wrdma();
+            = this->send_stage == SendStage::CRC ? this->backend->cancel_crc() : this->backend->cancel_wrdma();
         if (!cancelled) {
-            this->request_abort();
+            this->enter_fault();
             return;
         }
         this->release_active_chunk();
         return;
     }
-    if (this->worker_state == WorkerState::IDLE) {
+    if (this->send_stage == SendStage::IDLE) {
         this->start_next_chunk();
         return;
     }
@@ -255,20 +255,20 @@ void TransportService::process_worker() {
     const std::uint32_t now = this->backend->now_us();
     if (this->handle_stage_timeout(now)) return;
 
-    switch (this->worker_state) {
-    case WorkerState::CRC:
+    switch (this->send_stage) {
+    case SendStage::CRC:
         this->poll_crc_stage(now);
         break;
-    case WorkerState::WAIT_READY:
+    case SendStage::WAIT_READY:
         this->poll_wait_ready_stage(now);
         break;
-    case WorkerState::WRDMA:
+    case SendStage::WRDMA:
         this->poll_wrdma_stage(now);
         break;
-    case WorkerState::WRDONE:
+    case SendStage::WRDONE:
         this->poll_wrdone_stage(now);
         break;
-    case WorkerState::IDLE:
+    case SendStage::IDLE:
         break;
     }
 }
@@ -284,56 +284,56 @@ void TransportService::start_next_chunk() {
         std::uint8_t  pending;
         {
             CriticalSection critical(*this->backend);
-            next_sequence = this->cursors[stream].next_sequence;
-            next_slot = this->cursors[stream].next_slot;
-            pending = this->cursors[stream].pending;
+            next_sequence = this->stream_cursors[stream].next_sequence;
+            next_slot = this->stream_cursors[stream].next_slot;
+            pending = this->stream_cursors[stream].pending;
         }
         if (pending == 0U) continue;
         const std::uint8_t slot = (std::uint8_t) ((next_slot + CAMERA_CHUNK_COUNT - pending) % CAMERA_CHUNK_COUNT);
-        this->current_descriptor.stream_id = stream;
-        this->current_descriptor.capture_epoch = this->status_report.capture_epoch;
-        this->current_descriptor.sequence = next_sequence - pending;
-        this->current_descriptor.payload_address = (std::uintptr_t) this->chunk_address(stream, slot);
+        this->active_chunk.stream_id = stream;
+        this->active_chunk.capture_epoch = this->status_report.capture_epoch;
+        this->active_chunk.sequence = next_sequence - pending;
+        this->active_chunk.payload_address = (std::uintptr_t) this->chunk_address(stream, slot);
         this->next_stream_to_send = (std::uint8_t) ((stream + 1U) % TRANSPORT_STREAM_COUNT);
         TransportHeader fields;
-        fields.stream_id = this->current_descriptor.stream_id;
-        fields.capture_epoch = this->current_descriptor.capture_epoch;
-        fields.sequence = this->current_descriptor.sequence;
+        fields.stream_id = this->active_chunk.stream_id;
+        fields.capture_epoch = this->active_chunk.capture_epoch;
+        fields.sequence = this->active_chunk.sequence;
         fields.payload_bytes = TRANSPORT_CHUNK_BYTES;
-        protocol::ProtocolCodec::build_metadata(this->current_header, fields);
-        const std::uint8_t* payload = (const std::uint8_t*) this->current_descriptor.payload_address;
-        this->backend->start_crc(this->current_header.data(), TRANSPORT_METADATA_BYTES, payload, TRANSPORT_CHUNK_BYTES);
-        this->worker_state = WorkerState::CRC;
-        this->worker_deadline_us = this->backend->now_us() + WORKER_TIMEOUT_US;
+        protocol::ProtocolCodec::build_metadata(this->active_header, fields);
+        const std::uint8_t* payload = (const std::uint8_t*) this->active_chunk.payload_address;
+        this->backend->start_crc(this->active_header.data(), TRANSPORT_METADATA_BYTES, payload, TRANSPORT_CHUNK_BYTES);
+        this->send_stage = SendStage::CRC;
+        this->stage_deadline_us = this->backend->now_us() + WORKER_TIMEOUT_US;
         return;
     }
 }
 
 void TransportService::try_start_wrdma(std::uint32_t now) {
-    const std::uint8_t* payload = (const std::uint8_t*) this->current_descriptor.payload_address;
+    const std::uint8_t* payload = (const std::uint8_t*) this->active_chunk.payload_address;
     if (!this->backend->start_wrdma(
-            this->current_header.data(), this->current_header.size(), payload, TRANSPORT_CHUNK_BYTES)) {
+            this->active_header.data(), this->active_header.size(), payload, TRANSPORT_CHUNK_BYTES)) {
         ++this->status_report.dma_errors;
         this->fail_record();
         return;
     }
-    this->worker_state = WorkerState::WRDMA;
-    this->worker_deadline_us = now + WORKER_TIMEOUT_US;
+    this->send_stage = SendStage::WRDMA;
+    this->stage_deadline_us = now + WORKER_TIMEOUT_US;
 }
 
 bool TransportService::handle_stage_timeout(std::uint32_t now) {
-    if (!deadline_expired(now, this->worker_deadline_us)) return false;
+    if (!deadline_expired(now, this->stage_deadline_us)) return false;
     bool cancelled;
-    switch (this->worker_state) {
-    case WorkerState::CRC:
+    switch (this->send_stage) {
+    case SendStage::CRC:
         cancelled = this->backend->cancel_crc();
         ++this->status_report.crc_errors;
         break;
-    case WorkerState::WRDMA:
+    case SendStage::WRDMA:
         cancelled = this->backend->cancel_wrdma();
         ++this->status_report.dma_errors;
         break;
-    case WorkerState::WRDONE:
+    case SendStage::WRDONE:
         cancelled = this->backend->cancel_wrdone();
         ++this->status_report.spi_errors;
         break;
@@ -351,8 +351,8 @@ void TransportService::poll_crc_stage(std::uint32_t now) {
         ++this->status_report.crc_errors;
         this->fail_stage(this->backend->cancel_crc());
     } else if (result == BackendPoll::DONE) {
-        protocol::ProtocolCodec::write_le32(this->current_header.data() + TRANSPORT_CRC_OFFSET, crc);
-        this->worker_state = WorkerState::WAIT_READY;
+        protocol::ProtocolCodec::write_le32(this->active_header.data() + TRANSPORT_CRC_OFFSET, crc);
+        this->send_stage = SendStage::WAIT_READY;
         if (this->backend->c5_ready()) this->try_start_wrdma(now);
     }
 }
@@ -375,8 +375,8 @@ void TransportService::poll_wrdma_stage(std::uint32_t now) {
             ++this->status_report.spi_errors;
             this->fail_record();
         } else {
-            this->worker_state = WorkerState::WRDONE;
-            this->worker_deadline_us = now + WORKER_TIMEOUT_US;
+            this->send_stage = SendStage::WRDONE;
+            this->stage_deadline_us = now + WORKER_TIMEOUT_US;
         }
     }
 }
@@ -392,10 +392,10 @@ void TransportService::poll_wrdone_stage(std::uint32_t) {
 }
 
 void TransportService::release_active_chunk() {
-    this->retire_outstanding(this->current_descriptor.stream_id);
-    this->current_descriptor = ChunkDescriptor {};
-    this->current_header.fill(0U);
-    this->worker_state = WorkerState::IDLE;
+    this->retire_pending_chunk(this->active_chunk.stream_id);
+    this->active_chunk = ChunkDescriptor {};
+    this->active_header.fill(0U);
+    this->send_stage = SendStage::IDLE;
 }
 
 void TransportService::finish_record() {
@@ -405,20 +405,20 @@ void TransportService::finish_record() {
 
 void TransportService::fail_record() {
     this->release_active_chunk();
-    this->request_abort();
+    this->enter_fault();
 }
 
 void TransportService::fail_stage(bool cancelled) {
     if (cancelled) this->fail_record();
-    else this->request_abort();
+    else this->enter_fault();
 }
 
-void TransportService::retire_outstanding(std::uint8_t stream) {
+void TransportService::retire_pending_chunk(std::uint8_t stream) {
     CriticalSection critical(*this->backend);
-    if (this->cursors[stream].pending != 0U) {
-        this->cursors[stream].pending = (std::uint8_t) (this->cursors[stream].pending - 1U);
+    if (this->stream_cursors[stream].pending != 0U) {
+        this->stream_cursors[stream].pending = (std::uint8_t) (this->stream_cursors[stream].pending - 1U);
     }
-    this->status_report.pending_chunks[stream] = this->cursors[stream].pending;
+    this->status_report.pending_chunks[stream] = this->stream_cursors[stream].pending;
 }
 
 void TransportService::poll_lifecycle() {
@@ -427,7 +427,7 @@ void TransportService::poll_lifecycle() {
         if (this->backend->capture_status()) {
             if (this->fault_pending) return;
             this->start_ack_pending = false;
-            if (this->capture_state() == CaptureState::STARTING) this->publish_capture_state(CaptureState::RUNNING);
+            if (this->capture_state() == CaptureState::STARTING) this->set_capture_state(CaptureState::RUNNING);
             return;
         }
         if (deadline_expired(this->backend->now_us(), this->start_deadline_us))
@@ -435,15 +435,15 @@ void TransportService::poll_lifecycle() {
         return;
     }
     if (!this->stop_requested) return;
-    if (!this->stop_signal_sent) return;
+    if (!this->capture_ctrl_lowered) return;
     if (deadline_expired(this->backend->now_us(), this->stop_deadline_us))
         PANIC("capture stop acknowledgment timeout");
-    if (this->worker_state != WorkerState::IDLE) return;
+    if (this->send_stage != SendStage::IDLE) return;
     {
         CriticalSection critical(*this->backend);
         for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
             this->status_report.pending_chunks[stream] = 0U;
-            this->cursors[stream].pending = 0U;
+            this->stream_cursors[stream].pending = 0U;
         }
     }
     if (this->backend->capture_status()) return;
@@ -452,28 +452,28 @@ void TransportService::poll_lifecycle() {
         CriticalSection critical(*this->backend);
         this->stop_requested = false;
     }
-    this->stop_signal_sent = false;
+    this->capture_ctrl_lowered = false;
     {
         CriticalSection critical(*this->backend);
         this->backend->clear_gpio4_interrupt(GPIO4_CHUNK_MASK);
-        this->chunk_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
+        this->chunk_toggle_levels = this->backend->gpio4_levels() & GPIO4_CHUNK_MASK;
     }
     // Keep FAULT latched after the hardware is idle.  This prevents a
     // failed STOP from producing a normal ACK; only an explicit RESTART
     // may create the next epoch.
-    if (!faulted) this->publish_capture_state(CaptureState::STOPPED);
+    if (!faulted) this->set_capture_state(CaptureState::STOPPED);
     if (this->restart_after_stop) {
         this->restart_after_stop = false;
-        this->start_epoch();
+        this->start_capture();
     }
 }
 
-void TransportService::refresh_status_mirrors() {
+void TransportService::update_status_report() {
     this->status_report.source_overruns = this->source_overruns;
     this->status_report.queue_overruns = this->queue_overruns;
     for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
-        this->status_report.next_sequence[stream] = this->cursors[stream].next_sequence;
-        this->status_report.pending_chunks[stream] = this->cursors[stream].pending;
+        this->status_report.next_sequence[stream] = this->stream_cursors[stream].next_sequence;
+        this->status_report.pending_chunks[stream] = this->stream_cursors[stream].pending;
     }
 }
 
@@ -486,6 +486,6 @@ const std::uint8_t* TransportService::chunk_address(std::uint8_t stream, std::ui
 
 extern "C" void GPIO4_isr(void) {
     if (ft::transport::active_service != nullptr) {
-        ft::transport::active_service->on_gpio4_interrupt();
+        ft::transport::active_service->on_chunk_interrupt();
     }
 }

@@ -46,40 +46,40 @@ class FakeBackend final : public TransportBackend {
 public:
     void         initialize() override {}
     std::uint8_t gpio4_levels() const override {
-        return gpio4_;
+        return this->gpio4;
     }
     bool capture_status() const override {
-        return capture_status_;
+        return this->capture_status_level;
     }
     bool ahb_overflow() const override {
-        return overflow_;
+        return this->overflow;
     }
     bool c5_ready() const override {
-        return ready_;
+        return this->ready;
     }
     void set_capture_ctrl(bool enabled) override {
-        capture_ctrl_ = enabled;
-        if (auto_acknowledge_) capture_status_ = enabled;
+        this->capture_ctrl_level = enabled;
+        if (this->auto_acknowledge) this->capture_status_level = enabled;
         if (!enabled) {
-            gpio4_ = 0U;
-            overflow_ = false;
+            this->gpio4 = 0U;
+            this->overflow = false;
         }
     }
     void clear_gpio4_interrupt(std::uint8_t) override {}
 
     bool uart_receive(std::uint8_t& value) override {
-        if (rx_.empty()) return false;
-        value = rx_.front();
-        rx_.pop_front();
+        if (this->rx.empty()) return false;
+        value = this->rx.front();
+        this->rx.pop_front();
         return true;
     }
     std::size_t uart_send(const std::uint8_t* data, std::size_t bytes) override {
-        const std::size_t accepted = bytes < uart_tx_limit_ ? bytes : uart_tx_limit_;
-        tx_.insert(tx_.end(), data, data + accepted);
+        const std::size_t accepted = bytes < this->uart_tx_limit ? bytes : this->uart_tx_limit;
+        this->tx.insert(this->tx.end(), data, data + accepted);
         return accepted;
     }
     std::uint32_t now_us() const override {
-        return now_;
+        return this->now;
     }
 
     void start_crc(const std::uint8_t* metadata,
@@ -87,174 +87,174 @@ public:
                    const std::uint8_t* payload,
                    std::size_t         payload_bytes) override {
         (void) payload_bytes;
-        crc_ = crc32_ieee(metadata, metadata_bytes);
-        last_metadata_.assign(metadata, metadata + metadata_bytes);
-        last_payload_ = reinterpret_cast<std::uintptr_t>(payload);
-        ++crc_starts_;
-        crc_pending_ = true;
+        this->crc_value = crc32_ieee(metadata, metadata_bytes);
+        this->last_metadata.assign(metadata, metadata + metadata_bytes);
+        this->last_payload_address = reinterpret_cast<std::uintptr_t>(payload);
+        ++this->crc_start_count;
+        this->crc_pending = true;
     }
     BackendPoll poll_crc(std::uint32_t& value) override {
-        if (!crc_pending_) return BackendPoll::ERROR;
-        if (fail_crc_poll_) return BackendPoll::ERROR;
-        if (hold_crc_) return BackendPoll::PENDING;
-        crc_pending_ = false;
-        value = crc_;
+        if (!this->crc_pending) return BackendPoll::ERROR;
+        if (this->fail_crc_poll_enabled) return BackendPoll::ERROR;
+        if (this->hold_crc_enabled) return BackendPoll::PENDING;
+        this->crc_pending = false;
+        value = this->crc_value;
         return BackendPoll::DONE;
     }
     bool cancel_crc() override {
-        if (refuse_cancel_crc_) return false;
-        crc_pending_ = false;
+        if (this->refuse_cancel_crc_enabled) return false;
+        this->crc_pending = false;
         return true;
     }
     bool start_wrdma(const std::uint8_t*, std::size_t, const std::uint8_t*, std::size_t) override {
-        if (fail_start_wrdma_) return false;
-        wrdma_pending_ = true;
+        if (this->fail_start_wrdma_enabled) return false;
+        this->wrdma_pending = true;
         return true;
     }
     BackendPoll poll_wrdma() override {
-        if (!wrdma_pending_) return BackendPoll::ERROR;
-        if (hold_wrdma_) return BackendPoll::PENDING;
-        if (fail_wrdma_) {
-            fail_wrdma_ = false;
-            wrdma_pending_ = false;
+        if (!this->wrdma_pending) return BackendPoll::ERROR;
+        if (this->hold_wrdma_enabled) return BackendPoll::PENDING;
+        if (this->fail_wrdma_enabled) {
+            this->fail_wrdma_enabled = false;
+            this->wrdma_pending = false;
             return BackendPoll::ERROR;
         }
-        wrdma_pending_ = false;
+        this->wrdma_pending = false;
         return BackendPoll::DONE;
     }
     bool cancel_wrdma() override {
-        if (refuse_cancel_wrdma_) return false;
-        wrdma_pending_ = false;
+        if (this->refuse_cancel_wrdma_enabled) return false;
+        this->wrdma_pending = false;
         return true;
     }
     bool start_wrdone() override {
-        if (fail_start_wrdone_) return false;
-        wrdone_pending_ = true;
+        if (this->fail_start_wrdone_enabled) return false;
+        this->wrdone_pending = true;
         return true;
     }
     BackendPoll poll_wrdone() override {
-        if (!wrdone_pending_) return BackendPoll::ERROR;
-        if (fail_poll_wrdone_) return BackendPoll::ERROR;
-        if (hold_wrdone_) return BackendPoll::PENDING;
-        wrdone_pending_ = false;
+        if (!this->wrdone_pending) return BackendPoll::ERROR;
+        if (this->fail_poll_wrdone_enabled) return BackendPoll::ERROR;
+        if (this->hold_wrdone_enabled) return BackendPoll::PENDING;
+        this->wrdone_pending = false;
         return BackendPoll::DONE;
     }
     bool cancel_wrdone() override {
-        if (refuse_cancel_wrdone_) return false;
-        wrdone_pending_ = false;
+        if (this->refuse_cancel_wrdone_enabled) return false;
+        this->wrdone_pending = false;
         return true;
     }
     void enter_critical() override {}
     void leave_critical() override {}
 
     std::uint32_t crc_starts() const {
-        return crc_starts_;
+        return this->crc_start_count;
     }
     std::uint32_t last_epoch() const {
-        return ft::transport::protocol::ProtocolCodec::read_le16(last_metadata_.data() + 4U);
+        return ft::transport::protocol::ProtocolCodec::read_le16(this->last_metadata.data() + 4U);
     }
     std::uint32_t last_sequence() const {
-        return ft::transport::protocol::ProtocolCodec::read_le32(last_metadata_.data() + 8U);
+        return ft::transport::protocol::ProtocolCodec::read_le32(this->last_metadata.data() + 8U);
     }
     std::uintptr_t last_payload() const {
-        return last_payload_;
+        return this->last_payload_address;
     }
 
     void chunk_event(std::uint8_t stream) {
-        gpio4_ ^= (std::uint8_t) (1U << (stream + 1U));
+        this->gpio4 ^= (std::uint8_t) (1U << (stream + 1U));
     }
     void set_auto_acknowledge(bool enabled) {
-        auto_acknowledge_ = enabled;
+        this->auto_acknowledge = enabled;
     }
     void set_capture_status(bool enabled) {
-        capture_status_ = enabled;
+        this->capture_status_level = enabled;
     }
     bool capture_ctrl() const {
-        return capture_ctrl_;
+        return this->capture_ctrl_level;
     }
     void set_overflow(bool enabled) {
-        overflow_ = enabled;
+        this->overflow = enabled;
     }
     void advance(std::uint32_t us) {
-        now_ += us;
+        this->now += us;
     }
     void set_ready(bool ready) {
-        ready_ = ready;
+        this->ready = ready;
     }
     void hold_crc(bool hold) {
-        hold_crc_ = hold;
+        this->hold_crc_enabled = hold;
     }
     void hold_wrdma(bool hold) {
-        hold_wrdma_ = hold;
+        this->hold_wrdma_enabled = hold;
     }
     void fail_wrdma(bool fail) {
-        fail_wrdma_ = fail;
+        this->fail_wrdma_enabled = fail;
     }
     void fail_crc_poll(bool fail) {
-        fail_crc_poll_ = fail;
+        this->fail_crc_poll_enabled = fail;
     }
     void fail_start_wrdma(bool fail) {
-        fail_start_wrdma_ = fail;
+        this->fail_start_wrdma_enabled = fail;
     }
     void fail_start_wrdone(bool fail) {
-        fail_start_wrdone_ = fail;
+        this->fail_start_wrdone_enabled = fail;
     }
     void fail_poll_wrdone(bool fail) {
-        fail_poll_wrdone_ = fail;
+        this->fail_poll_wrdone_enabled = fail;
     }
     void hold_wrdone(bool hold) {
-        hold_wrdone_ = hold;
+        this->hold_wrdone_enabled = hold;
     }
     void refuse_cancel_crc(bool refuse) {
-        refuse_cancel_crc_ = refuse;
+        this->refuse_cancel_crc_enabled = refuse;
     }
     void refuse_cancel_wrdma(bool refuse) {
-        refuse_cancel_wrdma_ = refuse;
+        this->refuse_cancel_wrdma_enabled = refuse;
     }
     void refuse_cancel_wrdone(bool refuse) {
-        refuse_cancel_wrdone_ = refuse;
+        this->refuse_cancel_wrdone_enabled = refuse;
     }
     void push_uart(const std::vector<std::uint8_t>& frame) {
-        for (const std::uint8_t byte : frame) rx_.push_back(byte);
+        for (const std::uint8_t byte : frame) this->rx.push_back(byte);
     }
     void set_uart_tx_limit(std::size_t limit) {
-        uart_tx_limit_ = limit;
+        this->uart_tx_limit = limit;
     }
     std::vector<std::uint8_t> take_uart_tx() {
-        std::vector<std::uint8_t> result = tx_;
-        tx_.clear();
+        std::vector<std::uint8_t> result = this->tx;
+        this->tx.clear();
         return result;
     }
 
 private:
-    std::uint8_t              gpio4_ = 0U;
-    bool                      capture_status_ = false;
-    bool                      capture_ctrl_ = false;
-    bool                      auto_acknowledge_ = true;
-    bool                      overflow_ = false;
-    bool                      ready_ = true;
-    std::uint32_t             now_ = 0U;
-    std::uint32_t             crc_ = 0U;
-    std::uint32_t             crc_starts_ = 0U;
-    std::vector<std::uint8_t> last_metadata_ {};
-    std::uintptr_t            last_payload_ = 0U;
-    bool                      crc_pending_ = false;
-    bool                      hold_crc_ = false;
-    bool                      wrdma_pending_ = false;
-    bool                      hold_wrdma_ = false;
-    bool                      fail_wrdma_ = false;
-    bool                      wrdone_pending_ = false;
-    bool                      fail_crc_poll_ = false;
-    bool                      fail_start_wrdma_ = false;
-    bool                      fail_start_wrdone_ = false;
-    bool                      fail_poll_wrdone_ = false;
-    bool                      hold_wrdone_ = false;
-    bool                      refuse_cancel_crc_ = false;
-    bool                      refuse_cancel_wrdma_ = false;
-    bool                      refuse_cancel_wrdone_ = false;
-    std::deque<std::uint8_t>  rx_ {};
-    std::vector<std::uint8_t> tx_ {};
-    std::size_t               uart_tx_limit_ = 1024U;
+    std::uint8_t              gpio4 = 0U;
+    bool                      capture_status_level = false;
+    bool                      capture_ctrl_level = false;
+    bool                      auto_acknowledge = true;
+    bool                      overflow = false;
+    bool                      ready = true;
+    std::uint32_t             now = 0U;
+    std::uint32_t             crc_value = 0U;
+    std::uint32_t             crc_start_count = 0U;
+    std::vector<std::uint8_t> last_metadata {};
+    std::uintptr_t            last_payload_address = 0U;
+    bool                      crc_pending = false;
+    bool                      hold_crc_enabled = false;
+    bool                      wrdma_pending = false;
+    bool                      hold_wrdma_enabled = false;
+    bool                      fail_wrdma_enabled = false;
+    bool                      wrdone_pending = false;
+    bool                      fail_crc_poll_enabled = false;
+    bool                      fail_start_wrdma_enabled = false;
+    bool                      fail_start_wrdone_enabled = false;
+    bool                      fail_poll_wrdone_enabled = false;
+    bool                      hold_wrdone_enabled = false;
+    bool                      refuse_cancel_crc_enabled = false;
+    bool                      refuse_cancel_wrdma_enabled = false;
+    bool                      refuse_cancel_wrdone_enabled = false;
+    std::deque<std::uint8_t>  rx {};
+    std::vector<std::uint8_t> tx {};
+    std::size_t               uart_tx_limit = 1024U;
 };
 
 std::vector<std::uint8_t> make_control_frame(ft::transport::ControlType type, std::uint16_t transaction) {
@@ -288,7 +288,7 @@ struct WorkerRig {
     }
     void queue_chunk() {
         this->backend.chunk_event(0U);
-        this->service.on_gpio4_interrupt();
+        this->service.on_chunk_interrupt();
     }
     void poll(unsigned int count) {
         for (unsigned int index = 0U; index < count; ++index) this->service.poll();
@@ -482,7 +482,7 @@ namespace ft::transport {
 class TransportServiceTestAccess {
 public:
     static void seed_sequence(TransportService& service, std::uint8_t stream, std::uint32_t sequence) {
-        service.cursors[stream].next_sequence = sequence;
+        service.stream_cursors[stream].next_sequence = sequence;
     }
 
     static void seed_epoch(TransportService& service, std::uint16_t epoch) {
@@ -524,20 +524,20 @@ int main() {
     assert(service.status().capture_state == ft::transport::CaptureState::RUNNING);
 
     backend.chunk_event(0U);
-    service.on_gpio4_interrupt();
+    service.on_chunk_interrupt();
     for (unsigned int index = 0U; index < 4U; ++index) service.poll();
     assert(service.status().records_sent == 1U);
 
     backend.chunk_event(1U);
-    service.on_gpio4_interrupt();
+    service.on_chunk_interrupt();
     backend.chunk_event(0U);
-    service.on_gpio4_interrupt();
+    service.on_chunk_interrupt();
     for (unsigned int index = 0U; index < 8U; ++index) service.poll();
     assert(service.status().records_sent == 3U);
 
     backend.set_ready(false);
     backend.chunk_event(2U);
-    service.on_gpio4_interrupt();
+    service.on_chunk_interrupt();
     service.poll();
     service.poll();
     service.poll();
@@ -554,7 +554,7 @@ int main() {
     assert(service.status().capture_epoch == 2U);
 
     backend.chunk_event(1U);
-    service.on_gpio4_interrupt();
+    service.on_chunk_interrupt();
     assert(service.request_stop());
     service.poll();
     assert(service.status().capture_state == ft::transport::CaptureState::STOPPED);
@@ -569,7 +569,7 @@ int main() {
     assert(crc_stop_service.request_start());
     crc_stop_service.poll();
     crc_stop_backend.chunk_event(0U);
-    crc_stop_service.on_gpio4_interrupt();
+    crc_stop_service.on_chunk_interrupt();
     crc_stop_backend.hold_crc(true);
     crc_stop_service.poll();
     assert(crc_stop_service.request_stop());
@@ -592,7 +592,7 @@ int main() {
     assert(!start_reply.empty());
     control_backend.hold_crc(true);
     control_backend.chunk_event(0U);
-    control_service.on_gpio4_interrupt();
+    control_service.on_chunk_interrupt();
     control_service.poll();
     control_backend.push_uart(make_control_frame(ft::transport::ControlType::STOP_CAPTURE, 11U));
     control_service.poll();
@@ -656,7 +656,7 @@ int main() {
     inflight_service.poll();
     inflight_backend.hold_wrdma(true);
     inflight_backend.chunk_event(0U);
-    inflight_service.on_gpio4_interrupt();
+    inflight_service.on_chunk_interrupt();
     inflight_service.poll();
     inflight_service.poll();
     assert(inflight_service.request_stop());
@@ -678,7 +678,7 @@ int main() {
     error_service.poll();
     error_backend.fail_wrdma(true);
     error_backend.chunk_event(0U);
-    error_service.on_gpio4_interrupt();
+    error_service.on_chunk_interrupt();
     error_service.poll();
     error_service.poll();
     error_service.poll();
@@ -698,7 +698,7 @@ int main() {
     timeout_service.poll();
     timeout_backend.hold_wrdma(true);
     timeout_backend.chunk_event(0U);
-    timeout_service.on_gpio4_interrupt();
+    timeout_service.on_chunk_interrupt();
     timeout_service.poll();
     timeout_service.poll();
     timeout_backend.advance(1001U);
@@ -716,13 +716,13 @@ int main() {
     ft::transport::TransportServiceTestAccess::seed_sequence(wrap_service, 0U, 0xFFFFFFFFU);
     ft::transport::TransportServiceTestAccess::seed_epoch(wrap_service, 0xFFFFU);
     wrap_backend.chunk_event(0U);
-    wrap_service.on_gpio4_interrupt();
+    wrap_service.on_chunk_interrupt();
     for (unsigned int index = 0U; index < 4U; ++index) wrap_service.poll();
     assert(wrap_backend.crc_starts() == 1U);
     assert(wrap_backend.last_sequence() == 0xFFFFFFFFU);
     assert(wrap_backend.last_epoch() == 0xFFFFU);
     wrap_backend.chunk_event(0U);
-    wrap_service.on_gpio4_interrupt();
+    wrap_service.on_chunk_interrupt();
     for (unsigned int index = 0U; index < 4U; ++index) wrap_service.poll();
     assert(wrap_backend.last_sequence() == 0U);
     assert(wrap_service.request_stop());
@@ -739,7 +739,7 @@ int main() {
     overflow_service.poll();
     for (unsigned int index = 0U; index < 15U; ++index) {
         overflow_backend.chunk_event(0U);
-        overflow_service.on_gpio4_interrupt();
+        overflow_service.on_chunk_interrupt();
     }
     overflow_service.poll();
     assert(overflow_service.status().capture_state == ft::transport::CaptureState::FAULT);
@@ -760,14 +760,14 @@ int main() {
     limit_backend.hold_crc(true);
     for (unsigned int index = 0U; index < 14U; ++index) {
         limit_backend.chunk_event(0U);
-        limit_service.on_gpio4_interrupt();
+        limit_service.on_chunk_interrupt();
     }
     limit_service.poll();
     assert(limit_service.status().pending_chunks[0] == 14U);
     assert(limit_service.status().capture_state == CaptureState::RUNNING);
     assert(limit_service.status().queue_overruns == 0U);
     limit_backend.chunk_event(0U);
-    limit_service.on_gpio4_interrupt();
+    limit_service.on_chunk_interrupt();
     limit_service.poll();
     assert(limit_service.status().queue_overruns == 1U);
     assert(limit_service.status().source_overruns == 1U);
@@ -786,7 +786,7 @@ int main() {
         slot_backend.hold_crc(true);
         for (unsigned int index = 0U; index < 3U; ++index) {
             slot_backend.chunk_event(2U);
-            slot_service.on_gpio4_interrupt();
+            slot_service.on_chunk_interrupt();
         }
         slot_service.poll();
         slot_backend.hold_crc(false);
@@ -817,7 +817,7 @@ int main() {
     wrap3_backend.hold_crc(true);
     for (unsigned int index = 0U; index < 3U; ++index) {
         wrap3_backend.chunk_event(0U);
-        wrap3_service.on_gpio4_interrupt();
+        wrap3_service.on_chunk_interrupt();
     }
     wrap3_service.poll();
     assert(wrap3_service.status().pending_chunks[0] == 3U);
@@ -841,7 +841,7 @@ int main() {
     assert(delayed_service.status().capture_state == CaptureState::STARTING);
     assert(delayed_backend.capture_ctrl());
     delayed_backend.chunk_event(0U);
-    delayed_service.on_gpio4_interrupt();
+    delayed_service.on_chunk_interrupt();
     assert(delayed_service.request_stop());
     delayed_service.poll();
     assert(delayed_backend.capture_ctrl());
@@ -851,7 +851,7 @@ int main() {
     delayed_service.poll();
     assert(!delayed_backend.capture_ctrl());
     // Reset edges while the stop acknowledgment propagates are ignored.
-    delayed_service.on_gpio4_interrupt();
+    delayed_service.on_chunk_interrupt();
     delayed_service.poll();
     assert(delayed_service.status().capture_state == CaptureState::STOPPING);
     delayed_backend.set_capture_status(false);
@@ -860,7 +860,7 @@ int main() {
     assert(delayed_service.status().records_sent == 0U);
     assert(delayed_service.request_start());
     delayed_backend.chunk_event(0U);
-    delayed_service.on_gpio4_interrupt();
+    delayed_service.on_chunk_interrupt();
     for (unsigned int index = 0U; index < 8U; ++index) delayed_service.poll();
     assert(delayed_backend.last_sequence() == 0U);
     assert(delayed_backend.last_epoch() == 2U);
@@ -892,7 +892,7 @@ int main() {
     fifo_service.poll();
     fifo_backend.set_overflow(true);
     fifo_backend.chunk_event(0U);
-    fifo_service.on_gpio4_interrupt();
+    fifo_service.on_chunk_interrupt();
     fifo_service.poll();
     fifo_service.poll();
     assert(fifo_backend.crc_starts() == 0U);

@@ -17,25 +17,25 @@ class ControlChannel {
 public:
     void reset(TransportBackend& backend);
     void poll(TransportService& service);
-    void flush_pending(TransportService& service);
+    void send_deferred_reply(TransportService& service);
 
     bool send_reply(ControlType type, std::uint16_t transaction, const std::uint8_t* payload, std::uint16_t payload_bytes);
 
 private:
-    void flush_tx();
+    void flush_tx_frame();
     void handle_frame(TransportService& service, const std::uint8_t* frame, std::size_t frame_bytes);
 
-    void remember_reply(std::uint8_t        request_type,
+    void cache_reply(std::uint8_t        request_type,
                         std::uint16_t       transaction,
                         ControlType         reply_type,
                         const std::uint8_t* payload,
                         std::uint16_t       payload_bytes);
 
-    std::array<std::uint8_t, CONTROL_ENCODED_MAX>      encoded_receive {};
-    std::array<std::uint8_t, CONTROL_ENCODED_MAX + 1U> pending_tx {};
-    std::uint8_t                                       encoded_receive_bytes = 0U;
-    std::uint8_t                                       pending_tx_bytes = 0U;
-    std::uint8_t                                       pending_tx_offset = 0U;
+    std::array<std::uint8_t, CONTROL_ENCODED_MAX>      rx_frame {};
+    std::array<std::uint8_t, CONTROL_ENCODED_MAX + 1U> tx_frame {};
+    std::uint8_t                                       rx_frame_bytes = 0U;
+    std::uint8_t                                       tx_frame_bytes = 0U;
+    std::uint8_t                                       tx_frame_offset = 0U;
     struct DeferredReply {
         bool          active = false;
         std::uint8_t  request_type = 0xFFU;
