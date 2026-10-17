@@ -396,7 +396,7 @@ void TransportService::start_next_chunk() {
         this->active_chunk.stream_id = stream;
         this->active_chunk.capture_epoch = this->status_report.capture_epoch;
         this->active_chunk.sequence = next_sequence - pending;
-        this->active_chunk.payload_address = (std::uintptr_t) this->chunk_address(stream, slot);
+        this->active_chunk.payload = this->chunk_address(stream, slot);
         this->next_stream_to_send = (std::uint8_t) ((stream + 1U) % TRANSPORT_STREAM_COUNT);
 
         // Build the metadata (magic through payload length) and start the CRC over it
@@ -407,8 +407,8 @@ void TransportService::start_next_chunk() {
         fields.sequence = this->active_chunk.sequence;
         fields.payload_bytes = TRANSPORT_CHUNK_BYTES;
         protocol::ProtocolCodec::build_metadata(this->active_header, fields);
-        const std::uint8_t* payload = (const std::uint8_t*) this->active_chunk.payload_address;
-        this->backend->start_crc(this->active_header.data(), TRANSPORT_METADATA_BYTES, payload, TRANSPORT_CHUNK_BYTES);
+        this->backend->start_crc(
+            this->active_header.data(), TRANSPORT_METADATA_BYTES, this->active_chunk.payload, TRANSPORT_CHUNK_BYTES);
         this->send_stage = SendStage::CRC;
         this->stage_deadline_us = this->backend->now_us() + WORKER_TIMEOUT_US;
         return;
@@ -418,8 +418,8 @@ void TransportService::start_next_chunk() {
 void TransportService::try_start_wrdma(std::uint32_t now) {
     // Start the SPI quad write of the header and payload. A refused start is a DMA
     // error and ends the record.
-    const std::uint8_t* payload = (const std::uint8_t*) this->active_chunk.payload_address;
-    if (!this->backend->start_wrdma(this->active_header.data(), this->active_header.size(), payload, TRANSPORT_CHUNK_BYTES)) {
+    if (!this->backend->start_wrdma(
+            this->active_header.data(), this->active_header.size(), this->active_chunk.payload, TRANSPORT_CHUNK_BYTES)) {
         ++this->status_report.dma_errors;
         this->fail_record();
         return;
@@ -618,8 +618,12 @@ void TransportService::update_status_report() {
 
 const std::uint8_t* TransportService::chunk_address(std::uint8_t stream, std::uint8_t chunk) const {
     // Each stream owns one contiguous SRAM region of CAMERA_CHUNK_COUNT chunks.
-    return (const std::uint8_t*) (CAMERA_SRAM_BASE + (std::uint32_t) stream * CAMERA_REGION_BYTES
-                                  + (std::uint32_t) chunk * TRANSPORT_CHUNK_BYTES);
+    const std::uint32_t address
+        = CAMERA_SRAM_BASE + (std::uint32_t) stream * CAMERA_REGION_BYTES + (std::uint32_t) chunk * TRANSPORT_CHUNK_BYTES;
+
+    // The camera SRAM is a fixed FPGA-mapped bus address, so this is the one place the
+    // transport turns an integer address into a pointer.
+    return reinterpret_cast<const std::uint8_t*>(address); // NOLINT(performance-no-int-to-ptr)
 }
 
 } // namespace ft::transport

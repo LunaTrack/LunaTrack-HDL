@@ -49,3 +49,6 @@ CheckOptions:
 
   - key: readability-identifier-naming.ConstexprVariableCase
     value: UPPER_CASE
+
+  - key: bugprone-signed-bitwise.IgnorePositiveIntegerLiterals
+    value: true

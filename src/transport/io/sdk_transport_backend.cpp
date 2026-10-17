@@ -69,10 +69,10 @@ public:
         INT_EnableIRQ(GPIO4_IRQn, 1U);
 
         // Peripherals: SPI1, UART1, DMA and the CRC block.
-        PERIPHERAL_ENABLE_ALL(SPI, 1);
-        PERIPHERAL_ENABLE(UART, 1);
+        PERIPHERAL_ENABLE_ALL(SPI, 1); // NOLINT(performance-no-int-to-ptr, bugprone-signed-bitwise)
+        PERIPHERAL_ENABLE(UART, 1);    // NOLINT(performance-no-int-to-ptr, bugprone-signed-bitwise)
         PERIPHERAL_ENABLE(DMAC, 0);
-        PERIPHERAL_CRC_ENABLE(CRC0);
+        PERIPHERAL_ENABLE(CRC, 0);
         DMAC_Init();
         SPI_Init(SPI1, SPI_CTRL_SCLK_DIV8);
         UART_Init(UART1, UART_BAUDRATE_921600, UART_LCR_DATABITS_8, UART_LCR_STOPBITS_1, UART_LCR_PARITY_NONE, UART_LCR_FIFO_16);

@@ -104,10 +104,10 @@ private:
     // Identity and SRAM location of the chunk currently being sent. The fields
     // match the record header, plus the payload address for the DMA.
     struct ChunkDescriptor {
-        std::uint8_t   stream_id = 0U;
-        std::uint16_t  capture_epoch = 0U;
-        std::uint32_t  sequence = 0U;
-        std::uintptr_t payload_address = 0U;
+        std::uint8_t        stream_id = 0U;
+        std::uint16_t       capture_epoch = 0U;
+        std::uint32_t       sequence = 0U;
+        const std::uint8_t* payload = nullptr;
     };
 
     // Status snapshot refresh.
