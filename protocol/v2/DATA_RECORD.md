@@ -2,7 +2,8 @@
 
 Data record version 2 removes the v1 frame ID and chunk frame flags. Capture
 boundaries use the epoch; frame boundaries use the in-band Rice delimiter.
-UART control and reliable UDP control remain version 1.
+UART control remains version 1. PC-to-C5 UDP control is version 2, defined in
+[`CONTROL_UDP.md`](CONTROL_UDP.md).
 
 The record is 18 bytes of header followed by 1,400 bytes of FPGA SRAM payload,
 for a total of 1,418 bytes. All multi-byte header fields are little-endian.

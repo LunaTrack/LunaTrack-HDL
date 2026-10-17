@@ -51,6 +51,12 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
 - The default `ft::app::Application` leaves `TransportService` disabled on
   purpose. The C5 and PC data code, now in its own repository, still uses
   record v1 and needs the v2 migration.
+- PC-to-C5 UDP control version 2 (`protocol/v2/CONTROL_UDP.md`, vectors in
+  `protocol/v2/control_golden_vectors.json`, checked by
+  `tests/proto/test_control_v2.js`) replaces control v1 with discovery, key
+  pairing, persistent sessions, HMAC-authenticated packets and no CRC. AG32
+  UART control remains version 1. The C5 firmware has not migrated yet; the
+  PC repository's simulator implements the C5 side for pre-board testing.
 - Hardware (PCB) design is finished and manufactured. Do not change anything
   under `hardware/` or `eda/` as part of software, RTL or documentation work.
 
