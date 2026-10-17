@@ -5,56 +5,21 @@ This document is the canonical style guide for the MCU C++ migration. It applies
 ## Source layout and entry point
 
 - Production MCU entry point: `src/main.cpp`.
-- `src/example.c` is an automatically generated/example filename and is not a production entry point.
 - C++ implementation files use `.cpp` and are kept under `src` or its feature subdirectories.
 - Project C++ headers use `.hpp` and are kept under `src/include`, separate from implementation files.
 - Every project header starts with `#pragma once`.
 
-## Formatting
+## Formatting and lint
 
-- Indent with exactly four spaces. Do not use tabs or two-space indentation.
-- Keep the opening brace of a function, class, struct, enum-related block, or other declaration on the same line as the declaration.
-- Put pointer and reference declarators next to the type: `int8_t* value`, not `int8_t *value`.
-- Use the project's required C-style cast spacing: `(uint8_t) value`, not `(uint8_t)value`.
-- Keep short declarations, expressions, and calls on one line when they remain readable.
-- For long expressions, format the controlling expression or arguments as a vertically aligned block instead of using a hanging continuation indentation:
-
-  ```cpp
-  if (
-      divider == 0U ||
-      divider > PLL_OUTPUT_DIVIDER_MAX ||
-      !encode_divider((uint32_t) divider, &xclk_divider)
-  ) {
-      return XCLK_STATUS_INVALID_FREQUENCY;
-  }
-  ```
-
-- For functions or calls with many parameters, put the opening parenthesis on the declaration/call line, put each argument on its own line, and put the closing parenthesis on its own line. The opening brace follows the closing parenthesis inline:
-
-  ```cpp
-  void many_params(
-      int x,
-      int y,
-      int z
-  ) {
-      // ...
-  }
-  ```
-
-- A call with three or four short parameters should normally remain inline. Use the multiline form when the line becomes too long or the argument list is otherwise difficult to scan.
-- Prefer inline guard clauses for `return`, `continue`, `break`, and similar single-statement exits:
-
-  ```cpp
-  if ((changed & bit) == 0U) continue;
-  ```
-
-- Avoid nested ternary operators. If one is genuinely clearer than a temporary variable, parenthesize the inner ternary explicitly, for example `a ? (b ? c : d) : e`.
+- Format C++ with `clang-format` using the repository's `.clang-format` configuration.
+- Run `clang-tidy` using the repository's `.clang-tidy` configuration. Follow its checks for style and code quality unless a rule below states otherwise.
 
 ## Naming and design
 
 - Use PascalCase for classes, structs, and enum types.
-- Use snake_case for variables, functions, and members.
-- Do not add `_t` to a struct, class, or enum name unless it is specifically a C typedef compatibility name.
+- Use `snake_case` for variables, functions, and methods. Do not add naming prefixes or suffixes, including `k_`, `m_`, or a trailing `_`.
+- Use `UPPER_SNAKE_CASE` for enum members and constants, including `constexpr` constants.
+- Access private class properties and methods with an explicit `this->` prefix, for example `this->state` and `this->reset()`.
 - Use OOP actively: encapsulate state and behavior in classes where the ownership and lifecycle are clear instead of accumulating unrelated global functions and state.
 - Keep the production `main` small. Initialization and runtime behavior belong in focused objects or services, not in the entry-point function.
 
