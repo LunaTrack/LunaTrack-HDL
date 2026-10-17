@@ -5,6 +5,7 @@ typedef logic[1:0] u2;
 typedef logic[7:0] u8;
 typedef logic[8:0] u9;
 typedef logic[9:0] u10;
+typedef logic[12:0] u13;
 typedef logic[13:0] u14;
 typedef logic[14:0] u15;
 typedef logic[15:0] u16;
@@ -25,12 +26,12 @@ typedef logic boolean; // simple. theres `bool` but thats different from logic
 package consts;
     localparam int FRAME_SIZE = 224; // not actual frame size in bytes. but pixels in row. the camera must be configured to output FRAME_SIZE x FRAME_SIZE pixels per frame
 
-    localparam int NEAR = 2; // maximum absolute reconstruction error
+    localparam int NEAR = 3; // maximum absolute reconstruction error
     localparam int NEAR_DENOM = 2 * NEAR + 1;
     localparam int SQ_SIZE = $clog2((255 + NEAR) / NEAR_DENOM + 1) + 1;
     localparam int DPCM_QUANT_LATENCY = 4; // subtract, ROM, candidates/output FF, select
 
-    localparam int K = 2; // RICE param K
+    localparam int K = 1; // RICE param K
 
 endpackage
 
@@ -51,42 +52,20 @@ typedef struct packed {
     u16 d;
     size16 length;
     boolean valid;
-    boolean frame_end;
     u2 sel;
 } var16_t;
 
 typedef struct packed {
     u16 d;
     boolean valid;
-    boolean frame_end;
     u2 sel;
 } packed16_t;
 
+typedef struct packed {
+    u32 d;
+    boolean valid;
+    u2 sel;
+} packed32_t;
+
 // same naming as above size<n>. but that can hold consts::FRAME_SIZE 
 typedef logic[$clog2(consts::FRAME_SIZE)-1:0] fsize;
-
-// not really used? naming is also bad
-// memory address size (M9K)
-typedef logic[9:0] msize8;  // 8-bit word
-typedef logic[8:0] msize16; // 16-bit word
-
-// Register with an optional load enable. Synthesis may use a clock enable
-// or a data mux. Reset control state; unreset payload is owned by valid bits.
-module LOAD_REGISTER #(
-    parameter integer WIDTH = 1,
-    parameter bit RESETTABLE = 1,
-    parameter logic [WIDTH-1:0] RESET_VALUE = '0
-)(
-    input logic clk, nrst, load,
-    input logic [WIDTH-1:0] d,
-    output logic [WIDTH-1:0] q
-);
-    if (RESETTABLE) begin : resettable
-        always_ff @(posedge clk or negedge nrst)
-            if (!nrst) q <= RESET_VALUE;
-            else if (load) q <= d;
-    end else begin : payload
-        always_ff @(posedge clk)
-            if (load) q <= d;
-    end
-endmodule

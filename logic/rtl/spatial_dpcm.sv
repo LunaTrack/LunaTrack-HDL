@@ -78,9 +78,7 @@ module LINEBUF_FETCHER(
 
     output u8 dout,
     output boolean valid_out,
-    output u2 sel_out,
-
-    output u10 addr_out
+    output u2 sel_out
 );
     generate
         if ($bits(pixel_x) > 8) ERR_FRAME_SIZE_TOO_BIG err();
@@ -232,8 +230,7 @@ module DPCM_QUANT(
     localparam int CANDIDATES = 2 * consts::NEAR + 1;
     typedef logic [CANDIDATES-1:0] correction_mask_t;
     generate
-        if (consts::DPCM_QUANT_LATENCY != 4 ||
-            consts::SQ_SIZE + CANDIDATES > 18)
+        if (consts::SQ_SIZE + CANDIDATES > 18)
             ERR_QUANT_ROM_CONFIGURATION err();
     endgenerate
 
@@ -499,10 +496,8 @@ module DPCM3_PIPELINE(
     // input registers directly from that FF and the aligned registered tag/X.
     // An extra WRBACK FF would extend physical latency to 11 clocks, while
     // arbitration can place two same-camera reads only 10 clocks apart.
-    // Capture-local reset invalidates pipeline ownership immediately. The
-    // row-buffer contents remain intact, but no stale reconstructed result may
-    // be written while reset is asserted or while valid is being re-armed.
-    assign mem_wo.rw_en = nrst && dpcm_valid;
+    // dpcm_valid is already async-reset; no extra reset term needed.
+    assign mem_wo.rw_en = dpcm_valid;
     assign mem_wo.d = x_recon;
     assign mem_wo.addr = {sel3, u8'(writeback_x)};
 
