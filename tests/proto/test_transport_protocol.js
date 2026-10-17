@@ -2,8 +2,8 @@
 
 const assert = require('assert');
 const crypto = require('crypto');
-const vectors = require('../protocol/v1/golden_vectors.json');
-const vectorsV2 = require('../protocol/v2/golden_vectors.json');
+const vectors = require('../../protocol/v1/golden_vectors.json');
+const vectorsV2 = require('../../protocol/v2/golden_vectors.json');
 
 const MAGIC = 0xC532;
 const VERSION = 1;

@@ -11,9 +11,9 @@ executable="$output_dir/test_sdk_crc_qualification"
     -std=c++20 \
     -Wall -Wextra -Werror -Wno-unused-parameter \
     -DFT_CRC_BACKEND_HOST_TEST \
-    -I "$repo_root/tests/sdk_transport_fake_sdk" \
+    -I "$repo_root/tests/mcu/mock" \
     -I "$repo_root/src/include" \
-    "$repo_root/tests/test_sdk_crc_qualification.cpp" \
+    "$repo_root/tests/mcu/test_sdk_crc_qualification.cpp" \
     "$repo_root/src/transport/io/sdk_transport_backend.cpp" \
     "$repo_root/src/transport/protocol/protocol_codec.cpp" \
     -o "$executable"

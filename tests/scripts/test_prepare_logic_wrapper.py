@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 
-SCRIPT = Path(__file__).parents[1] / "scripts" / "lib" / "prepare_logic_wrapper.py"
+SCRIPT = Path(__file__).parents[2] / "scripts" / "lib" / "prepare_logic_wrapper.py"
 SPEC = importlib.util.spec_from_file_location("prepare_logic_wrapper", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None

@@ -11,12 +11,12 @@ cd -- "$repo_root"
 protocol_sources=(src/transport/protocol/protocol_codec.cpp src/transport/protocol/cobs_codec.cpp)
 compiler_flags=(-std=c++17 -Wall -Wextra -Werror -I src/include)
 
-"$cxx" "${compiler_flags[@]}" tests/test_transport_protocol_cpp.cpp "${protocol_sources[@]}" \
+"$cxx" "${compiler_flags[@]}" tests/mcu/test_transport_protocol.cpp "${protocol_sources[@]}" \
     -o "$output_dir/test_transport_protocol"
 "$output_dir/test_transport_protocol" "$repo_root/protocol/v2/golden_vectors.json"
 echo "PASS: MCU v2 protocol and golden vector"
 
-"$cxx" "${compiler_flags[@]}" tests/test_transport_service.cpp "${protocol_sources[@]}" \
+"$cxx" "${compiler_flags[@]}" tests/mcu/test_transport_service.cpp "${protocol_sources[@]}" \
     src/transport/transport_service.cpp src/transport/control/control_channel.cpp -o "$output_dir/test_transport_service"
 "$output_dir/test_transport_service"
 echo "PASS: MCU capture lifecycle and transport service"

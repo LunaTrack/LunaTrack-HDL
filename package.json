@@ -1,5 +1,5 @@
 {
   "scripts": {
-    "test:protocol": "node tests/test_transport_protocol.js"
+    "test:protocol": "node tests/proto/test_transport_protocol.js"
   }
 }
