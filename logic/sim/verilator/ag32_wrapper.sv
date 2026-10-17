@@ -3,10 +3,8 @@
 module ag32_wrapper(
     input logic clk,
     input logic nrst,
-    input logic stop_request,
-    input logic [15:0] word_data,
+    input u32 word_data,
     input logic word_valid,
-    input logic word_frame_end,
     input logic [1:0] word_sel,
     output wire hreadyout,
     output wire hready,
@@ -19,25 +17,30 @@ module ag32_wrapper(
     output wire [31:0] haddr,
     output wire [31:0] hwdata,
     output wire [2:0] interrupts,
-    output wire [2:0] frame_ends,
     output wire sdk_resetn,
-    input logic [14:0] debug_sram_address,
-    output wire [31:0] debug_sram_data
+    input int unsigned debug_sram_address,
+    output wire [31:0] debug_sram_data,
+    output logic overflow,
+    output int unsigned channels, word_bytes, ring_words, chunk_words, fifo_capacity, base_addr, sram_words, slave_latency
 );
-    packed16_t word_in;
+    packed32_t word_in;
     ahb_master_if ahb();
-    assign word_in = {word_data, word_valid, word_frame_end, word_sel};
+    assign word_in = '{d:word_data, valid:word_valid, sel:word_sel};
 
-    AHB_MEM32_PIPELINE dut(
-        .nRST(nrst), .SYSCLK(clk), .stop_request(stop_request),
-        .word_in(word_in), .ahb(ahb),
-        .interrupts_out(interrupts), .frame_end_out(frame_ends),
-        .drain_done()
-    );
+    AHB_PIPELINE dut(.nrst(nrst), .clk(clk), .data32(word_in), .ahb(ahb),
+        .interrupts_out(interrupts), .overflow_out(overflow));
+    assign channels = $size(dut.hoffset32);
+    assign word_bytes = $bits(word_in.d)/8;
+    assign ring_words = dut.WORDS_PER_CHANNEL;
+    assign chunk_words = dut.WORDS_PER_CHUNK;
+    assign fifo_capacity = dut.FIFO_DEPTH;
+    assign base_addr = ahb.haddr & ~((1 << $bits(dut.hoffset32_en))*word_bytes-1);
+    assign sram_words = $size(ag32.sram);
+    assign slave_latency = ag32.SLAVE_AHB_LATENCY;
 
     // The build supplies the SDK's self-contained slave/SRAM prefix. Keep its
     // latency, delayed writes, random SRAM initialization and lane masks intact.
-    alta_rv32_top #(.SLAVE_AHB_LATENCY(10), .verbose(0)) ag32(
+    alta_rv32_top #(.verbose(0)) ag32(
         .sys_clk(clk),
         .slave_ahb_hsel(ahb.hsel),
         .slave_ahb_hready(ahb.hready),

@@ -1,45 +1,32 @@
-`timescale 1ns/1ps
-
-// Standalone lifecycle probe. The camera clock is intentionally tied low so
-// STOP must complete from SYSCLK alone and capture reset assertion cannot rely
-// on a PCLK edge.
 module lifecycle_wrapper(
-    input logic clk,
-    input logic nrst,
-    input logic stabilized,
-    input logic drain_done,
-    output wire capture_nrst,
-    output wire writer_nrst,
-    output wire stop_request,
-    output wire capture_running,
-    output wire capture_stopped,
-    output wire [1:0] capture_state,
-    output wire pixel_req_valid
+    input logic clk, nrst, capture_ctrl,
+    input logic [2:0] pc, vs, hs,
+    input u8 data[3],
+    output logic capture_gate, capture_status, pipeline_nrst,
+    output logic [2:0] active, req,
+    output u8 pixel_data[3],
+    output fsize pixel_x[3],
+    output logic [2:0] pixel_first_row, pixel_end,
+    output int unsigned channels, frame_size
 );
-    dvp_if camera();
-    assign camera.PCLK = 1'b0;
-    assign camera.VSYNC = 1'b0;
-    assign camera.HSYNC = 1'b0;
-    assign camera.D = 8'h00;
-
-    pixel_t pixel;
-    CAPTURE_LIFECYCLE lifecycle(
-        .SYSCLK(clk),
-        .resetn(nrst),
-        .cam_stabilized(stabilized),
-        .drain_done(drain_done),
-        .capture_nrst(capture_nrst),
-        .writer_nrst(writer_nrst),
-        .stop_request(stop_request),
-        .capture_running(capture_running),
-        .capture_stopped(capture_stopped),
-        .capture_state(capture_state)
-    );
-    DVP_CAPTURE capture(
-        .nRST(capture_nrst),
-        .frame_stabilized(capture_running),
-        .dvp(camera),
-        .pixel(pixel)
-    );
-    assign pixel_req_valid = pixel.req_valid;
+    assign channels = $bits(active);
+    assign frame_size = consts::FRAME_SIZE;
+    LIFECYCLE dut(.nrst(nrst), .sysclk(clk), .capture_ctrl(capture_ctrl),
+        .dvp_active(active), .capture_gate(capture_gate),
+        .capture_status(capture_status), .pipeline_nrst(pipeline_nrst));
+    for (genvar cam=0; cam<$bits(active); cam++) begin : cameras
+        dvp_if camera();
+        pixel_t pixel;
+        assign camera.PCLK = pc[cam];
+        assign camera.VSYNC = vs[cam];
+        assign camera.HSYNC = hs[cam];
+        assign camera.D = data[cam];
+        DVP_CAPTURE capture(.nrst(nrst), .capture_gate(capture_gate),
+            .dvp(camera), .pixel(pixel), .active(active[cam]));
+        assign req[cam] = pixel.req_valid;
+        assign pixel_data[cam] = pixel.data;
+        assign pixel_x[cam] = pixel.x;
+        assign pixel_first_row[cam] = pixel.yeq0;
+        assign pixel_end[cam] = pixel.frame_end;
+    end
 endmodule
