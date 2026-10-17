@@ -26,8 +26,7 @@ from typing import Any, NoReturn
 WORKSPACE = Path(__file__).resolve().parents[2]
 LOGIC = WORKSPACE / "logic"
 PROFILE_SCHEMA_VERSION = 1
-MAX_RUNS = 48
-PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 PROFILE_SETTINGS = {
     "Fitting": {"timing", "timing_more"},
     "Effort": {"high", "highest"},
@@ -35,11 +34,6 @@ PROFILE_SETTINGS = {
     "HoldX": {"default", "aggressive"},
     "Skope": {"all"},
     "Tuning": {"sharpest"},
-}
-WINDOWS_RESERVED_NAMES = {
-    "CON", "PRN", "AUX", "NUL",
-    *(f"COM{number}" for number in range(1, 10)),
-    *(f"LPT{number}" for number in range(1, 10)),
 }
 
 
@@ -161,15 +155,6 @@ def configurations() -> list[dict[str, Any]]:
     ]
 
 
-def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON object key: {key}")
-        result[key] = value
-    return result
-
-
 def _require_exact_keys(value: Any, expected: set[str], label: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{label} must be a JSON object")
@@ -194,8 +179,6 @@ def validate_profile_document(document: Any) -> list[dict[str, Any]]:
     entries = root["profiles"]
     if not isinstance(entries, list) or not entries:
         raise ValueError("profiles must be a non-empty array")
-    if len(entries) > MAX_RUNS:
-        raise ValueError(f"profiles may contain at most {MAX_RUNS} entries")
 
     configurations_out: list[dict[str, Any]] = []
     names: set[str] = set()
@@ -204,19 +187,17 @@ def validate_profile_document(document: Any) -> list[dict[str, Any]]:
         profile = _require_exact_keys(raw_profile, {"name", "seed", "settings"}, label)
         name = profile["name"]
         if not isinstance(name, str) or not PROFILE_NAME_RE.fullmatch(name):
-            raise ValueError(f"{label}.name must contain only letters, digits, '_' or '-', and start with a letter or digit")
-        if name.upper() in WINDOWS_RESERVED_NAMES:
-            raise ValueError(f"{label}.name is a reserved Windows device name")
+            raise ValueError(f"{label}.name must match [A-Za-z0-9_-]+")
+        if name == "inputs":
+            raise ValueError(f"{label}.name 'inputs' is reserved for the batch input snapshot")
         folded_name = name.casefold()
-        if folded_name == "inputs":
-            raise ValueError(f"{label}.name is reserved for the batch input snapshot directory")
         if folded_name in names:
             raise ValueError(f"duplicate profile name: {name}")
         names.add(folded_name)
 
         seed = profile["seed"]
         if type(seed) is not int or not 0 <= seed <= 0x7FFFFFFF:
-            raise ValueError(f"{label}.seed must be an integer from 0 to 2147483647 (booleans are not accepted)")
+            raise ValueError(f"{label}.seed must be an integer from 0 to 2147483647")
 
         settings = _require_exact_keys(profile["settings"], set(PROFILE_SETTINGS), f"{label}.settings")
         config = {"Name": name, "Seed": seed}
@@ -238,7 +219,7 @@ def load_profiles(path_value: str) -> tuple[list[dict[str, Any]], dict[str, Any]
     raw_bytes = path.read_bytes()
     try:
         raw_text = raw_bytes.decode("utf-8")
-        document = json.loads(raw_text, object_pairs_hook=_unique_json_object)
+        document = json.loads(raw_text)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError(f"profiles file is not valid UTF-8 JSON: {path}: {error}") from None
     profiles = validate_profile_document(document)
@@ -261,8 +242,8 @@ def select_configurations(profiles_path: str | None, count: int | None) -> tuple
         selected_count = 36 if count is None else count
         source = "legacy-default"
         provenance = None
-    if not 1 <= selected_count <= MAX_RUNS:
-        raise ValueError(f"count must be from 1 to {MAX_RUNS}")
+    if selected_count < 1:
+        raise ValueError("count must be at least 1")
     if selected_count > len(profiles):
         raise ValueError(f"requested count={selected_count}, but the selected profile set contains only {len(profiles)} configurations")
     return profiles[:selected_count], provenance, source
@@ -284,11 +265,9 @@ def tcl_path(path: Path) -> str:
 
 def run_fit(config: dict[str, Any], output: Path, source: Path,
             fit_inputs: list[str], agm_tool: Path | str, retry: int,
-            source_hashes: dict[str, str], headless: bool = False) -> dict[str, Any]:
+            source_hashes: dict[str, str]) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     fit_config = dict(config)
-    fit_config["production_board_bin_untouched"] = headless
-    fit_config["headless"] = headless
     save_json(output / "fit_config.json", fit_config)
     for name in fit_inputs:
         shutil.copy2(source / name, output / name)
@@ -342,10 +321,9 @@ def run_fit(config: dict[str, Any], output: Path, source: Path,
     route = routes[-1] if routes else None
     route_clean = bool(route and int(route.group(1)) == 0 and int(route.group(2)) == 0)
     clocks_pass = sysclk is not None and sysclk >= 160 and constraints.get("pll_inst|clkout0") == 160
-    if not headless:
-        for camera in range(3):
-            name = f"dvp{camera}_pclk"
-            clocks_pass = clocks_pass and name in clocks and clocks[name] >= 14
+    for camera in range(3):
+        name = f"dvp{camera}_pclk"
+        clocks_pass = clocks_pass and name in clocks and clocks[name] >= 14
     netlist = output / "board.vqm"
     netlist_match = netlist.is_file() and digest(netlist) == source_hashes.get("board.vqm")
     if not netlist_match:
@@ -362,17 +340,14 @@ def run_fit(config: dict[str, Any], output: Path, source: Path,
     elif not (output / "board.bin").is_file():
         status = "NO_BINARY"
     else:
-        status = "HEADLESS_PASS" if headless else "PASS"
+        status = "PASS"
 
     binary = output / "board.bin"
     result = {
         "Name": config["Name"], "Seed": config["Seed"], "Skew": config["Skew"],
         "Fitting": config["Fitting"], "Effort": config["Effort"], "HoldX": config["HoldX"],
         "Skope": config["Skope"], "Tuning": config["Tuning"], "Retry": retry,
-        "Headless": headless,
-        "QualificationMode": "headless" if headless else "production",
         "Jobs": int(os.environ.get("FIT_BATCH_JOBS", "0")),
-        "AffinityMask": "",
         "SysclkMHz": sysclk, "SetupSlackNs": setup_slack, "HoldSlackNs": hold_slack,
         "Status": status, "ExitCode": completed.returncode, "ToolErrors": errors,
         "FinalOverflow": int(route.group(1)) if route else None,
@@ -390,7 +365,7 @@ def write_csv(path: Path, results: list[dict[str, Any]],
               configurations_in_order: list[dict[str, Any]]) -> None:
     fields = [
         "Name", "Seed", "Skew", "Fitting", "Effort", "HoldX", "Skope", "Tuning",
-        "Retry", "Headless", "QualificationMode", "Jobs", "AffinityMask", "SysclkMHz", "SetupSlackNs", "HoldSlackNs",
+        "Retry", "Jobs", "SysclkMHz", "SetupSlackNs", "HoldSlackNs",
         "Status", "ExitCode", "ToolErrors", "FinalOverflow", "FinalConflict",
         "LogicSlices", "NetlistVerified", "BinarySha256", "ResultDirectory",
     ]
@@ -466,7 +441,7 @@ def _validate_mapping_manifest(manifest_path: Path, map_dir: Path) -> dict[str, 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run explicit concurrent AGM timing fits")
-    parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--count", type=int, default=None,
                         help="run the first N profiles; defaults to 36 without --profiles and all profiles with it")
     parser.add_argument("--profiles", default=None, help="JSON v1 profile file")
@@ -476,8 +451,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--regression-log", default="",
                         help="optional passing regression log; if supplied, requires REGRESSION PASS:")
     parser.add_argument("--agm-tool", default="")
-    parser.add_argument("--headless", action="store_true",
-                        help="require SYSCLK only and mark results isolated from the production board image")
     parser.add_argument("--dry-run", action="store_true",
                         help="validate and print selected profiles without checking map, regression, or AGM")
     args = parser.parse_args(argv)
@@ -495,7 +468,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(json.dumps({
             "SelectionSource": selection_source,
-            "Headless": args.headless,
             "ProfileFileSha256": profile_provenance["Sha256"] if profile_provenance else None,
             "Configurations": configs,
         }, indent=2))
@@ -547,16 +519,13 @@ def main(argv: list[str] | None = None) -> int:
     save_json(result_root / "batch_manifest.json", {
         "CreatedAtUtc": datetime.now(timezone.utc).isoformat(),
         "Workspace": str(WORKSPACE), "Jobs": args.jobs, "Count": len(configs),
-        "Retry": args.retry, "AffinityMask": "",
+        "Retry": args.retry,
         "MapDirectory": str(map_dir), "InputSha256": source_hashes,
         "FitInputSources": fit_source_records,
         "SourcesVerified": True, "SysclkTargetMHz": 160,
         "RegressionLogProvided": regression_log is not None,
         "RegressionLogVerified": regression_log is not None,
-        "PclkTargetMHz": None if args.headless else 14,
-        "Headless": args.headless,
-        "QualificationMode": "headless" if args.headless else "production",
-        "ProductionBoardBinUntouched": args.headless,
+        "PclkTargetMHz": 14,
         "AgmToolPath": args.agm_tool or os.environ.get("AGM_TOOL_PATH", ""),
         "ProfileSelection": profile_selection,
         "Configurations": configs,
@@ -571,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
             output = result_root / config["Name"]
             futures.append(executor.submit(
                 run_fit, config, output, source, fit_inputs, agm_tool,
-                args.retry, source_hashes, args.headless))
+                args.retry, source_hashes))
         for future in concurrent.futures.as_completed(futures):
             result = future.result()
             results.append(result)
@@ -581,8 +550,7 @@ def main(argv: list[str] | None = None) -> int:
     write_csv(summary_path, results, configs)
     print(f"Batch results: {result_root}")
     print(f"Summary: {summary_path}")
-    accepted_status = "HEADLESS_PASS" if args.headless else "PASS"
-    return 0 if any(result["Status"] == accepted_status for result in results) else 2
+    return 0 if any(result["Status"] == "PASS" for result in results) else 2
 
 
 if __name__ == "__main__":

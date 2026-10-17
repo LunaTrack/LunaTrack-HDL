@@ -64,63 +64,6 @@ def _replace_body(
     return updated, updated != text
 
 
-def _insert_capture_port(text: str) -> tuple[str, bool]:
-    if re.search(r"(?m)^\s*output\s+tri0\s+capture_stopped_in\s*,?\s*$", text):
-        return text, False
-
-    anchor = re.search(
-        r"(?m)^(?P<indent>\s*output\s+tri0\s+cambuf_int2_in,\s*)(?P<nl>\r?\n)",
-        text,
-    )
-    if anchor is None:
-        raise SystemExit(
-            "facial_v2 wrapper has no cambuf_int2_in port anchor for capture_stopped_in"
-        )
-
-    newline = anchor.group("nl")
-    indent = re.match(r"\s*", anchor.group(0)).group(0)
-    insertion = (
-        anchor.group(0)
-        + indent
-        + "output tri0        capture_stopped_in,"
-        + newline
-    )
-    return text[: anchor.start()] + insertion + text[anchor.end() :], True
-
-
-def _connect_capture_port(text: str) -> tuple[str, bool]:
-    main_start = re.search(r"(?m)^\s*MAIN\s+main\s*\(", text)
-    if main_start is None:
-        raise SystemExit(
-            "facial_v2 wrapper has no project-owned MAIN instance to connect capture_stopped_in"
-        )
-
-    main_text = text[main_start.start() :]
-    if re.search(r"\.capture_stopped_in\s*\(", main_text):
-        return text, False
-
-    anchor = re.search(
-        r"(?m)^(?P<indent>\s*)\.cambuf_int2_in\s*\([^\r\n]+\),(?P<nl>\r?\n)",
-        main_text,
-    )
-    if anchor is None:
-        raise SystemExit(
-            "facial_v2 MAIN instance has no cambuf_int2_in connection anchor"
-        )
-
-    newline = anchor.group("nl")
-    indent = anchor.group("indent")
-    connection = (
-        anchor.group(0)
-        + indent
-        + ".capture_stopped_in(capture_stopped_in),"
-        + newline
-    )
-    absolute_start = main_start.start() + anchor.start()
-    absolute_end = main_start.start() + anchor.end()
-    return text[:absolute_start] + connection + text[absolute_end:], True
-
-
 def patch_wrapper(path: Path, body_path: Path | None = None) -> bool:
     raw = path.read_bytes()
     newline = b"\r\n" if b"\r\n" in raw else b"\n"
@@ -132,9 +75,13 @@ def patch_wrapper(path: Path, body_path: Path | None = None) -> bool:
     body_text = _read_body(body).replace("\r\n", "\n").replace(
         "\n", line_ending
     )
+    template = path.with_name(path.stem + "_tmpl" + path.suffix)
+    if template.is_file():
+        template_text = template.read_text(encoding="utf-8")
+        template_text = "\n".join(line for line in template_text.splitlines()
+                                  if "bus_clock" not in line and "bus_clk" not in line) + "\n"
+        text = template_text.replace("\n", line_ending)
     text, _ = _replace_body(text, body_text, line_ending)
-    text, _ = _insert_capture_port(text)
-    text, _ = _connect_capture_port(text)
     changed = text != original_text
     if changed:
         encoded = text.replace("\r\n", "\n").replace("\n", newline.decode("ascii"))

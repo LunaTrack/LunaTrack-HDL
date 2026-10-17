@@ -19,7 +19,7 @@ USAGE
 
 while (($# > 0)); do
     case "$1" in
-        --pio-path|-PioPath)
+        --pio-path)
             (($# >= 2)) || { usage >&2; exit 2; }
             pio_arg=$2
             shift 2
@@ -51,9 +51,10 @@ for generated in "$workspace_dir/logic/board.v" "$workspace_dir/logic/facial_v2.
     mv -f "$temp_path" "$generated"
 done
 
-# PlatformIO preserves the project-owned facial_v2 wrapper while refreshing
-# the generated template.  Apply the same port addition to that wrapper so a
-# new board.ve GPIO input reaches MAIN after every prepare invocation.
+# PlatformIO refreshes the generated facial_v2 template and leaves the wrapper
+# file in place. prepare_logic_wrapper.py rebuilds facial_v2.v from that
+# regenerated template (minus bus_clock lines) and installs the project-owned
+# MAIN body from logic/facial_v2_body.vh.
 "$python_bin" "$script_dir/lib/prepare_logic_wrapper.py" \
     "$workspace_dir/logic/facial_v2.v"
 

@@ -21,17 +21,17 @@ USAGE
 
 while (($# > 0)); do
     case "$1" in
-        --output-dir|-OutputDir)
+        --output-dir)
             (($# >= 2)) || { usage >&2; exit 2; }
             output_arg=$2
             shift 2
             ;;
-        --rtl-directory|-RtlDirectory)
+        --rtl-directory)
             (($# >= 2)) || { usage >&2; exit 2; }
             rtl_arg=$2
             shift 2
             ;;
-        --yosys-path|-YosysPath)
+        --yosys-path)
             (($# >= 2)) || { usage >&2; exit 2; }
             yosys_arg=$2
             shift 2
@@ -74,7 +74,7 @@ if [[ "$output_dir" != "$logic_dir" ]]; then
 fi
 
 head=$(git -C "$workspace_dir" rev-parse HEAD) || script_die 'cannot identify source revision'
-names=(common.sv capture_lifecycle.sv sdp8x1024.sv dvp.sv spatial_dpcm.sv rice.sv bitpacker.sv ahb_mem32_pipeline.sv main.sv)
+names=(common.sv lifecycle.sv sdp8x1024.sv dvp.sv spatial_dpcm.sv rice.sv bitpacker.sv packer16_32.sv ahb.sv main.sv)
 sources=()
 for name in "${names[@]}"; do
     script_require_file "$rtl_dir/$name"
@@ -87,7 +87,8 @@ if ! grep -Eq '^[[:space:]]*MAIN[[:space:]]+main[[:space:]]*\(' facial_v2.v; the
     script_die 'facial_v2.v has no project-owned MAIN instance; run prepare_logic.sh with the body fragment first'
 fi
 script_log 'sv2v active MAIN RTL'
-if ! "$sv2v_bin" --top=MAIN "${sources[@]}" > alta_logs/sv2v.raw.v 2> alta_logs/sv2v.stderr.log; then
+# Exclude simulation guards before sv2v expands their severity tasks.
+if ! "$sv2v_bin" -DALTA_SYN --top=MAIN "${sources[@]}" > alta_logs/sv2v.raw.v 2> alta_logs/sv2v.stderr.log; then
     script_die 'sv2v failed; see alta_logs/sv2v.stderr.log'
 fi
 [[ -s alta_logs/sv2v.raw.v ]] || script_die 'sv2v produced no RTL'

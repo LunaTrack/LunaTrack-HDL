@@ -24,7 +24,7 @@ BODY = """\
 assign mem_ahb_hreadyout = 1'b1;
 MAIN main(
   .cambuf_int2_in(cambuf_int2_in),
-  .capture_stopped_in(capture_stopped_in),
+  .capture_status_in(capture_status_in),
 );
 """
 
@@ -39,7 +39,7 @@ class PrepareLogicWrapperTests(unittest.TestCase):
         if self.root.exists():
             shutil.rmtree(self.root)
 
-    def test_stub_installs_body_port_and_is_idempotent(self):
+    def test_stub_installs_body_and_is_idempotent(self):
         wrapper = self.root / "facial_v2.v"
         body = self.root / "facial_v2_body.vh"
         wrapper.write_text(STUB, encoding="utf-8")
@@ -49,8 +49,7 @@ class PrepareLogicWrapperTests(unittest.TestCase):
         first = wrapper.read_bytes()
         text = first.decode("utf-8")
         self.assertIn("MAIN main(", text)
-        self.assertIn("output tri0        capture_stopped_in,", text)
-        self.assertIn(".capture_stopped_in(capture_stopped_in),", text)
+        self.assertIn(".capture_status_in(capture_status_in),", text)
         self.assertNotIn("assign unused = resetn;", text)
 
         self.assertFalse(MODULE.patch_wrapper(wrapper, body))
@@ -63,13 +62,13 @@ class PrepareLogicWrapperTests(unittest.TestCase):
             STUB.replace(
                 "output tri0 cambuf_int2_in,",
                 "output tri0 cambuf_int2_in,\n"
-                "  output tri0        capture_stopped_in,",
+                "  output tri0        capture_status_in,",
             ).replace(
                 "assign unused = resetn;",
                 "assign mem_ahb_hreadyout = 1'b1;\n"
                 "MAIN main(\n"
                 "  .cambuf_int2_in(cambuf_int2_in),\n"
-                "  .capture_stopped_in(capture_stopped_in),\n"
+                "  .capture_status_in(capture_status_in),\n"
                 ");"
                 "",
             ),
@@ -79,6 +78,25 @@ class PrepareLogicWrapperTests(unittest.TestCase):
         before = wrapper.read_bytes()
         self.assertFalse(MODULE.patch_wrapper(wrapper, body))
         self.assertEqual(before, wrapper.read_bytes())
+
+    def test_header_is_refreshed_from_generated_template(self):
+        wrapper = self.root / "facial_v2.v"
+        template = self.root / "facial_v2_tmpl.v"
+        body = self.root / "facial_v2_body.vh"
+        wrapper.write_text(STUB, encoding="utf-8")
+        template.write_text(
+            STUB.replace(
+                "output tri0 cambuf_int2_in,",
+                "output tri0 cambuf_int2_in,\n  input tri0 capture_status_in,",
+            ),
+            encoding="utf-8",
+        )
+        body.write_text(BODY, encoding="utf-8")
+        self.assertTrue(MODULE.patch_wrapper(wrapper, body))
+        text = wrapper.read_text(encoding="utf-8")
+        self.assertIn("input tri0 capture_status_in,", text)
+        self.assertIn("MAIN main(", text)
+        self.assertFalse(MODULE.patch_wrapper(wrapper, body))
 
     def test_stale_main_body_is_replaced(self):
         wrapper = self.root / "facial_v2.v"

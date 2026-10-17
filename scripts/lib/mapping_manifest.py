@@ -33,7 +33,7 @@ manifest = {
     'retiming': 100,
     'top': 'board',
     'generated_at': datetime.now(timezone.utc).isoformat(),
-    'sv2v_defines': [],
+    'sv2v_defines': ['ALTA_SYN'],
     'mapping_script_sha256': digest(Path(mapping_script)),
     'mapping_helper_sha256': digest(Path(__file__)),
     'sv2v_version': sv2v_version,

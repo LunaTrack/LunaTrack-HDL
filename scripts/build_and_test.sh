@@ -9,7 +9,7 @@ usage() {
     cat <<'USAGE'
 Usage: build_and_test.sh [fit_batch.sh options]
 
-Run the current regression, Prepare LOGIC, mapping, and the timing batch. Any
+Run Prepare LOGIC, the current regression, mapping, and the timing batch. Any
 arguments are passed to fit_batch.sh after its generated regression log.
 USAGE
 }
@@ -22,11 +22,12 @@ fi
 regression_log="$workspace_dir/logic/build/build_regression.log"
 mkdir -p "$(dirname -- "$regression_log")"
 
+"$script_dir/prepare_logic.sh"
+
 if ! "$script_dir/regression.sh" 2>&1 | tee "$regression_log"; then
     printf 'ERROR: regression failed; see %s\n' "$regression_log" >&2
     exit 1
 fi
 
-"$script_dir/prepare_logic.sh"
 "$script_dir/map_logic.sh"
 "$script_dir/fit_batch.sh" --regression-log "$regression_log" "$@"
