@@ -42,8 +42,6 @@ bool                                                    corrupt_dma_bytes = fals
 std::unordered_map<std::uint32_t, const volatile void*> dma_addresses;
 std::uint32_t                                           next_dma_address = 1U;
 std::uint32_t                                           dma_config_count = 0U;
-std::uint32_t                                           crc_reset_count = 0U;
-std::uint32_t                                           crc_read_count = 0U;
 std::uint32_t                                           halt_active_clear_with_enable_count = 0U;
 std::uint64_t                                           fake_cycles = 0U;
 const std::uint8_t*                                     last_dma_source = nullptr;
@@ -160,7 +158,6 @@ void CRC_SetPolyCoef(CRC_TypeDef* crc, std::uint32_t value) {
 }
 void CRC_ResetData(CRC_TypeDef* crc) {
     crc->DR = crc->INIT;
-    ++crc_reset_count;
 }
 void CRC_FeedData8(CRC_TypeDef* crc, std::uint8_t value) {
     crc->DR ^= value;
@@ -171,7 +168,6 @@ void CRC_FeedData8(CRC_TypeDef* crc, std::uint8_t value) {
 std::uint32_t CRC_ReadData32(CRC_TypeDef* crc) {
     // Models CRC0: the data register is returned raw, without the IEEE
     // final XOR.  The driver applies that XOR itself.
-    ++crc_read_count;
     return crc->DR;
 }
 
