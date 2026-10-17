@@ -8,7 +8,7 @@ from pathlib import Path
 Import("env")
 
 def normalize_compiledb(source, target, env):
-    path = Path(env.subst("$PROJECT_DIR")) / "compile_commands.json"
+    path = Path(env.subst("$COMPILATIONDB_PATH"))
 
     if not path.exists():
         return
