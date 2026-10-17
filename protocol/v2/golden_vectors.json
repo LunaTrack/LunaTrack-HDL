@@ -1,0 +1,16 @@
+{
+  "data_version": 2,
+  "header_bytes": 18,
+  "payload_bytes": 1400,
+  "record_bytes": 1418,
+  "record": {
+    "stream_id": 2,
+    "capture_epoch": 4660,
+    "sequence": 2309737967,
+    "flags": 0,
+    "payload_pattern": "byte[index] = index modulo 256",
+    "metadata_hex": "32c5020234120000efcdab897805",
+    "crc32_hex": "06c2e947",
+    "header_hex": "32c5020234120000efcdab89780547e9c206"
+  }
+}

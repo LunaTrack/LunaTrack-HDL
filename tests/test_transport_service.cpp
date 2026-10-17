@@ -1,10 +1,14 @@
 #include <array>
 #include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <deque>
 #include <vector>
 
+#include "assertions/assertion_handler.hpp"
 #include "transport/internal/chunk_queue.hpp"
+#include "transport/protocol/cobs_codec.hpp"
 #include "transport/protocol/cobs_codec.hpp"
 #include "transport/protocol/protocol_codec.hpp"
 #include "transport/transport_service.hpp"
@@ -14,21 +18,54 @@ namespace {
 using ft::transport::BackendPoll;
 using ft::transport::CaptureState;
 using ft::transport::ChunkDescriptor;
-using ft::transport::k_chunk_flag_capture_start;
 using ft::transport::TransportService;
 using ft::transport::internal::TransportBackend;
-using ft::transport::internal::TransportObserver;
+
+std::uint32_t crc32_ieee(const void* data, std::size_t bytes) {
+    const std::uint8_t* source = static_cast<const std::uint8_t*>(data);
+    std::uint32_t       crc = 0xFFFFFFFFU;
+    for (std::size_t index = 0U; index < bytes; ++index) {
+        crc ^= source[index];
+        for (unsigned int bit = 0U; bit < 8U; ++bit) {
+            crc = (crc >> 1U) ^ ((crc & 1U) != 0U ? 0xEDB88320U : 0U);
+        }
+    }
+    return crc ^ 0xFFFFFFFFU;
+}
+
+// Decodes the first COBS frame of a TX capture into its decoded bytes.
+std::vector<std::uint8_t> decode_reply(const std::vector<std::uint8_t>& tx) {
+    std::size_t length = 0U;
+    while (length < tx.size() && tx[length] != 0U) ++length;
+    std::array<std::uint8_t, ft::transport::CONTROL_DECODED_MAX> decoded {};
+    std::size_t decoded_bytes = 0U;
+    const bool ok = ft::transport::protocol::CobsCodec::decode(tx.data(), length, decoded.data(), decoded.size(), decoded_bytes);
+    assert(ok);
+    return std::vector<std::uint8_t>(decoded.begin(), decoded.begin() + decoded_bytes);
+}
 
 class FakeBackend final : public TransportBackend {
 public:
-    void initialize() override {}
-    std::uint8_t gpio4_levels() const override { return gpio4_; }
-    std::uint8_t gpio9_levels() const override { return gpio9_; }
-    bool capture_stopped() const override { return capture_stopped_; }
-    bool c5_ready() const override { return ready_; }
-    void set_cam_stabilized(bool enabled) override {
-        cam_stabilized_ = enabled;
-        capture_stopped_ = !enabled;
+    void         initialize() override {}
+    std::uint8_t gpio4_levels() const override {
+        return gpio4_;
+    }
+    bool capture_status() const override {
+        return capture_status_;
+    }
+    bool ahb_overflow() const override {
+        return overflow_;
+    }
+    bool c5_ready() const override {
+        return ready_;
+    }
+    void set_capture_ctrl(bool enabled) override {
+        capture_ctrl_ = enabled;
+        if (auto_acknowledge_) capture_status_ = enabled;
+        if (!enabled) {
+            gpio4_ = 0U;
+            overflow_ = false;
+        }
     }
     void clear_gpio4_interrupt(std::uint8_t) override {}
 
@@ -38,27 +75,24 @@ public:
         rx_.pop_front();
         return true;
     }
-    std::size_t uart_send(
-        const std::uint8_t* data,
-        std::size_t bytes
-    ) override {
-        const std::size_t accepted =
-            bytes < uart_tx_limit_ ? bytes : uart_tx_limit_;
+    std::size_t uart_send(const std::uint8_t* data, std::size_t bytes) override {
+        const std::size_t accepted = bytes < uart_tx_limit_ ? bytes : uart_tx_limit_;
         tx_.insert(tx_.end(), data, data + accepted);
         return accepted;
     }
-    std::uint32_t now_us() const override { return now_; }
+    std::uint32_t now_us() const override {
+        return now_;
+    }
 
-    void start_crc(
-        const std::uint8_t* metadata,
-        std::size_t metadata_bytes,
-        const std::uint8_t*,
-        std::size_t
-    ) override {
-        crc_ = ft::transport::protocol::ProtocolCodec::crc32_ieee(
-            metadata,
-            metadata_bytes
-        );
+    void start_crc(const std::uint8_t* metadata,
+                   std::size_t         metadata_bytes,
+                   const std::uint8_t* payload,
+                   std::size_t         payload_bytes) override {
+        (void) payload_bytes;
+        crc_ = crc32_ieee(metadata, metadata_bytes);
+        last_metadata_.assign(metadata, metadata + metadata_bytes);
+        last_payload_ = reinterpret_cast<std::uintptr_t>(payload);
+        ++crc_starts_;
         crc_pending_ = true;
     }
     BackendPoll poll_crc(std::uint32_t& value) override {
@@ -72,20 +106,7 @@ public:
         crc_pending_ = false;
         return true;
     }
-    bool crc32_qualification(
-        const std::uint8_t* data,
-        std::size_t bytes,
-        std::uint32_t& value
-    ) override {
-        value = ft::transport::protocol::ProtocolCodec::crc32_ieee(data, bytes);
-        return true;
-    }
-    bool start_wrdma(
-        const std::uint8_t*,
-        std::size_t,
-        const std::uint8_t*,
-        std::size_t
-    ) override {
+    bool start_wrdma(const std::uint8_t*, std::size_t, const std::uint8_t*, std::size_t) override {
         wrdma_pending_ = true;
         return true;
     }
@@ -120,21 +141,55 @@ public:
     void enter_critical() override {}
     void leave_critical() override {}
 
+    std::uint32_t crc_starts() const {
+        return crc_starts_;
+    }
+    std::uint32_t last_epoch() const {
+        return ft::transport::protocol::ProtocolCodec::read_le16(last_metadata_.data() + 4U);
+    }
+    std::uint32_t last_sequence() const {
+        return ft::transport::protocol::ProtocolCodec::read_le32(last_metadata_.data() + 8U);
+    }
+    std::uintptr_t last_payload() const {
+        return last_payload_;
+    }
+
     void chunk_event(std::uint8_t stream) {
         gpio4_ ^= (std::uint8_t) (1U << (stream + 1U));
     }
-    void frame_snapshot(std::uint8_t stream) {
-        gpio9_ ^= (std::uint8_t) (1U << stream);
+    void set_auto_acknowledge(bool enabled) {
+        auto_acknowledge_ = enabled;
     }
-    void advance(std::uint32_t us) { now_ += us; }
-    void set_ready(bool ready) { ready_ = ready; }
-    void hold_crc(bool hold) { hold_crc_ = hold; }
-    void hold_wrdma(bool hold) { hold_wrdma_ = hold; }
-    void fail_wrdma(bool fail) { fail_wrdma_ = fail; }
+    void set_capture_status(bool enabled) {
+        capture_status_ = enabled;
+    }
+    bool capture_ctrl() const {
+        return capture_ctrl_;
+    }
+    void set_overflow(bool enabled) {
+        overflow_ = enabled;
+    }
+    void advance(std::uint32_t us) {
+        now_ += us;
+    }
+    void set_ready(bool ready) {
+        ready_ = ready;
+    }
+    void hold_crc(bool hold) {
+        hold_crc_ = hold;
+    }
+    void hold_wrdma(bool hold) {
+        hold_wrdma_ = hold;
+    }
+    void fail_wrdma(bool fail) {
+        fail_wrdma_ = fail;
+    }
     void push_uart(const std::vector<std::uint8_t>& frame) {
         for (const std::uint8_t byte : frame) rx_.push_back(byte);
     }
-    void set_uart_tx_limit(std::size_t limit) { uart_tx_limit_ = limit; }
+    void set_uart_tx_limit(std::size_t limit) {
+        uart_tx_limit_ = limit;
+    }
     std::vector<std::uint8_t> take_uart_tx() {
         std::vector<std::uint8_t> result = tx_;
         tx_.clear();
@@ -142,95 +197,47 @@ public:
     }
 
 private:
-    std::uint8_t gpio4_ = ft::transport::k_gpio4_capture_stopped;
-    std::uint8_t gpio9_ = 0U;
-    bool capture_stopped_ = true;
-    bool cam_stabilized_ = false;
-    bool ready_ = true;
-    std::uint32_t now_ = 0U;
-    std::uint32_t crc_ = 0U;
-    bool crc_pending_ = false;
-    bool hold_crc_ = false;
-    bool wrdma_pending_ = false;
-    bool hold_wrdma_ = false;
-    bool fail_wrdma_ = false;
-    bool wrdone_pending_ = false;
-    std::deque<std::uint8_t> rx_{};
-    std::vector<std::uint8_t> tx_{};
-    std::size_t uart_tx_limit_ = 1024U;
+    std::uint8_t              gpio4_ = 0U;
+    bool                      capture_status_ = false;
+    bool                      capture_ctrl_ = false;
+    bool                      auto_acknowledge_ = true;
+    bool                      overflow_ = false;
+    bool                      ready_ = true;
+    std::uint32_t             now_ = 0U;
+    std::uint32_t             crc_ = 0U;
+    std::uint32_t             crc_starts_ = 0U;
+    std::vector<std::uint8_t> last_metadata_ {};
+    std::uintptr_t            last_payload_ = 0U;
+    bool                      crc_pending_ = false;
+    bool                      hold_crc_ = false;
+    bool                      wrdma_pending_ = false;
+    bool                      hold_wrdma_ = false;
+    bool                      fail_wrdma_ = false;
+    bool                      wrdone_pending_ = false;
+    std::deque<std::uint8_t>  rx_ {};
+    std::vector<std::uint8_t> tx_ {};
+    std::size_t               uart_tx_limit_ = 1024U;
 };
 
-class RecordingObserver final : public TransportObserver {
-public:
-    void on_descriptor(const ChunkDescriptor& descriptor) override {
-        descriptors.push_back(descriptor);
-    }
-
-    void on_record_complete(
-        const ChunkDescriptor& descriptor,
-        bool success,
-        std::uint32_t
-    ) override {
-        if (success) completed.push_back(descriptor);
-    }
-
-    void on_record_discarded(const ChunkDescriptor& descriptor) override {
-        discarded.push_back(descriptor);
-    }
-
-    void on_isr_timing(std::uint32_t, std::uint32_t) override {
-        ++isr_count;
-    }
-
-    std::deque<ChunkDescriptor> descriptors{};
-    std::deque<ChunkDescriptor> completed{};
-    std::deque<ChunkDescriptor> discarded{};
-    std::uint32_t isr_count = 0U;
-};
-
-std::vector<std::uint8_t> make_control_frame(
-    ft::transport::ControlType type,
-    std::uint16_t transaction
-) {
-    std::array<std::uint8_t, ft::transport::k_control_decoded_max> decoded{};
-    ft::transport::protocol::ProtocolCodec::write_le16(
-        decoded.data() + 2U,
-        transaction
-    );
-    decoded[0] = ft::transport::k_control_version;
+std::vector<std::uint8_t> make_control_frame(ft::transport::ControlType type, std::uint16_t transaction) {
+    std::array<std::uint8_t, ft::transport::CONTROL_DECODED_MAX> decoded {};
+    ft::transport::protocol::ProtocolCodec::write_le16(decoded.data() + 2U, transaction);
+    decoded[0] = ft::transport::CONTROL_VERSION;
     decoded[1] = static_cast<std::uint8_t>(type);
-    ft::transport::protocol::ProtocolCodec::write_le16(
-        decoded.data() + 4U,
-        0U
-    );
-    const std::uint16_t crc =
-        ft::transport::protocol::ProtocolCodec::crc16_ccitt(
-            decoded.data(),
-            6U
-        );
-    ft::transport::protocol::ProtocolCodec::write_le16(
-        decoded.data() + 6U,
-        crc
-    );
-    std::array<std::uint8_t, ft::transport::k_control_encoded_max> encoded{};
-    std::size_t encoded_bytes = 0U;
-    const bool encoded_ok = ft::transport::protocol::CobsCodec::encode(
-        decoded.data(),
-        8U,
-        encoded.data(),
-        encoded.size(),
-        encoded_bytes
-    );
+    ft::transport::protocol::ProtocolCodec::write_le16(decoded.data() + 4U, 0U);
+    const std::uint16_t crc = ft::transport::protocol::ProtocolCodec::crc16_ccitt(decoded.data(), 6U);
+    ft::transport::protocol::ProtocolCodec::write_le16(decoded.data() + 6U, crc);
+    std::array<std::uint8_t, ft::transport::CONTROL_ENCODED_MAX> encoded {};
+    std::size_t                                                  encoded_bytes = 0U;
+    const bool                                                   encoded_ok
+        = ft::transport::protocol::CobsCodec::encode(decoded.data(), 8U, encoded.data(), encoded.size(), encoded_bytes);
     assert(encoded_ok);
-    std::vector<std::uint8_t> result(
-        encoded.begin(),
-        encoded.begin() + encoded_bytes
-    );
+    std::vector<std::uint8_t> result(encoded.begin(), encoded.begin() + encoded_bytes);
     result.push_back(0U);
     return result;
 }
 
-}  // namespace
+} // namespace
 
 namespace ft::transport {
 
@@ -238,25 +245,27 @@ namespace ft::transport {
 // seeds wrap-boundary state without adding a production register or method.
 class TransportServiceTestAccess {
 public:
-    static void seed_sequence(
-        TransportService& service,
-        std::uint8_t stream,
-        std::uint32_t sequence,
-        bool stream_started
-    ) {
-        service.next_sequence_[stream].store(
-            sequence,
-            std::memory_order_relaxed
-        );
-        service.epoch_stream_started_[stream] = stream_started;
+    static void seed_sequence(TransportService& service, std::uint8_t stream, std::uint32_t sequence) {
+        service.next_sequence[stream].store(sequence, std::memory_order_relaxed);
     }
 
     static void seed_epoch(TransportService& service, std::uint16_t epoch) {
-        service.state_.status.capture_epoch = epoch;
+        service.state.status.capture_epoch = epoch;
     }
 };
 
-}  // namespace ft::transport
+} // namespace ft::transport
+
+namespace ft::assertions {
+
+// Host tests have no panic handler.  A PANIC reached here is a test failure:
+// the abort is the only way the host run can stop on an acknowledgment timeout.
+void AssertionHandler::fail(const AssertionInfo& info) {
+    std::fprintf(stderr, "PANIC: %s (%s:%u)\n", info.msg, info.file, info.line);
+    std::abort();
+}
+
+} // namespace ft::assertions
 
 namespace ft::transport::internal {
 
@@ -265,69 +274,38 @@ TransportBackend& sdk_transport_backend() {
     return backend;
 }
 
-}  // namespace ft::transport::internal
+} // namespace ft::transport::internal
 
 int main() {
     ft::transport::internal::ChunkQueue queue;
-    ChunkDescriptor queued{};
+    ChunkDescriptor                     queued {};
     for (std::uint32_t index = 0U; index < 100000U; ++index) {
         queued.sequence = index;
         assert(queue.push(queued));
-        ChunkDescriptor popped{};
+        ChunkDescriptor popped {};
         assert(queue.pop(popped));
         assert(popped.sequence == index);
     }
 
-    FakeBackend backend;
-    RecordingObserver observer;
-    TransportService service(backend, &observer);
+    FakeBackend      backend;
+    TransportService service(backend);
     service.initialize();
-    assert(service.status().capture_state ==
-           ft::transport::CaptureState::STOPPED);
+    assert(service.status().capture_state == ft::transport::CaptureState::STOPPED);
     assert(service.request_start());
     service.poll();
-    assert(service.status().capture_state ==
-           ft::transport::CaptureState::RUNNING);
+    assert(service.status().capture_state == ft::transport::CaptureState::RUNNING);
 
     backend.chunk_event(0U);
     service.on_gpio4_interrupt();
-    assert(observer.isr_count == 1U);
-    assert(observer.descriptors.size() == 1U);
-    assert(
-        (observer.descriptors.front().flags &
-         ft::transport::k_chunk_flag_capture_start) != 0U
-    );
-    service.poll();
-    service.poll();
-    service.poll();
-    service.poll();
-    assert(observer.completed.size() == 1U);
+    for (unsigned int index = 0U; index < 4U; ++index) service.poll();
+    assert(service.status().records_sent == 1U);
 
-    backend.frame_snapshot(0U);
     backend.chunk_event(1U);
     service.on_gpio4_interrupt();
-    assert(observer.isr_count == 2U);
-    assert(observer.descriptors.size() == 2U);
-    assert(
-        (observer.descriptors.back().flags &
-         ft::transport::k_chunk_flag_frame_end) == 0U
-    );
     backend.chunk_event(0U);
     service.on_gpio4_interrupt();
-    assert(observer.descriptors.size() == 3U);
-    assert(
-        (observer.descriptors.back().flags &
-         ft::transport::k_chunk_flag_frame_end) != 0U
-    );
-    service.poll();
-    service.poll();
-    service.poll();
-    service.poll();
-    service.poll();
-    service.poll();
-    service.poll();
-    service.poll();
-    assert(observer.completed.size() == 3U);
+    for (unsigned int index = 0U; index < 8U; ++index) service.poll();
+    assert(service.status().records_sent == 3U);
 
     backend.set_ready(false);
     backend.chunk_event(2U);
@@ -340,28 +318,25 @@ int main() {
     service.poll();
     service.poll();
     service.poll();
-    assert(observer.completed.size() == 4U);
+    assert(service.status().records_sent == 4U);
 
     assert(service.request_restart());
     for (unsigned int index = 0U; index < 4U; ++index) service.poll();
-    assert(service.status().capture_state ==
-           ft::transport::CaptureState::RUNNING);
+    assert(service.status().capture_state == ft::transport::CaptureState::RUNNING);
     assert(service.status().capture_epoch == 2U);
 
     backend.chunk_event(1U);
     service.on_gpio4_interrupt();
     assert(service.request_stop());
     service.poll();
-    assert(service.status().capture_state ==
-           ft::transport::CaptureState::STOPPED);
+    assert(service.status().capture_state == ft::transport::CaptureState::STOPPED);
     assert(service.status().pending_chunks[1] == 0U);
 
     // A stop during CRC discards the owned descriptor.  It is not a failed
     // record: the worker never started SPI and normal STOP must remain
     // successful.
-    FakeBackend crc_stop_backend;
-    RecordingObserver crc_stop_observer;
-    TransportService crc_stop_service(crc_stop_backend, &crc_stop_observer);
+    FakeBackend      crc_stop_backend;
+    TransportService crc_stop_service(crc_stop_backend);
     crc_stop_service.initialize();
     assert(crc_stop_service.request_start());
     crc_stop_service.poll();
@@ -371,70 +346,74 @@ int main() {
     crc_stop_service.poll();
     assert(crc_stop_service.request_stop());
     crc_stop_service.poll();
-    assert(crc_stop_service.status().capture_state ==
-           CaptureState::STOPPING);
+    assert(crc_stop_service.status().capture_state == CaptureState::STOPPING);
     crc_stop_service.poll();
     assert(crc_stop_service.status().capture_state == CaptureState::STOPPED);
-    assert(crc_stop_observer.completed.empty());
-    assert(crc_stop_observer.discarded.size() == 1U);
+    assert(crc_stop_service.status().records_sent == 0U);
+    assert(crc_stop_service.status().pending_chunks[0] == 0U);
 
     // State-changing commands are serialized.  A duplicate STOP received
     // while STOPPING is held until the one transition completes, then the
     // completed reply is safe to replay with the same transaction ID.
-    FakeBackend control_backend;
-    TransportService control_service(control_backend, nullptr);
+    FakeBackend      control_backend;
+    TransportService control_service(control_backend);
     control_service.initialize();
-    control_backend.push_uart(make_control_frame(
-        ft::transport::ControlType::START_CAPTURE,
-        10U
-    ));
+    control_backend.push_uart(make_control_frame(ft::transport::ControlType::START_CAPTURE, 10U));
     control_service.poll();
-    const std::vector<std::uint8_t> start_reply =
-        control_backend.take_uart_tx();
+    const std::vector<std::uint8_t> start_reply = control_backend.take_uart_tx();
     assert(!start_reply.empty());
     control_backend.hold_crc(true);
     control_backend.chunk_event(0U);
     control_service.on_gpio4_interrupt();
     control_service.poll();
-    control_backend.push_uart(make_control_frame(
-        ft::transport::ControlType::STOP_CAPTURE,
-        11U
-    ));
+    control_backend.push_uart(make_control_frame(ft::transport::ControlType::STOP_CAPTURE, 11U));
     control_service.poll();
-    control_backend.push_uart(make_control_frame(
-        ft::transport::ControlType::STOP_CAPTURE,
-        11U
-    ));
+    control_backend.push_uart(make_control_frame(ft::transport::ControlType::STOP_CAPTURE, 11U));
     control_service.poll();
-    const std::vector<std::uint8_t> stop_reply =
-        control_backend.take_uart_tx();
+    const std::vector<std::uint8_t> stop_reply = control_backend.take_uart_tx();
     assert(!stop_reply.empty());
     assert(control_service.status().capture_state == CaptureState::STOPPED);
-    control_backend.push_uart(make_control_frame(
-        ft::transport::ControlType::STOP_CAPTURE,
-        11U
-    ));
+    control_backend.push_uart(make_control_frame(ft::transport::ControlType::STOP_CAPTURE, 11U));
     control_service.poll();
     assert(control_backend.take_uart_tx() == stop_reply);
+
+    // While a START acknowledgment is pending, HELLO and STATUS are still
+    // answered, and a different capture-control command is NACKed.
+    FakeBackend pending_backend;
+    pending_backend.set_auto_acknowledge(false);
+    TransportService pending_service(pending_backend);
+    pending_service.initialize();
+    pending_backend.push_uart(make_control_frame(ft::transport::ControlType::START_CAPTURE, 30U));
+    pending_service.poll();
+    assert(pending_backend.take_uart_tx().empty());
+    assert(pending_service.status().capture_state == CaptureState::STARTING);
+    pending_backend.push_uart(make_control_frame(ft::transport::ControlType::STATUS, 31U));
+    pending_service.poll();
+    const std::vector<std::uint8_t> status_reply = decode_reply(pending_backend.take_uart_tx());
+    assert(status_reply[1] == static_cast<std::uint8_t>(ft::transport::ControlType::ACK));
+    assert(status_reply[6 + 6] == 1U); // capture active while STARTING
+    assert(status_reply[6 + 7] == 1U); // pinmap ready
+    pending_backend.push_uart(make_control_frame(ft::transport::ControlType::HELLO, 32U));
+    pending_service.poll();
+    const std::vector<std::uint8_t> hello_reply = decode_reply(pending_backend.take_uart_tx());
+    assert(hello_reply[1] == static_cast<std::uint8_t>(ft::transport::ControlType::ACK));
+    pending_backend.push_uart(make_control_frame(ft::transport::ControlType::STOP_CAPTURE, 33U));
+    pending_service.poll();
+    const std::vector<std::uint8_t> nack_reply = decode_reply(pending_backend.take_uart_tx());
+    assert(nack_reply[1] == static_cast<std::uint8_t>(ft::transport::ControlType::NACK));
+    pending_backend.set_capture_status(true);
+    pending_service.poll();
+    assert(pending_service.status().capture_state == CaptureState::RUNNING);
 
     // A one-byte TX FIFO never blocks the main loop; repeated polls drain a
     // complete bounded response without losing the command protocol state.
     control_backend.set_uart_tx_limit(1U);
-    control_backend.push_uart(make_control_frame(
-        ft::transport::ControlType::STATUS,
-        12U
-    ));
+    control_backend.push_uart(make_control_frame(ft::transport::ControlType::STATUS, 12U));
     for (unsigned int poll = 0U; poll < 128U; ++poll) {
         control_service.poll();
-        if (!control_backend.take_uart_tx().empty()) {
-            // The FIFO bound is exercised by each poll.  Continue until the
-            // pending response has drained on a subsequent status request.
-        }
+        static_cast<void>(control_backend.take_uart_tx());
     }
-    control_backend.push_uart(make_control_frame(
-        ft::transport::ControlType::STATUS,
-        13U
-    ));
+    control_backend.push_uart(make_control_frame(ft::transport::ControlType::STATUS, 13U));
     for (unsigned int poll = 0U; poll < 128U; ++poll) {
         control_service.poll();
     }
@@ -442,9 +421,8 @@ int main() {
 
     // STOP preserves a descriptor after SPI DMA has started: WRDMA and
     // WR_DONE finish, then the lifecycle acknowledges STOP without a discard.
-    FakeBackend inflight_backend;
-    RecordingObserver inflight_observer;
-    TransportService inflight_service(inflight_backend, &inflight_observer);
+    FakeBackend      inflight_backend;
+    TransportService inflight_service(inflight_backend);
     inflight_service.initialize();
     assert(inflight_service.request_start());
     inflight_service.poll();
@@ -455,19 +433,18 @@ int main() {
     inflight_service.poll();
     assert(inflight_service.request_stop());
     inflight_service.poll();
-    assert(inflight_observer.completed.empty());
+    assert(inflight_service.status().records_sent == 0U);
     inflight_backend.hold_wrdma(false);
     inflight_service.poll();
     inflight_service.poll();
     inflight_service.poll();
     assert(inflight_service.status().capture_state == CaptureState::STOPPED);
-    assert(inflight_observer.completed.size() == 1U);
-    assert(inflight_observer.discarded.empty());
+    assert(inflight_service.status().records_sent == 1U);
 
-    // A real SPI error and a deadline both fault the epoch.  An explicit
-    // RESTART is then the only path that creates a new running epoch.
-    FakeBackend error_backend;
-    TransportService error_service(error_backend, nullptr);
+    // A real SPI error faults the epoch.  An explicit RESTART is then the
+    // only path that creates a new running epoch.
+    FakeBackend      error_backend;
+    TransportService error_service(error_backend);
     error_service.initialize();
     assert(error_service.request_start());
     error_service.poll();
@@ -484,8 +461,10 @@ int main() {
     error_service.poll();
     assert(error_service.status().capture_state == CaptureState::RUNNING);
 
-    FakeBackend timeout_backend;
-    TransportService timeout_service(timeout_backend, nullptr);
+    // A hung DMA is cancelled by the worker deadline: the error counter is
+    // incremented once and the epoch faults.
+    FakeBackend      timeout_backend;
+    TransportService timeout_service(timeout_backend);
     timeout_service.initialize();
     assert(timeout_service.request_start());
     timeout_service.poll();
@@ -497,42 +476,27 @@ int main() {
     timeout_backend.advance(1001U);
     timeout_service.poll();
     assert(timeout_service.status().capture_state == CaptureState::FAULT);
-    assert(timeout_service.status().dma_errors != 0U);
+    assert(timeout_service.status().dma_errors == 1U);
 
-    // A sequence wrap is not a new capture-start marker.  Epoch wrap skips
-    // zero, which remains reserved as the uninitialized value.
-    FakeBackend wrap_backend;
-    RecordingObserver wrap_observer;
-    TransportService wrap_service(wrap_backend, &wrap_observer);
+    // Sequence wrap stays in the same epoch. Epoch wrap skips zero, which
+    // remains reserved as the uninitialized value.
+    FakeBackend      wrap_backend;
+    TransportService wrap_service(wrap_backend);
     wrap_service.initialize();
     assert(wrap_service.request_start());
     wrap_service.poll();
-    ft::transport::TransportServiceTestAccess::seed_sequence(
-        wrap_service,
-        0U,
-        0xFFFFFFFFU,
-        true
-    );
-    ft::transport::TransportServiceTestAccess::seed_epoch(
-        wrap_service,
-        0xFFFFU
-    );
+    ft::transport::TransportServiceTestAccess::seed_sequence(wrap_service, 0U, 0xFFFFFFFFU);
+    ft::transport::TransportServiceTestAccess::seed_epoch(wrap_service, 0xFFFFU);
     wrap_backend.chunk_event(0U);
     wrap_service.on_gpio4_interrupt();
-    assert(!wrap_observer.descriptors.empty());
-    assert(wrap_observer.descriptors.back().sequence == 0xFFFFFFFFU);
-    assert(wrap_observer.descriptors.back().capture_epoch == 0xFFFFU);
-    assert((wrap_observer.descriptors.back().flags &
-            k_chunk_flag_capture_start) == 0U);
+    for (unsigned int index = 0U; index < 4U; ++index) wrap_service.poll();
+    assert(wrap_backend.crc_starts() == 1U);
+    assert(wrap_backend.last_sequence() == 0xFFFFFFFFU);
+    assert(wrap_backend.last_epoch() == 0xFFFFU);
     wrap_backend.chunk_event(0U);
     wrap_service.on_gpio4_interrupt();
-    assert(wrap_observer.descriptors.back().sequence == 0U);
-    assert((wrap_observer.descriptors.back().flags &
-            k_chunk_flag_capture_start) == 0U);
-    wrap_service.poll();
-    wrap_service.poll();
-    wrap_service.poll();
-    wrap_service.poll();
+    for (unsigned int index = 0U; index < 4U; ++index) wrap_service.poll();
+    assert(wrap_backend.last_sequence() == 0U);
     assert(wrap_service.request_stop());
     wrap_service.poll();
     wrap_service.poll();
@@ -540,20 +504,8 @@ int main() {
     wrap_service.poll();
     assert(wrap_service.status().capture_epoch == 1U);
 
-    std::array<std::uint8_t, 9U> vector{
-        '1', '2', '3', '4', '5', '6', '7', '8', '9'
-    };
-    std::uint32_t actual = 0U;
-    assert(service.crc32_hardware_qualification(
-        vector.data(),
-        vector.size(),
-        0xCBF43926U,
-        actual
-    ));
-
-    FakeBackend overflow_backend;
-    RecordingObserver overflow_observer;
-    TransportService overflow_service(overflow_backend, &overflow_observer);
+    FakeBackend      overflow_backend;
+    TransportService overflow_service(overflow_backend);
     overflow_service.initialize();
     assert(overflow_service.request_start());
     overflow_service.poll();
@@ -562,15 +514,91 @@ int main() {
         overflow_service.on_gpio4_interrupt();
     }
     overflow_service.poll();
-    assert(overflow_service.status().capture_state ==
-           ft::transport::CaptureState::FAULT);
+    assert(overflow_service.status().capture_state == ft::transport::CaptureState::FAULT);
     overflow_service.poll();
-    assert(overflow_service.status().capture_state ==
-           ft::transport::CaptureState::FAULT);
+    assert(overflow_service.status().capture_state == ft::transport::CaptureState::FAULT);
     assert(overflow_service.request_restart());
     overflow_service.poll();
     overflow_service.poll();
-    assert(overflow_service.status().capture_state ==
-           ft::transport::CaptureState::RUNNING);
+    assert(overflow_service.status().capture_state == ft::transport::CaptureState::RUNNING);
+
+    // An early camera can complete chunks while the all-camera ACK is LOW.
+    // A STOP during arming waits for the HIGH ACK before sending LOW.
+    FakeBackend delayed_backend;
+    delayed_backend.set_auto_acknowledge(false);
+    TransportService delayed_service(delayed_backend);
+    delayed_service.initialize();
+    assert(delayed_service.request_start());
+    delayed_service.poll();
+    assert(delayed_service.status().capture_state == CaptureState::STARTING);
+    assert(delayed_backend.capture_ctrl());
+    delayed_backend.chunk_event(0U);
+    delayed_service.on_gpio4_interrupt();
+    assert(delayed_service.request_stop());
+    delayed_service.poll();
+    assert(delayed_backend.capture_ctrl());
+    assert(delayed_service.status().capture_state == CaptureState::STOPPING);
+    assert(!delayed_service.request_start());
+    delayed_backend.set_capture_status(true);
+    delayed_service.poll();
+    assert(!delayed_backend.capture_ctrl());
+    // Reset edges while the stop acknowledgment propagates are ignored.
+    delayed_service.on_gpio4_interrupt();
+    delayed_service.poll();
+    assert(delayed_service.status().capture_state == CaptureState::STOPPING);
+    delayed_backend.set_capture_status(false);
+    delayed_service.poll();
+    assert(delayed_service.status().capture_state == CaptureState::STOPPED);
+    assert(delayed_service.status().records_sent == 0U);
+    assert(delayed_service.request_start());
+    delayed_backend.chunk_event(0U);
+    delayed_service.on_gpio4_interrupt();
+    for (unsigned int index = 0U; index < 8U; ++index) delayed_service.poll();
+    assert(delayed_backend.last_sequence() == 0U);
+    assert(delayed_backend.last_epoch() == 2U);
+    assert(delayed_backend.last_payload() == ft::transport::CAMERA_SRAM_BASE);
+    assert(delayed_service.status().records_sent == 1U);
+    delayed_backend.set_capture_status(true);
+    delayed_service.poll();
+    assert(delayed_service.status().capture_state == CaptureState::RUNNING);
+
+    FakeBackend      uart_ack_backend;
+    uart_ack_backend.set_auto_acknowledge(false);
+    TransportService uart_ack_service(uart_ack_backend);
+    uart_ack_service.initialize();
+    uart_ack_backend.push_uart(make_control_frame(ft::transport::ControlType::START_CAPTURE, 20U));
+    uart_ack_service.poll();
+    assert(uart_ack_backend.take_uart_tx().empty());
+    uart_ack_service.poll();
+    assert(uart_ack_backend.take_uart_tx().empty());
+    uart_ack_backend.set_capture_status(true);
+    uart_ack_service.poll();
+    assert(!uart_ack_backend.take_uart_tx().empty());
+
+    // A sticky FPGA FIFO overflow aborts exactly one epoch. IRQ sampling
+    // must not enqueue the coincident chunk, and polling must not recount it.
+    FakeBackend      fifo_backend;
+    TransportService fifo_service(fifo_backend);
+    fifo_service.initialize();
+    assert(fifo_service.request_start());
+    fifo_service.poll();
+    fifo_backend.set_overflow(true);
+    fifo_backend.chunk_event(0U);
+    fifo_service.on_gpio4_interrupt();
+    fifo_service.poll();
+    fifo_service.poll();
+    assert(fifo_backend.crc_starts() == 0U);
+    assert(fifo_service.status().capture_state == CaptureState::FAULT);
+    assert(fifo_service.status().source_overruns == 1U);
+    assert(fifo_service.status().queue_overruns == 0U);
+    assert(!fifo_backend.capture_ctrl());
+    assert(fifo_service.request_restart());
+    fifo_service.poll();
+    fifo_service.poll();
+    fifo_backend.set_overflow(true);
+    fifo_service.poll();
+    assert(fifo_service.status().capture_state == CaptureState::FAULT);
+    assert(fifo_service.status().source_overruns == 2U);
+
     return 0;
 }

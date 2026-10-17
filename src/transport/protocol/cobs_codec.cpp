@@ -2,18 +2,16 @@
 
 namespace ft::transport::protocol {
 
-bool CobsCodec::encode(
-    const std::uint8_t* input,
-    std::size_t input_bytes,
-    std::uint8_t* output,
-    std::size_t output_capacity,
-    std::size_t& output_bytes
-) {
+bool CobsCodec::encode(const std::uint8_t* input,
+                       std::size_t         input_bytes,
+                       std::uint8_t*       output,
+                       std::size_t         output_capacity,
+                       std::size_t&        output_bytes) {
     output_bytes = 0U;
     if (output_capacity == 0U) return false;
 
-    std::size_t code_index = 0U;
-    std::size_t write = 1U;
+    std::size_t  code_index = 0U;
+    std::size_t  write = 1U;
     std::uint8_t code = 1U;
 
     for (std::size_t read = 0U; read < input_bytes; ++read) {
@@ -44,13 +42,11 @@ bool CobsCodec::encode(
     return true;
 }
 
-bool CobsCodec::decode(
-    const std::uint8_t* input,
-    std::size_t input_bytes,
-    std::uint8_t* output,
-    std::size_t output_capacity,
-    std::size_t& output_bytes
-) {
+bool CobsCodec::decode(const std::uint8_t* input,
+                       std::size_t         input_bytes,
+                       std::uint8_t*       output,
+                       std::size_t         output_capacity,
+                       std::size_t&        output_bytes) {
     output_bytes = 0U;
     std::size_t read = 0U;
     std::size_t write = 0U;
@@ -76,4 +72,4 @@ bool CobsCodec::decode(
     return true;
 }
 
-}  // namespace ft::transport::protocol
+} // namespace ft::transport::protocol

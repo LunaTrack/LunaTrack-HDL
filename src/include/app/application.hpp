@@ -7,11 +7,11 @@ namespace ft::app {
 
 class Application {
 public:
-    int run();
+  int run();
 
 private:
-    clock::XclkController xclk_controller_{};
-    transport::TransportService transport_service_{};
+  clock::XclkController xclk_controller{};
+  transport::TransportService transport_service{};
 };
 
-}  // namespace ft::app
+} // namespace ft::app
