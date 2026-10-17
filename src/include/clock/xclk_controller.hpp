@@ -4,10 +4,23 @@
 
 namespace ft::clock {
 
-enum class XclkStatus : std::uint8_t { OK, INVALID_FREQUENCY, PLL_CONFIG_INVALID, DIVIDER_OUT_OF_RANGE };
+// Result of XclkController::configure(). OK is the only success value.
+enum class XclkStatus : std::uint8_t {
+    OK,                  // The PLL divider was programmed and the new XCLK is set.
+    INVALID_FREQUENCY,   // xclk_mhz is 0, SYSCLK could not be read, or xclk_mhz is above the PLL source.
+    PLL_CONFIG_INVALID,  // The CLKOUT0 (SYSCLK) divider read back from the PLL is not a valid encoding.
+    DIVIDER_OUT_OF_RANGE // The rounded CLKOUT4 divider is outside the 1..512 range the PLL can encode.
+};
 
+// Sets the camera XCLK frequency by programming the PLL CLKOUT4 divider. CLKOUT4
+// drives only the dvp0_xclk pin (package pin 88), which feeds an external PCB buffer
+// that fans out to the three cameras.
 class XclkController {
 public:
+    // Requests an XCLK of xclk_mhz MHz. The divider is rounded to the nearest integer,
+    // so the achieved frequency can differ slightly from the request. On success the
+    // achieved value is printed with dbg_printf. Reconfigures the PLL, so SYSCLK runs from HSI while
+    // the PLL is being written and then returns to the HSE-fed PLL.
     XclkStatus configure(std::uint32_t xclk_mhz);
 };
 
