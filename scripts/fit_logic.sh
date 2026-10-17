@@ -24,22 +24,22 @@ USAGE
 
 while (($# > 0)); do
     case "$1" in
-        --seed|-Seed)
+        --seed)
             (($# >= 2)) || { usage >&2; exit 2; }
             seed=$2
             shift 2
             ;;
-        --result-tag|-ResultTag)
+        --result-tag)
             (($# >= 2)) || { usage >&2; exit 2; }
             result_tag=$2
             shift 2
             ;;
-        --retry|-Retry)
+        --retry)
             (($# >= 2)) || { usage >&2; exit 2; }
             retry=$2
             shift 2
             ;;
-        --agm-tool|-AgmToolPath)
+        --agm-tool)
             (($# >= 2)) || { usage >&2; exit 2; }
             agm_tool_arg=$2
             shift 2

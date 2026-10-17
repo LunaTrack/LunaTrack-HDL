@@ -2,6 +2,11 @@
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+.autoenv.zsh
+
+# Test datas for compression
+testdata/tdata_*.avi
+testdata/quantization/
 
 # Node dependencies and local tooling
 node_modules/

@@ -10,7 +10,7 @@ All multi-byte fields are little-endian. Datagram length is 14 plus `payload_byt
 | ---: | ---: | --- |
 | 0 | 2 | magic `0xC543` |
 | 2 | 1 | version `1` |
-| 3 | 1 | command/result type matching `camera_control_type_t` |
+| 3 | 1 | command/result type matching the MCU `ControlType` enum (`src/include/transport/transport_types.hpp`) |
 | 4 | 1 | flags: bit 0 `RESPONSE`, bit 1 `NACK`; other bits zero |
 | 5 | 1 | attempt, starting at 1 |
 | 6 | 4 | PC transaction ID |

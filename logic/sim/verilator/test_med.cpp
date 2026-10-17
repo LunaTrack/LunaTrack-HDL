@@ -16,6 +16,9 @@ public:
         simulation.model.nrst = 1;
         simulation.model.valid_in = 0;
         simulation.eval();
+        latency = simulation.model.latency;
+        sim::require(latency > 0, "MED latency must be positive");
+        pipeline.resize(latency);
     }
 
     void run() {
@@ -59,7 +62,7 @@ public:
     }
 
 private:
-    static constexpr unsigned latency = 4;
+    unsigned latency = 0;
     struct Expected {
         bool valid = false;
         uint8_t data = 0;
@@ -67,7 +70,7 @@ private:
     };
     sim::Simulation<Vmed_wrapper> simulation;
     sim::Random random;
-    std::array<Expected, latency> pipeline{};
+    std::vector<Expected> pipeline;
     uint64_t sent = 0, checked = 0;
 
     void send(unsigned a, unsigned b, unsigned c, bool xeq0, bool yeq0, bool valid = true) {
@@ -105,7 +108,7 @@ private:
         model.valid_in = 0;
         simulation.eval();
         sim::require(model.valid_out == 0, "MED asynchronous reset did not clear valid");
-        pipeline = {};
+        std::fill(pipeline.begin(), pipeline.end(), Expected{});
         simulation.reset();
         sim::require(model.valid_out == 0, "MED reset release produced valid");
         drain();

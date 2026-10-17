@@ -1,8 +1,18 @@
 # AG32 ↔ ESP32-C5 Transport Contract
 
-This repository implements the AG32 master side.  ESP32-C5 firmware belongs
-in its separate repository and must implement this contract before the two
-boards are connected.
+This document describes the current FPGA source contract and the AG32-to-C5
+transport. ESP32-C5 firmware belongs in its separate repository.
+
+As of 2026-10-13, the FPGA uses `LIFECYCLE`, `RICE3_PIPELINE`,
+`BITPACKER3_PIPELINE`, `PACKER16_32`, and `AHB_PIPELINE`. The production AG32
+C++ transport now uses this GPIO handshake and FIFO overflow indication.
+The default application in `src/app/application.cpp` still keeps transport
+disabled; enabling it and hardware bring-up are separate work.
+
+Data records use version 2: an 18-byte header and a 1,400-byte payload, with
+frame ID and frame flags removed. SPI commands, UART control version 1, CRC
+algorithms, SRAM regions, and chunk sizes retain their contracts. C5 and PC
+receivers must migrate to the [v2 data record](../protocol/v2/DATA_RECORD.md).
 
 ## Electrical and peripheral contract
 
@@ -25,14 +35,23 @@ boards are connected.
   22--47 ohm option on CSN. Keep the bus away from camera PCLK and the XCLK
   buffer outputs; do not route it across a split reference plane. UART1 and
   READY are low-speed control signals and can use ordinary GPIO routing.
-- GPIO4 carries only `cambuf_int0..2` on bits 1..3.  GPIO9 carries
-  `cam_frame_end0..2` on bits 0..2 and drives `cam_stabilized` on bit 3.
-  GPIO4.7 remains reserved for FlashSPI1 SCK.
+- The internal MCU/FPGA GPIO mapping is defined by `board.ve`:
+
+  | MCU GPIO | Signal | Direction | Meaning |
+  | --- | --- | --- | --- |
+  | GPIO4.1–3 | `cambuf_int0..2` | FPGA to MCU | Per-stream completed-chunk toggles |
+  | GPIO4.4 | `capture_status` | FPGA to MCU | Capture lifecycle acknowledgment |
+  | GPIO9.1 | `capture_ctrl` | MCU to FPGA | HIGH requests capture; LOW requests stop |
+  | GPIO9.2 | `ahb_ovf` | FPGA to MCU | Sticky AHB FIFO overflow indication |
+
+  These internal signals require no additional package pins. GPIO4.7 remains
+  reserved for FlashSPI1 SCK. There are no GPIO frame-end snapshots, and
+  GPIO9.3 is no longer the capture request.
 - `PLL_CLKOUT4` is bonded to the single `dvp0_xclk` output (package pin 88)
   as the input to a PCB clock buffer.  `dvp1_xclk` and `dvp2_xclk` are left
   unassigned in the FPGA package map; the external buffer fans the clock out
   to all three cameras.  There is no RTL XCLK fanout, and the runtime divider
-  control remains in `src/main.cpp`.
+  control remains in `src/clock/xclk_controller.cpp`.
 - Place the XCLK buffer close to PIN_88, use a short source trace into the
   buffer, and fan out its three outputs with a continuous ground reference and
   approximately matched lengths. Add footprints for output damping if the
@@ -40,11 +59,18 @@ boards are connected.
 
 ## SPI record transaction
 
+The 1,400-byte chunk size is chosen so that the C5 can forward each record
+(18-byte header plus payload) in one Wi-Fi UDP datagram below the 1,500-byte
+MTU with IP and protocol headers. The MCU transfers chunks continuously and does
+not align them to frame boundaries; frame boundaries are recovered by the decoder
+from the in-band delimiter.
+
 For each completed 1,400-byte FPGA ring chunk, AG32 executes:
 
 1. single-line command phase: `0xA3` (`Wrdma` QIO write command);
 2. one-byte QIO address phase: `0x00` (required by the C5 slave protocol);
-3. five QIO register-TX phases containing the 20-byte transport header;
+3. five QIO register-TX phases containing the 18-byte transport header
+   (four 4-byte phases and a final 2-byte phase);
 4. one QIO DMA-TX phase containing the original 1,400-byte SRAM chunk;
 5. a separate single-line `0x07` (`WR_DONE`) transaction.
 
@@ -56,48 +82,167 @@ The payload is read directly from these existing FPGA-written SRAM regions:
 | 1 | `0x20015208` | 21,000 | 15 |
 | 2 | `0x2001A410` | 21,000 | 15 |
 
-The AG32 worker observes `cambuf_int0..2` toggles on GPIO4 bits 1–3, queues
-completed chunks, and selects pending streams round-robin.  A queue reaching
-15 chunks is a source overrun and stops the logical capture state rather than
-transmitting overwritten data.
+`AHB_PIPELINE` writes aligned 32-bit words. A chunk contains 350 writes and
+each stream wraps after 5,250 words. Its chunk toggle is published after the
+final write completes. Capture reset returns write offsets to the stream bases,
+resets chunk counters, and clears the chunk-toggle levels. A toggle returning
+to zero during reset is not a completed chunk.
+
+The AG32 worker observes these toggles, queues completed chunks, and selects
+pending streams round-robin. Each immutable descriptor owns its ring slot
+through CRC and SPI completion. A stream may have at most 14 outstanding
+descriptors, including the in-flight descriptor; the fifteenth slot is reserved
+as an overwrite guard. This is MCU bookkeeping, not FPGA backpressure: the
+writer continues wrapping unless capture is stopped. Queue overflow stops new
+transmission and aborts the current epoch rather than continuing it. The MCU
+must service chunk events before repeated toggles can be lost.
+
+`ahb_ovf` reports overflow of the FPGA's shared 256-entry FIFO, not overwrite
+of an SRAM ring slot. It remains asserted until pipeline reset; data from an
+overflowed epoch must be discarded. The FIFO is an explicit 256 x 36 M9K with
+both physical output registers enabled and aligned read-valid bookkeeping.
+
+## Compressed payload and frame boundaries
+
+The source path is DVP -> shared DPCM/MED/NEAR -> Rice -> bitpacker ->
+`PACKER16_32` -> AHB SRAM. Only DVP runs on camera PCLK; the shared pipeline
+runs on SYSCLK. DPCM is unchanged by the downstream redesign.
+
+`logic/rtl/common.sv` defines the codec configuration. The current values are
+`FRAME_SIZE=224`, `NEAR=3`, and `K=1`; readers must use the configuration of the
+selected image rather than assume these values are permanent. `SQ_SIZE` is
+derived from `NEAR`. Cameras must provide `FRAME_SIZE` x `FRAME_SIZE` pixels.
+
+Rice emits the last residual followed by an in-band delimiter consisting of
+two 16-bit codewords, `16'h0000` and `16'h0001`, in that order. The bitpacker
+appends their bits to the existing MSB-first stream. There is no frame padding
+or forced word alignment: the delimiter can cross halfword, word, and chunk
+boundaries, and partial bits continue into the next frame.
+
+`PACKER16_32` pairs halfwords independently for each camera as
+`{second_halfword, first_halfword}`. In little-endian SRAM, the first halfword
+occupies the lower-addressed two bytes. A decoder reconstructs each little-endian
+halfword and consumes its bits from bit 15 down to bit 0; it must not treat the
+raw byte sequence as an ordinary byte-MSB-first bitstream.
+
+The receiver keeps decoder state across chunks, decodes the configured number
+of residuals, consumes the in-band delimiter, and then begins the next frame.
+It must not search for aligned `0x0000`/`0x0001` SRAM words or infer a frame
+boundary from a chunk toggle. Transport record validation alone does not
+implement image decoding. Capture reset discards incomplete bits and any
+unpaired halfword, so a new epoch starts a fresh stream for each camera.
+
+## Capture lifecycle and execution
+
+`capture_ctrl` and `capture_status` form a level request/acknowledgment pair.
+The MCU holds one request at a time until acknowledged: HIGH requests start
+and is acknowledged by status HIGH; LOW requests stop and is acknowledged by
+status LOW. It must finish the stop handshake before requesting another start.
+Status LOW while STARTING is not a stop acknowledgment for a new stop request.
+A STOP or fault during arming is queued until the HIGH request is acknowledged;
+the MCU then issues LOW. It never overlaps capture requests.
+The production FPGA exposes no capture AHB slave registers.
+
+The lifecycle controller and DVP modules use system reset. Each DVP module
+synchronizes system-reset release to its own PCLK with two flip-flops, while
+reset assertion remains asynchronous. The MCU GPIO request is in the shared
+SYSCLK domain; camera capture gates and active acknowledgments cross domains
+through synchronizers. All downstream pipeline modules use
+`pipeline_nrst = system_nrst & pipeline_en`.
+
+### START
+
+1. Keep `capture_ctrl` LOW and wait for `capture_status` LOW.
+2. Initialize the new epoch, stream sequences, queues, slot indices, and
+   chunk-toggle baseline; clear pending chunk IRQs and enable reception before
+   raising `capture_ctrl`.
+3. Hold `capture_ctrl` HIGH. The lifecycle controller releases pipeline reset
+   and raises the DVP capture gate.
+4. Each camera synchronizes the gate to PCLK and arms when VSYNC is HIGH.
+   Each can start producing independently, before the other cameras arm.
+5. Wait for `capture_status` HIGH, which acknowledges that all three camera
+   active signals have reached the lifecycle controller. The transport
+   sends `EPOCH_STARTED` at this point.
+
+Status HIGH means all cameras are armed. It does not mean a full frame or a
+completed SRAM chunk is available. The MCU must retain valid early-camera
+chunks while STARTING, even before the all-camera acknowledgment.
+
+### STOP and RESTART
+
+1. Stop accepting old-epoch chunk events and mark that epoch discarded before
+   lowering `capture_ctrl`. Discard unsent descriptors and partial decoder state.
+2. Hold `capture_ctrl` LOW. On detecting the falling request, the lifecycle
+   controller asserts downstream pipeline reset and lowers the DVP gate.
+3. Each running PCLK propagates the disabled gate, clears its active indication,
+   and returns the pixel request toggle to zero. This does not wait for VSYNC.
+4. After all three inactive acknowledgments return to SYSCLK, the controller
+   releases pipeline reset and acknowledges with `capture_status` LOW.
+5. Clear pending reset-induced chunk events and reestablish the GPIO baseline.
+   RESTART then performs the complete START sequence for a new epoch.
+
+This is an abort, with no AHB drain handshake. Pending FIFO words, a stalled
+AHB address/data transaction, partial packed bits, and an orphan halfword may
+be discarded. A dummy or stale SRAM write during abort is accepted; the MCU
+must ignore data from the discarded epoch. Status LOW does not certify that
+every old AHB transaction completed. Row-buffer and FIFO RAM contents are not
+scrubbed. Camera PCLKs and VSYNCs are assumed to keep running while capture is
+disabled; a stopped PCLK can prevent the camera stop acknowledgment.
+
+Only GPIO4 chunk bits generate chunk transport interrupts. The ISR stores
+stream, slot, epoch, and sequence in per-stream SPSC queues; GPIO9 is no longer
+a frame-snapshot source. The main loop owns the nonblocking CRC -> WRDMA ->
+WR_DONE worker and checks `ahb_ovf`. Neither the ISR nor overflow handling can
+derive frame metadata from the removed GPIO signals.
+
+The existing worker uses SPI DMA channel 0 and CRC0 DMA channel 1. Software
+CRC remains the independent reference; control CRC-16 uses software. Its
+CRC/DMA and SPI phase deadlines are 1 ms, and its STOP deadline is 10 ms.
+These are firmware limits, not FPGA timing guarantees; START includes camera
+VSYNC waiting. Timeout or peripheral error enters FAULT without unbounded
+retry. The existing SPI policy completes an already-started record and WR_DONE
+on STOP, discards CRC-only and queued jobs, and finishes old worker ownership
+before SRAM slots are reused for the next epoch. This SPI policy does not
+imply that FPGA AHB writes are drained. Old-epoch records remain discardable.
+
+CRC-32 hardware settings and DMA byte order must be qualified against the
+software/golden reference on the actual AG32 before hardware acceptance.
+No fallback result counts as hardware CRC or throughput qualification.
 
 ## UDP record format
 
-Each C5 UDP payload is exactly 1,420 bytes, passed through without altering
+Each v2 C5 UDP payload is exactly 1,418 bytes, passed through without altering
 the AG32 bytes:
 
 | Offset | Size | Field |
 | ---: | ---: | --- |
 | 0 | 2 | magic, `0xC532`, little-endian |
-| 2 | 1 | protocol version, `1` |
+| 2 | 1 | data protocol version, `2` |
 | 3 | 1 | stream ID, 0–2 |
 | 4 | 2 | capture epoch, little-endian |
-| 6 | 2 | flags, currently zero |
+| 6 | 2 | reserved flags, zero |
 | 8 | 4 | per-stream sequence, little-endian |
 | 12 | 2 | payload bytes, always 1,400 |
-| 14 | 1 | frame ID of the frame occupying the start of this chunk |
-| 15 | 1 | chunk flags: bit 0 = frame end occurred in this chunk; bit 1 = first chunk after capture epoch start |
-| 16 | 4 | CRC-32/ISO-HDLC of offsets 0–15 and payload |
-| 20 | 1,400 | raw FPGA-produced payload |
+| 14 | 4 | CRC-32/ISO-HDLC of offsets 0–13 and payload |
+| 18 | 1,400 | raw FPGA-produced payload |
 
 CRC-32 parameters are reflected polynomial `0xEDB88320`, initial value
 `0xffffffff`, and final xor `0xffffffff`.  The test vector for ASCII
 `123456789` is `0xCBF43926`.
 
-The frame ID is incremented after a chunk whose sampled `frame_end` toggle
-changed has been transmitted.  It therefore identifies the frame occupying
-the beginning of the chunk.  A chunk may contain the end of one frame and the
-beginning of the next frame; the MCU cannot know that byte offset from the
-GPIO level alone.  The C5/PC decoder must parse the Rice stream, consume the
-known frame's fixed symbol count, and assign any remaining bits in that chunk
-to the next frame.  The decoder can then derive the frame-relative chunk
-ordinal exactly.  Do not interpret the end flag as proof that the next frame
-starts at byte zero or that it starts somewhere in the same chunk.
+The FPGA supplies no frame ID, frame-end toggle, or chunk-level frame snapshot.
+Version 2 removes the former fields at offsets 14–15 and places CRC there.
+Receivers derive frame boundaries from the compressed payload. A new epoch
+resets decoder state; sequence wrap within an epoch does not. There is no
+capture-start chunk flag. Version 1 receivers must reject version 2 rather
+than interpret the shifted fields as old metadata.
 
-The C5 starts with eight word-aligned 1,420-byte internal DMA buffers.  Keep
-at least four posted to SPI and keep READY asserted only with at least two
-usable receive descriptors.  Forward records through custom LwIP pbufs that
-reference the DMA buffer; the Wi-Fi driver's one internal TX copy is accepted.
+The C5 buffer policy remains eight buffers with word-aligned storage, at least
+four posted to SPI, and READY asserted only with at least two usable receive
+descriptors. The received and forwarded record length is 1,418 bytes, even if
+its storage allocation is rounded for alignment. Forward records through custom
+LwIP pbufs that reference the DMA buffer; the Wi-Fi driver's one internal TX
+copy is accepted. The C5 implementation still requires this layout migration.
 Return a buffer to the SPI pool only from the custom pbuf free callback.
 
 ## COBS UART control messages
@@ -119,13 +264,42 @@ final xor.  Its `123456789` vector is `0x29B1`.
 
 Supported request types are `HELLO`, `STATUS`, `CONFIGURE_CAPTURE`,
 `START_CAPTURE`, `STOP_CAPTURE`, and `RESTART_CAPTURE`.  State-changing
-messages are transaction-ID idempotent: the AG32 returns the remembered
-response to a duplicate instead of starting another epoch.  `START_CAPTURE`
+messages use a stop-and-wait contract with one outstanding state-changing
+transaction. Duplicates of a pending or most recently completed command
+return the same eventual/remembered response instead of starting another
+epoch. Historical replay after a later state-changing command is not
+supported. `CONFIGURE_CAPTURE` currently returns NACK: SCCB exposure setup
+requires camera bring-up and is not implemented yet.
+`START_CAPTURE`
 and `RESTART_CAPTURE` reset all stream sequences and return `EPOCH_STARTED`
-with the new epoch.
+with the new epoch. The MCU implements the START/STOP handshake above and waits
+for the appropriate FPGA acknowledgment.
 
 The PC must request `RESTART_CAPTURE` via reliable UDP control when it detects
 a missing, duplicate, or reordered data sequence.  C5 forwards the command
 to UART1, deasserts READY while recovering, and does not resume forwarding
 until it receives `EPOCH_STARTED`.  The PC discards all old-epoch decoder
 state.  OTA control IDs are reserved but intentionally unimplemented.
+
+## Firmware migration and verification status
+
+The production MCU backend uses GPIO9.1 `capture_ctrl`, GPIO4.4
+`capture_status`, and GPIO9.2 `ahb_ovf`. The service accepts early-camera chunks,
+ignores reset-induced events during stop, waits for all-camera acknowledgment,
+and prevents a restart until both the FPGA stop handshake and old SPI worker
+ownership finish. FIFO overflow faults the epoch and is counted separately from
+MCU queue overflow. Frame-snapshot sampling and frame descriptor fields are
+removed; the protocol codec builds and validates v2 data records.
+
+The MCU host tests cover lifecycle acknowledgment delays, reset baselines,
+overflow/recovery, worker faults and ownership, v2 framing/CRC, and exact SPI
+header phase lengths through fake SDK peripherals. Production debug/release
+builds do not execute the peripherals. C5/PC data
+receivers remain migration work; their old tests do not qualify v2 integration.
+
+The current FPGA functional verification covers the real lifecycle/DVP path,
+continuous entropy streams, halfword pairing, AHB stalls/reset, and the SDK
+SRAM model; see [pipeline functional verification](verification/pipeline_redesign_functional_20261012.md)
+and [registered FIFO verification](verification/registered_fifo_20261013.md).
+Neither FPGA simulation nor a passing fit proves
+AG32 CRC0/DMA execution, C5 reception, or sustained physical transport.

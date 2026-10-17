@@ -1,525 +1,116 @@
 # Facial V2 FPGA Project Memory
 
-## Verilator/C++ regression migration — 2026-10-01
-
-The current default `scripts/regression.sh` delegates to
-`scripts/lib/verilator_runner.py`: six C++20 functional benches plus supported
-AGM RAM validation run with Verilator, followed by the short Icarus X/reset/Z
-and vendor-derived RAM comparison. SystemC is not used. Simulation source,
-wrappers and independent references live in `logic/sim/verilator`; generated
-models, binaries, fixtures, logs and instrumentation remain under `logic/build`.
-This supersedes older Icarus-default commands/results below. The six large SV
-benches and four dedicated legacy shell runners were retired after acceptance;
-retrieve them from baseline commit `80b0a821cccfd6ef16d4fbbaf1b46cc38ede59eb`.
-The Icarus RAM reference, existing fixture exporters and golden data are retained.
-
-Full native/four-state suites passed seeds 1, 42 and 777, all three MAIN phase
-sets at 160/14 MHz and two frames/camera. Each MAIN phase retains 100352
-residuals/camera, exact 20146/19814/19886 halfwords, ownership/dependency checks
-and complete drain. MED checks 458752 directed vectors; quantizer checks all
-65536 pairs. SDK slave/SRAM latency 10 remains sourced from the original SDK
-prefix; a mechanically generated sensitivity-list workaround for Verilator
-5.050 is documented and source/snapshot hashes are recorded. No SDK source or
-synthesizable project RTL was changed. All SRAM words, including untouched
-lanes, are compared. Generated-copy bypass/RAM-latency/payload negative controls
-passed by failing their intended monitors; FST and coverage smoke tests passed.
-
-Three-run warm execution medians: MAIN phases 550.86 s -> 3.50 s; paired suite
-637.46 s -> 4.41 s. These exclude native-only RAM/focused Icarus and compilation.
-The initial native complete invocation was 101.734 s; the legacy full baseline
-was 693.944 s. After entrypoint retirement/switch, all three seeds passed again;
-three complete warm seed-1 invocations had a 12.046 s median, including focused
-Icarus. See `docs/verification/verilator_migration_20261001.md` for
-measurement details, limitations and generated evidence locations.
-
-Use `scripts/regression.sh --seed N`, `--suite verilator|icarus|all`, `--test NAME`,
-`--main-clock-mhz N`, `--trace`, `--coverage`, and existing output/SDK-path options.
-An explicit MAIN clock runs only requested settings. Subsets and SDK skip are
-diagnostic: only complete successful `all` runs emit `REGRESSION PASS:`.
-Reuse the output directory across seeds/clocks/phases to reuse CMake/Ninja models.
-Windows runner pins UCRT64 compiler/runtime paths without changing global PATH;
-MSYS2 bash is used only for shell entrypoints. FST requires UCRT64 LZ4/zlib;
-LZ4 1.10.0-1 was installed on this host. Operational and check-mapping docs are
-`docs/VERILATOR_SIMULATION.md` and `docs/VERILATOR_COVERAGE.md`.
-
-No RTL, clock constraint, physical BRAM, MCU production or board-binary changes
-were made. No map/fit/promotion/flashing occurred; future physical changes still
-require the normal project gates. Historical fit evidence below is not renewed
-physical qualification by this simulation migration.
-
-## Repository integration and source cleanup — 2026-09-27
-
-PC/C5/protocol and AG32 transport/XCLK/assertion changes are committed separately on main, then synchronized into experimental/serialized_pipeline before the shared RTL commit. EDA sources and hardware documents are maintained on a branch from the integrated main and merged back; generated EDA artifacts remain local and ignored.
-
-Compact timing evidence is tracked under docs/verification/serialized_pipeline_20260927. The commit cleanup removes trailing whitespace/normalizes line endings in spatial_dpcm.sv; complete sv2v output is byte-identical after newline normalization to the qualified mapping input (rtl_equivalence.json). The retained fit results remain evidence for the unchanged design; no new physical optimization, fit, bitstream promotion or flashing is part of this integration.
-
-The default `ft::app::Application` path intentionally leaves
-`TransportService::initialize()` and `TransportService::poll()` disabled;
-integration preserves that user-authored state. Portable C5/PC tests and an
-AG32 SDK build do not establish hardware transport bring-up.
-
-The MCU migration on `refactor/cpp-migration` now uses direct C++17 `main` with
-`ft::app::Application`. Project headers live under `src/include`; the native
-protocol implementation is in `src/transport/protocol`, and the transport
-service is split across control, GPIO sampling, SPI sending, and orchestration
-classes. The default application path still does not initialize or poll the
-transport. PlatformIO builds only project `.cpp` sources with GNU C++17,
-exceptions and RTTI disabled; SDK C sources remain framework-owned.
-
-Integration validation: the full shared RTL regression passed all three MAIN phase modes (two frames/camera), retaining the 10-clock linebuffer read/write limit. Node, portable C5 C, and Rust protocol tests passed; AG32 debug and release builds passed. EDA source/library/model bytes are preserved, the two FPC library tables use relative paths, and both schematic and PCB native-parser checks pass. See eda/VERSION_CONTROL.md and eda/version_control_checks.json for the source/generated-artifact boundary. Worktree retirement and final original-checkout reconciliation are recorded locally under logic/build/clever_pipeline_20260927/integration_20260927.
-
-### Repository merge policy
-
-Preserve feature branch topology in project history. Prefer an explicit
-non-fast-forward merge (`git merge --no-ff`) when integrating a feature branch
-into `main`, even when a fast-forward is possible. Do not use `--ff-only` for
-planned feature-to-main integration unless the user explicitly requests it;
-the merge commit keeps the feature boundary visible for later review and
-recovery.
-
-### 32-bit grouped AHB send — 2026-09-30
-
-The shared AHB writer is now `AHB_MEM32_PIPELINE` in
-`logic/rtl/ahb_mem32_pipeline.sv`. It groups two consecutive halfwords from
-each camera into one 32-bit SRAM write while retaining a halfword write for an
-odd-aligned tail or a frame-ending word. The FIFO remains one 256 x 36 M9K;
-the grouped record stores two payload halfwords plus camera, frame-end and
-single-word metadata. The drain path is now explicitly registered as M9K
-output -> fetch -> one-hot stream decode -> address/chunk reservation command
--> AHB transaction. `HREADYOUT` only controls the final `ADDRESS`/`DATA` bus
-state machine and does not feed RAM ownership or per-camera counters.
-Completion-time chunk/frame toggles, ring wrapping, AHB stalls and reset
-behavior remain unchanged. The intentionally non-overlapped bus transaction
-and registered RAM ownership sustain one grouped write every three or four
-unstalled SYSCLKs; at 160 MHz the four-clock case is 80 Mhalfword/s versus the
-42 Mhalfword/s aggregate producer bound.
-
-The direct AHB regression and aligned/staggered MAIN regression pass with the
-grouped writer. `scripts/test_ag32_ahb.ps1` additionally runs the writer
-against the AG32 SDK `alta_rv32_top.v` model's AHB slave/SRAM behavior,
-including its 10-cycle slave latency and halfword lane masks. Because Icarus
-does not parse the model's unrelated semaphore/dynamic-array CPU/DMA host
-tasks, the script extracts the self-contained AHB slave/SRAM prefix into an
-ignored compatibility snapshot; the latency, HREADY handshake and SRAM write
-logic remain sourced from the SDK model. The complete active regression passes
-MED, quantization, entropy fixtures, direct AHB, the AG32 model, and all three
-160/14 MHz MAIN phase alignments with exact 20146/19814/19886 words for two
-frames per camera. The direct AHB stress reached 221/256 FIFO occupancy under
-its long forced stall; integrated MAIN reached six halfwords.
-
-The original grouped writer's 36-configuration timing batch remains useful as
-historical failure evidence: zero timing-qualified fits, with a best result of
-105.563 MHz and an AHB RAM-to-address-counter critical path. The timing-first
-rewrite was prepared, mapped and fitted with two explicit seeds on 2026-09-30:
-seed 1101 reached 149.723 MHz with -0.429 ns setup slack, while seed 1102
-reached 160.359 MHz with +0.014 ns setup slack and no routing errors. Seed
-1102 packed 1706 logic cells, 1167 LUTs, 1203 registers and all four M9Ks. Its
-worst setup path is now inside the entropy bitpacker, from `slot_hot[2]` to
-`context_address_stage`; the highest-ranked AHB path has +0.177 ns slack and
-registered bus output/state paths have at least +1.266 ns slack. Full reports
-are under `logic/build/seed_1101_arch_rewrite_1101/` and
-`logic/build/seed_1102_arch_rewrite_1102/`. The seed-1102 fit generated local
-`board.bin` and `board_batch.bin` artifacts, but neither was promoted or
-flashed. The post-rewrite 36-configuration batch was then run with six
-concurrent jobs and retry 3 using the frozen mapped netlist and the passing
-`regression_ahb32_low_risk.log` provenance. It produced PASS3, TIMING_FAIL21
-and TOOL_ERROR12. The strongest candidate is
-`logic/build/timing_batch_ahb32_rewrite_20260930_retry/seed888_basic_aggressive_timing_more_highest/`:
-SYSCLK 162.048 MHz, setup +0.079 ns, hold +0.285 ns, zero final routing
-overflow/conflict, 1698 logic slices and all reported camera PCLK limits met.
-Other clean PASS candidates are `seed123_base` at 160.772 MHz and `seed1_base`
-at 160.102 MHz. The batch binaries remain isolated under `logic/build/`; no
-candidate was promoted or flashed. The batch CSV is
-`logic/build/timing_batch_ahb32_rewrite_20260930_retry/batch_summary.csv`.
-
-## Active shared RTL pipeline - 2026-09-26
-
-This section supersedes the older per-camera RTL architecture below; older timing results remain historical.
-
-### Latest speculative NEAR reconstruction and RAM output FFs - 2026-09-27
-
-This section supersedes the CE restoration timing status below. Current SYSCLK is160 MHz and all four M9Ks remain occupied; NEAR2 math and packed output format are unchanged.
-
-- Bitpacker predecodes camera-specific length>8 in the existing ingress FFs. AHB256x36 RAM enables both internal output FFs and removes35 external snapshot FFs, retaining read delivery, stalls, events and one word/two clocks. Quantizer uses q7+one-hot correction5 ROM, PORTA_OUTREG=yes and five parallel preclamped candidates40 FFs; four stages with aligned metadata. The registered result drives RAM directly, removing redundant WRBACK FFs.
-- Equal-rate14 MHz camera CDC spacing is at least11, but arbitration can compress RAM reads to9 clocks. MED samples A one clock after its RAM read; a matching same-edge reconstruction commit must bypass old A. Actual read/write remains10, live CDC use8/10, CDC/write13/15. The monitor now tracks two adjacent-column reads and actual context readiness rather than demanding write completion before every next read. Contract violations remain UB; no backpressure hardware added.
-- Unpacked A memory plus write-first bypass caused memory_dff to eliminate8 MED A sample FFs and merge camera select/comparison into one clock. Initial36 batch: PASS2/TIMING_FAIL34/TOOL_ERROR0, best168.634, median149.813 MHz. Fixed packed three A lanes with lane-specific ordinary always_ff restore26 MED sample FFs without new keep or explicit dffeas. Final map969 LUT/1093 FF/4 M9K versus906/1098/4 baseline.
-- Final full scripts/run_regression.ps1 passes MED497054, quant65536, Rice27384/packed57292, AHB11000 per camera with wrap/stall/reset/cadence, and all three actual MAIN phase modes160/14 (two frames/camera, exact20146/19814/19886 words). Nine additional phase prefixes pass; a no-bypass negative control catches stale MED context. Original vendor quant/AHB tests and4096-cycle x36 model comparison pass.
-- Final same36-settings/jobs6/retry3 batch: PASS24/TIMING_FAIL12/TOOL_ERROR0, best184.230, clean median164.745 MHz. Baseline15/18/3, best173.190/median158.504. Matched clean pairs33, median delta+0.883 MHz; single fit per setting does not establish repeat success probability.
-- Bestseed777_basic_default_timing_highest: SYSCLK184.230/setup+0.822/hold+0.285, slices1541/2112, all PCLK14 pass, native exit/errors/final overflow/conflict0. User coverage97.9%, inactive BUSCLK absent. Binary `logic/build/timing_batch_clever_pipeline_fixed_a_20260927/seed777_basic_default_timing_highest/board.bin`, SHA256BE31ED23BBDA6785A1A2230A6B15FB39F4E4CCCF8410BF61C39576DE35C40E7E. Current VQMD8B740A56A64DB48E104236355A19144465535A5D6D3B286361E57354C044CD1 matches all36 final fits; source/settings/netlist/binary audit passes.
-- Evidence: logic/build/clever_pipeline_20260927/SUMMARY.md, final/{regression.log,map/,mapping_checks.json,final_audit.json,batch_analysis.json}, timing_batch_clever_pipeline_fixed_a_20260927. Initial failed-stage batch and rejected mapping experiments are preserved separately. Root logic/board.bin remains303A2F095DFC4F2E1B387D8DB0D7A3940002364CBDF3282898BAAF65989A3A71; no promotion/flashing.200 MHz operation is not established.
-- Build cleanup on 2026-09-27, authorized by the user: removed 41 older logic/build entries (5.273 GiB). Retained clever_pipeline_20260927 and the complete final timing_batch_clever_pipeline_fixed_a_20260927. Small historical comparison summaries/settings are preserved under clever_pipeline_20260927/final/historical_reports; older build paths in the historical sections below may no longer exist. final_audit.py now uses the preserved baseline settings and passes after deletion. Current RTL/C sources, final netlist, regression log, best-fit binary and root board.bin were unchanged. Deletion inventory/hashes: clever_pipeline_20260927/final/cleanup_manifest.json.
-
-### Latest CE restoration and bitpacker ROM output FF - 2026-09-27
-
-This section supersedes the forced-MUX_REGISTER timing status below. Current RTL retains NEAR=2 quantization and the one-M9K packed bitpacker ROM. SYSCLK is160 MHz; BUSCLK remains removed.
-
-- common.sv now uses LOAD_REGISTER with ordinary always_ff/load semantics. Removed the kept feedback mux/explicit dffeas branch, AGM_MUX_REGISTERS, -MuxRegisters simulation/build options and the now-unused model (archived under before/sim). Mapping may infer CE or data muxes normally. AHB ownership/counters/FIFO behavior is unchanged.
-- Bitpacker PORTA/B_OUTREG=yes replaces its existing32-bit external S0 control/context FF capture. Payload/valid/slot stay on the same edge; the three-clock camera recurrence and pipeline latency are unchanged. ROM INIT, compressed C/S addresses, packed halves and quant ROM are preserved. Original vendor RAM and adapter entropy regressions pass. Native bitpacker ROM Clock->DataOut arc falls3.240 ->1.006 ns.
-- Area: previous forced1240 LUT/1204 FF/4 M9K -> CE906/1130/4 -> final906/1098/4. First historical ROM application alone reduced bitpacker LUT346 ->262; historical whole-chip Fmax does not isolate ROM effect because AHB changed concurrently and repeated fits varied.
-- Completed two same36-setting diverse batches, jobs6/retry3, preserving the original24 rows plus12 alternatives. Previous forced: PASS3/TIMING_FAIL21/TOOL_ERROR12, best163.800 MHz, clean median153.035. CE-only:9/22/5, best167.280, median156.201. Final CE+ROM output FF:15/18/3, best173.190, median158.504. Matched clean-setting median change: CE vs forced+3.4835 MHz/22 pairs, output FF vs CE+3.527 MHz/28 pairs, final vs forced+7.562 MHz/23 pairs. These are descriptive one-fit-per-setting comparisons, not repeated-success probabilities.
-- Best final candidate: `logic/build/timing_batch_ce_rom_review_outreg_20260927/seed42_advanced_default/board.bin`, SHA2565BA320C96E550769C4BC6BBF290F91308C747FD41CEF20F84690173C3F0A47F0; seed42/advanced/default HOLDX/timing_more/highest/retry3. SYSCLK173.190/setup+0.476/hold+0.356 ns,1476/2112 slices(69.89%), zero tool errors/warnings/final route0/0, all PCLK14 constraints pass. Global worst is bitpacker ingress1->mailbox payload data. Quant ROM->q+0.691, AHB RAM->snapshot+0.902; actual control-pin path+1.014. clken_ctrl in the clock tree is not proof that enable data logic is critical; all35 AHB snapshot FFs have constant ena1. User timing coverage is97.8% (5589/5715 connections); timing qualification is within the recorded constraint coverage.
-- Final scripts/run_regression.ps1 passes MED497054, quant65536 pairs, Rice27384/packed57292, AHB11000 words/camera wrap/stall/reset/cadence, and actual aligned/staggered MAIN160/14 two frames/camera exact20146/19814/19886 words. Physical linebuf read/write10 clocks(limit11), last live CDC-slot use8/10, minimum spacing11, CDC-to-write13/15. Context/ownership diagnostics pass; no overrun/backpressure hardware added.
-- Final Prepare/map pass. VQM SHA2565EC7D8D11BC24CCF94165F2528F678E5DFEFCE7B38F0C46842DE607EDC4B0275 exactly matches all36 final fits and the pre-cleanup outputreg experiment. Current source/manifest hashes, source snapshot, all36 settings/netlists and15 passing binaries checked by final_audit.json. Evidence: logic/build/ce_rom_review_20260927/SUMMARY.md, ANALYSIS.md, final/map/, final/rtl_snapshot/, regression_final.log and timing_batch_ce_rom_review_{ce,outreg}_20260927. One isolated cleanup map hit a Tcl stdout error and was excluded; a separate retry and final map succeeded with the same VQM.
-- Root logic/board.bin remains SHA256303A2F095DFC4F2E1B387D8DB0D7A3940002364CBDF3282898BAAF65989A3A71. No promotion/flashing. Fifteen saved160 MHz candidates qualify, but fit variation remains;200 MHz is not established.
-
-### Latest SYSCLK-only cleanup and diverse batch - 2026-09-27
-
-This section supersedes the compatibility-port/legacy-module and timing status below. The diverse36 batch is complete and three current-RTL 160 MHz candidates pass; repeated-fit robustness is not established.
-
-- Removed BUSCLK from board.ve, MAIN, facial_v2 wrapper and camera asynchronous clock groups. Vendor Prepare always emits bus_clock/bus_clk, so scripts/prepare_logic.sh reproducibly removes the unused generated interface. PLL primitive output3 remains an unused physical port. Active SYSCLK stays160 MHz and camera PCLK constraints stay14 MHz; camera XCLK remains PLL output4.
-- Archived pre-cleanup files under logic/build/sysclk_cleanup_20260927/before, then removed five retired RTL files and ten dedicated legacy testbenches. Removed inactive per-camera prefixes from spatial_dpcm.sv, rice.sv and bitpacker.sv, QUANT_STRENGTH and PIPELINE3_ACTIVE build guards. Active regression no longer runs retired CDC/AHB/BRAM tests; entropy fixture references remain for format coverage.
-- Historical pre-removal run `scripts/run_regression.ps1 -MuxRegisters` passed MED497054, quant65536 pairs, Rice27384/packed57292, AHB11000 words/camera wrap/stall/reset/cadence, and actual MAIN aligned/staggered160/14 with two frames/camera, exact20146/19814/19886 words. The `-MuxRegisters` option and forced-mux branch are no longer part of the active script or RTL.
-- Initially ran a reduced eight-setting batch with three concurrent fits/retry3. User explicitly rejected reducing the existing matrix. Restored the original24 configuration rows verbatim, AffinityMask and execution queue, added12 skew/hold/fitting/effort alternatives, defaults36 total/six concurrent/retry3. All fits use private copies of one frozen netlist/configuration and require SYSCLK>=160, all PCLK>=14, nonnegative setup/hold, no tool errors and final routing0/0. Missing inactive BUSCLK is no longer a failure. scripts/promote_timing_binary.sh uses this qualification plus the binary hash; it has not been executed.
-- Reduced batch results: one clean PASS seed42/basic160.026 MHz/setup+0.001 ns/hold+0.359 ns, three clean TIMING_FAIL and four TOOL_ERROR. The margin is extremely small. Reports: logic/build/timing_batch_sysclk_cleanup_20260927. Diverse36 batch: logic/build/timing_batch_sysclk_diverse36_20260927; progress log and summary under logic/build/sysclk_cleanup_20260927/{batch36.log,SUMMARY.md}. Root logic/board.bin remains SHA256303A2F095DFC4F2E1B387D8DB0D7A3940002364CBDF3282898BAAF65989A3A71; no promotion/flashing.
-- Diverse36 completed: PASS3 / clean TIMING_FAIL21 / TOOL_ERROR12. Best seed777/basic/aggressive HOLDX/timing_more/highest is163.800 MHz, setup+0.145 / hold+0.576 ns,1824/2112 slices (86.36%). Other passes: seed42/basic/aggressive162.999,+0.115/+0.540; original-row seed7/advanced/default161.031,+0.040/+0.285. All pass images have native exit0, zero errors/warnings, final routing0/0, all camera PCLK constraints pass and user coverage98.1%. The earlier same-settings seed42/basic run160.026 versus162.999 demonstrates variation in physical fitting of one fixed netlist, not af-map variation.
-- Best current image: logic/build/timing_batch_sysclk_diverse36_20260927/seed777_basic_aggressive_timing_more_highest/board.bin, SHA256A1C6CD6E382CCB9B45D0A0E217D154FE2A0749DEFBEA1A551BE318AF6DBFFE9D. Best SYSCLK path is bitpacker control M9K -> s0[29] FF+0.145 ns; quant ROM -> reconstruction[9]+0.463; linebuf M9K -> C-context+0.532; AHB M9K -> ram_snapshot+0.578. ROM clocks/enables remain constant; clock-tree clken_ctrl names alone do not imply gated FF data enables. Full evidence: batch_summary.csv and each candidate's final alta_db/fmax.rpt, setup/hold reports and console.log; consolidated Korean SUMMARY.md and runs36.json in logic/build/sysclk_cleanup_20260927. Passing saved images have narrow margin, and no hardware validation has been performed.
-
-### Latest one-M9K bitpacker and NEAR=2 Quant-Recon - 2026-09-27
-
-This section supersedes the shift quantizer and ROM proposals below. Functional verification passes; no new 160 MHz timing-qualified image has been obtained.
-
-- Bitpacker control/context now occupy one packed M9K. Two 18-bit read ports access separate256-entry halves in parallel, with independent8-bit address FFs. Address is C4/S4, normal S=min(L,8), flush S9. The control and keep/carry results remain16 bits each; original three-clock camera recurrence and LOW16/HIGH-remainder word format are unchanged. Flush selects S9 directly, avoiding L31 encode/decode on the address path.
-- consts::NEAR=2, NEAR_DENOM=5, SQ_SIZE=7, DPCM_QUANT_LATENCY=3. DPCM_QUANT uses a512x18 static ROM with10 useful bits: signed q7 and correction3=r-5*q, range-2..2. Subtract FF -> synchronous ROM -> correction FF reconstructs clamp(original X-correction). X/frame_end/sel/valid metadata is aligned to all three stages. Division/multiply is constant initialization only. Payload has no reset; valid resets. Legacy QUANT_STRENGTH remains only for inactive compatibility modules.
-- Quantizer tests exhaust all65,536 X/predictor pairs, compare against decoder-side clamp(P+5*q), verify error<=2, three-stage/tag/bubble/reset/clipping behavior, and pass both the Icarus adapter and original vendor RAM model. The adapter adds PACKEDMODE half-address replacement;512 address pairs match the vendor model and all INIT bits. Bitpacker passes behavioral and actual dffeas mux-register branches plus original vendor RAM simulation:27384 Rice codes/57292 packed words and stored legacy entropy-format fixtures.
-- Final full scripts/run_regression.ps1 passes aligned/staggered actual MAIN at160/14 MHz, two frames/camera with exact20146/19814/19886 words. Physical linebuf read-to-write10 clocks (limit11), last live CDC-slot use8/10, minimum CDC spacing11, CDC-to-write13/15. Context/ownership/overrun diagnostics pass. Shared AHB11000 words/camera wrap/stall/reset/cadence passes, max outstanding219. On these three images, packed payload is2.506% smaller than the preceding floor(r/4) codec; this is sample-dependent.
-- Prepare LOGIC and final map pass:1240 LUT /1204 FF /4 M9Ks, versus1234/1156/4 before (+6 LUT,+48 FF). BRAM ownership is line buffer1, AHB FIFO1, bitpacker1, quantizer1. Independent VQM inspection checks512 packed control/context entries and512 quant entries, constant ROM clocks/reads, disabled writes, constant ena for all298 forced mux FFs and all51 quantizer FFs. Final VQM SHA25683AFD59A0810FF83DDB35F12EE7A7FBE06E2958909832CF20C5023BB2F9AFEF8; final sources/fitted hashes match.
-- Three individually invoked seed777/retry3 native fits, no batch: initial address encode/decode RTL151.630 MHz, setup-0.345/hold+0.511, zero tool errors/final route0/0 (clean timing fail). Final direct-S RTL boosted reports153.492,-0.265/+0.615 but4 earlier routing errors; basic reports145.455,-0.625/+0.615 but2 earlier routing errors. Both final route0/0 and native exit0, yet both are TOOL_ERROR and excluded. Final fits use1833/2112 and1844/2112 slices, coverage98.1%; all PCLK constraints pass and inactive BUSCLK is absent. No additional fit or promotion/flashing was performed. The previous163.827 MHz image uses the old shift quantizer and does not qualify this new NEAR RTL.
-- Diagnostic final paths: boosted worst line-buffer M9K -> C-context FF-0.265 ns; bitpacker+0.110, AHB+0.107. Basic worst AHB camera-acceptance -> offset counter-0.625; quant ROM -> reconstruction sign-0.090; bitpacker+0.512. These errored runs are diagnostic only. New quant arithmetic/context and AHB routing still need timing closure before deployment.
-- Scalar reference now generates NEAR fixtures and asserts reconstruction bounds; retained codec_reference.js is marked legacy. Receiver reconstruction is clamp(P+5*q); PC currently implements record validation, not image decoding. docs/SHARED_IMAGE_CODEC.md documents the active codec and protocol/README.md links it. Transport envelope/header layout is unchanged. Evidence: logic/build/near2_packed_rom_20260927/{SUMMARY.md,packed_ram_model.log,vendor_quant.log,initial_rtl/,final/}. Final regression SHA2564E5AE025A1F0230855C94976697D7552F195184A99B297EA8AAB4AB0C88465D0. Root logic/board.bin remains unchangedSHA256303A2F095DFC4F2E1B387D8DB0D7A3940002364CBDF3282898BAAF65989A3A71.
-
-### Latest 160 MHz restoration and NEAR ROM feasibility - 2026-09-27
-
-This section supersedes the 200 MHz clock target below. The active RTL is still iter9_ahb_ram_stage; NEAR ROM and bitpacker ROM merging are proposals only.
-
-- board.ve is restored to SYSCLK 160 / BUSCLK 80 MHz, and scripts/run_regression.ps1 defaults to 160 MHz again. Prepare LOGIC and fresh mapping succeed. Mapping remains 1234 LUT / 1156 FF / four M9Ks. The new 160 MHz VQM SHA256 is EFB0318C328C0248A82055CD6B8E1675C71C3D3FD9636C754D6653A5F2D66F44, identical to the preceding qual160 netlist and its retained timing-passing seed777 image. No functional codec RTL changed.
-- One fresh native fit, explicit seed777/retry3 with the preceding boosted settings, routes cleanly but fails SYSCLK: Fmax155.473 MHz, setup -0.182 / hold +0.600 ns; zero errors/warnings, routing overflow/conflict0/0, 1786/2112 slices, coverage98.1%. Worst path is Rice zigzag[6] to codeword[12] SyncReset, data5.821 ns/skew-0.053. All camera PCLK constraints pass; BUSCLK is inactive/absent. Previous same-netlist 163.827 MHz passing image remains preserved; this new image is not timing-qualified. No promotion/flashing or extra fit was performed.
-- NEAR ROM arithmetic is exhaustively checked for all65,536 X/predictor pairs separately at NEAR0/1/2. The ROM must return quantized residual q and dequantized difference, rather than absolute reconstructed pixel. Signed delta is9 bits, but storing its low8 bits and reusing q's sign bit recovers it exactly for these NEAR values: NEAR2 needs7+8=15 bits, NEAR1 needs8+8=16. Reconstruct with a signed10-bit predictor+delta sum and clamp. NEAR2 keeps existing SQ_SIZE7 and guarantees absolute error<=2 versus current floor(r/4) maximum3; codec golden/receiver reconstruction must change together if implemented.
-- No M9K remains free: the two bitpacker ROMs now consume both formerly spare blocks. A proposed merge compresses normal L to min(L,8) and encodes flush as S9, using an8-bit C/S address. The combined32-bit control/context output has160 meaningful combinations and fits one256x36 physical M9K, freeing a block for quantization. All512 original C/L initialization entries are mathematically equivalent after compression; vendor36-bit ROM packing/model, mapping and timing are untested. Proposed three-stage Quant-Recon adds2 clocks, making expected linebuf read-to-write10; a separate clamp FF would make11. Dependency/valid/tag/X/frame ownership must be reverified in simulation when implemented.
-- A further NEAR2 encoder optimization stores q7 plus signed correction3, where correction=r-5*q is -2..2. Reconstruct from the delayed original X as clamp(X-correction), algebraically identical to predictor+5*q. The10-bit ROM output and reconstruction equivalence are checked across all65,536 pairs. This removes a general9-bit delta operand from the encoder's reconstruction adder; timing benefit remains unverified. The receiver still needs predictor+5*q because original X is unavailable there.
-- Fresh full scripts/run_regression.ps1 passes at160 MHz, including both aligned/staggered actual MAIN, two frames/camera, exact20766/20240/20378 words, MED/entropy/AHB wrap/stall/reset/cadence cases. Physical linebuf read-to-write remains8 clocks; minimum CDC spacing11, last live use8/10 and CDC-to-write11/13. Regression log SHA256 E1B1416DA3E691F22CABD3F4B7BAFE922958918F9ED6AC98C8C42E0E94316F90. Evidence: logic/build/clock160_near_review_20260927/{SUMMARY.md,ROM_PROPOSAL.md,rom_feasibility.json,verify_rom_feasibility.py,regression.log,prepare.log,map_final/,fit_seed777/}. Root logic/board.bin is unchanged.
-
-### Latest 200 MHz target / forced data mux / AHB RAM stage - 2026-09-27
-
-This section supersedes the one-ROM implementation and timing results below. Current source is iter9_ahb_ram_stage; earlier candidates and images are preserved separately.
-
-- board.ve now requests SYSCLK 200 / BUSCLK 100 MHz. BUSCLK is an inactive compatibility port; active MAIN codec/DMA uses SYSCLK. Initial 200/80 Prepare failed the PLL integer-divider condition, so BUSCLK follows SYSCLK/2. Root generated wrapper/settings are 200 MHz. Separate qualification uses an actually prepared 160/80 PLL wrapper/configuration, not a relaxed constraint on a 200 MHz image.
-- common.sv adds MUX_REGISTER. The AGM_MUX_REGISTERS branch instantiates kept dffeas cells with ena=1 and a kept D-input feedback mux; resettable controls and unreset payloads are separate. The behavioral branch preserves load/reset semantics. scripts/map_logic.ps1 enables PIPELINE3_ACTIVE + AGM_MUX_REGISTERS and records defines/mapper hashes. dffeas_icarus.sv models the used reset/preset/enable configuration. A ternary self-hold alone can re-infer CE; a clken_ctrl clock-tree name is not evidence of a nonconstant enable path.
-- AHB owns registered camera acceptance replicas, current wrap/carry/borrow/chunk flags and split offset 8/3/4-bit increments / chunk 5/3/2-bit decrements. Pointers, held/address/completed payload and valid state use data-input muxes. The completed payload omits 15 unused offset FFs. RAM reads its head every clock; rd_ptr advances on read_pending at result capture. The final ram_snapshot always-running FF isolates M9K output from the holding mux. read_delivery bypasses to a free address stage, or parks in stage_word during stalls. Exclusive ownership is asserted in simulation. One word/two clocks, ring addresses and completion-time interrupt/frame toggles remain unchanged; a new stalled-backlog cadence test passes both FF branches. No backpressure/overrun protection hardware was added.
-- Bitpacker uses both formerly free M9Ks: 512x18 control ROM and 512x18 keep/carry ROM, each logically 16 useful bits. INIT_VAL is static and independently checked for all 1024 physical words. L=31 is an internal flush entry; input length stays 1..16. External address FFs and S0 control FFs separate selection, RAM output and prediction. Forecasts start from registered S0, with two input FFs, per-camera early length caches and three rotating count-history FFs. Camera slots remain three clocks and the ordered two-nibble LOW16 emit/HIGH remainder format is preserved. DPCM is unchanged in this turn.
-- Final current map is 1234 LUT / 1156 FF / four M9Ks, versus the preceding one-ROM 854 / 964 / three (+380 LUT, +192 FF, +1 M9K). The passing current fit uses 1790/2112 physical slices (84.75%); M9Ks are full. verify_mapping.py confirms ena=1 for all 75 arithmetic counter FFs, 300 explicit mux FFs and every other AHB/bitpacker FF; ROM clocks/reads are constant and writes disabled. Current 200 VQM SHA256 C575E110ACBCFB31FA88AD866838CA6DFE73DD3D7AADE23741B54AD89CA8F1FE; separate 160 VQM EFB0318C328C0248A82055CD6B8E1675C71C3D3FD9636C754D6653A5F2D66F44. Current-source hashes and fitted netlists match.
-- Full scripts/run_regression.ps1 -MainClockMHz @(160,200) passes all four actual MAIN aligned/staggered cases, two frames/camera with exact goldens (20766/20240/20378 words), 497054 MED predictions, 27384 Rice codes / 57292 packed words, stored format fixtures and 11000 AHB words/camera wrap/stall/reset recovery (max outstanding 219). Additional AHB cadence cases pass both behavioral and primitive FF branches. Bitpacker/common/Rice are unchanged since the separately passing iter8 primitive entropy run; their source hashes match. Physical linebuf read/write stays 8 clocks; CDC minimum spacing 11/14 at 160/200 MHz, last live use 8/10 and CDC/write 11/13. Dependency/overrun diagnostics pass under the existing equal-PCLK<=14 MHz, SYSCLK>=160 MHz contract.
-- Final RTL 160 MHz fits, explicit seed777/retry3: boosted first 163.827 MHz, setup +0.146 / hold +0.615 ns (pass); same boosted/seed repeat 152.462, -0.309/+0.403 (fail); basic skew comparison 161.525, +0.059/+0.567 (pass). All three have routing 0/0 and no errors/warnings; camera PCLK passes, coverage 98.1%, BUSCLK absent/inactive. This is two saved passing images across different skew settings, not robust identical-setting closure.
-- Current 200 MHz fits: boosted seed777 164.718 MHz, setup -1.071 / hold +0.536 ns (clean fail); boosted seed666 native exit1 / error8 / no final Fmax; basic seed777 172.444 MHz / -0.799/+0.288 but error2 (excluded). Earlier iter7 reached clean 185.805 MHz against 200 MHz but is different RTL and also fails 200. In all, nine RTL candidates / 28 completed individual fits were examined, all retry3; no outer batch driver. Most settings remain timing_more/highest/aggressive HOLDX/boosted SKEW/all SKOPE/sharpest TUNING, with two final basic-skew diagnostics. Errors or final route overflow/conflict exclude a fit even if native exit0 or setup>=0.
-- Passing current boosted 160 MHz path limits: AHB M9K->ram_snapshot +0.146 ns, bitpacker S0 flush/count->ROM address +0.569, DPCM CDC-valid->arbiter +0.653. Same-source repeated fit fails a mailbox flag->payload path (data4.655 ns, skew-1.269 ns); 200 fit fails DPCM sample->MED compare (data3.780, skew-1.526). CE removal is proven but Fmax is not monotonic; routing/clock skew and roughly85% slices remain significant. Do not attribute the fixed-netlist repeated-fit variation specifically to af-map.
-- Evidence: logic/build/timing_200_20260927/{SUMMARY.md,FIT_TABLE.md,runs.json,iter9_ahb_ram_stage/}. Current boosted passing 160 image: iter9_ahb_ram_stage/qual160/fit_seed777/board.bin, SHA256 998E9147C4460E2861BE8E8C0C6447DE03BAC84CABAD2FEEB1EE821F0816B6C2. Root logic/board.bin remains SHA256 303A2F095DFC4F2E1B387D8DB0D7A3940002364CBDF3282898BAAF65989A3A71; no promotion/flashing. Current root 200 MHz configuration is not timing-qualified. Final full regression used the pre-cadence AHB test preserved under regression_sources; the later cadence test separately passes the same final RTL in both FF branches.
-
-### Previous bitpacker C/L ROM and counter-enable follow-up - 2026-09-27
-
-- BITPACKER3_PIPELINE now uses one C/L control ROM, logically 512 x 16 / physically one 512 x 18 M9K. Address `{C[3:0], L[4:0]}` yields first/second nibble masks, first/second emit flags and next C. It reads one slot ahead using stage-1 predicted-count forwarding and incoming-length bypass, then stage 0 captures the ROM result alongside the actual issue payload. Runtime size/count arithmetic is removed; the three-clock camera slot, ordered nibble format, stage-2 buffer forwarding and flush/output schedule remain intact. Bundled inferred-RAM rules allow only zero initialization, so final RTL uses alta_ram9k INIT_VAL directly in 18-bit mode; no installed library edits or runtime initialization.
-- AHB registers camera-specific accept bits and an unconditional ingress payload before destination reservation, adding one ingress clock. Offset/chunk counters update unconditionally with 0/1 arithmetic and the same wrap/reload conditions; all 75 counter FFs map with constant ena=1. One-hot acceptance also selects offsets. Consecutive same-camera words, stalls, destination/event correspondence and completion-time interrupts remain verified. DPCM is unchanged. Holding AHB pointer/payload/control state remains ownership-sensitive; a simple ternary self-hold rewrite can infer the same CE again. Clock-tree clken_ctrl names alone are not evidence of critical enable data paths.
-- Final full scripts/run_regression.ps1 with the existing vendor-derived alta_ram9k model added to entropy/MAIN inputs passes, including 27384 Rice codes / 57292 packed words, stored format fixtures, 11000 AHB words/camera with wrap/stall/reset recovery (maximum outstanding 219), and actual aligned/staggered MAIN at 160/14 MHz with two frames/camera and exact goldens. MAIN maximum occupancy 4; DPCM read-to-write remains 8 clocks, minimum CDC spacing 11, last live use 8/10 and CDC-to-write 11/13 clocks. Dependency monitors pass.
-- Prepare LOGIC and accepted map_primitive/ succeed: 854 LUT / 964 FF / three M9Ks, versus 939 / 940 / two previously (-85 LUT / +24 FF / +1 M9K). One M9K remains free. verify_mapping.py independently checks all 512 physical ROM INIT entries, constant ROM read/clock enables, disabled writes and all counter FF enables. Mapped VQM SHA-256: 426281128D4B0FC4108A4DADFC86EE7155141BC2675966E3EC815D2556E4680B; source/fitted hashes verified and RTL snapshot retained.
-- Three native explicit-seed fits, all retry 3 with unchanged timing settings: seed666_a 160.979 MHz, setup +0.038 / hold +0.543 ns (pass, 1376/2112 slices); seed666_b 158.629 MHz, -0.054 / +0.507 ns (fail); seed777 133.458 MHz, -1.243 / +0.516 ns (fail). All have zero errors/warnings and routing overflow/conflict 0/0; camera PCLK passes, user coverage 97.5%, BUSCLK inactive/absent. LUT/enable improvement is verified; Fmax gain and repeated-fit robustness are not established. Global worst paths are second-append data selection or ROM output-to-stage-0 FF routing/skew, while the passing run's HREADY/read_issue-related ClkEn path remains near limit at +0.078 ns. AHB and DPCM setup pass in all three fits.
-- Reports: logic/build/packer_rom_clken_20260927/SUMMARY.md, regression.log, mapping_checks.json, map_primitive/, rtl_snapshot/ and three fit directories. map_complete/ is the rejected inferred-ROM attempt; inferred_rom_regression.log is an earlier behavioral-array run and is excluded from final qualification. Current passing image: fit_seed666_a/board.bin, SHA-256 BA37136409C9B7000540366EE20B73B2322436D56FE9571BBF452FCFEA533898. Root logic/board.bin remains unchanged; no promotion or flashing.
-
-### Previous fixed-netlist timing follow-up - 2026-09-27 (one of three fits passed)
-
-- AHB FIFO RAM now reads its head every clock; existing read_pending ownership accepts only issued results. Mapped ClkEn1/ReB are constant 1, removing the HREADYOUT-to-M9K-enable path. Logical retirement, stalls, ordering, completion-time interrupts and one-word/two-clock service are preserved. DPCM adds a quantizer input snapshot (data/predictor/tag/X/frame_end) and matching metadata delay, separating camera selection from arithmetic without extending live-slot use. Bitpacker registers a one-hot second-nibble-size decode before its constant masked append; its three-camera slot/forwarding/flush schedule is unchanged. No ROM/backpressure hardware was added.
-- Full scripts/run_regression.ps1 passed after final RTL edits, including exhaustive entropy format checks, AHB ring/stall/reset cases, and aligned/staggered actual MAIN at 160/14 MHz with two frames/camera and exact goldens. Line-buffer physical read-to-write is now 8 clocks (limit 11); minimum CDC spacing is 11, last live-slot use remains 8/10 clocks and CDC-to-physical-write is 11/13 clocks. Previous-context readiness and no live-slot overwrite are checked separately and pass; full CDC-to-write latency is not the pixel-period deadline.
-- Prepare LOGIC passed; two fresh maps produced identical gen.v and board.vqm SHA-256 values. Mapping is 939 LUT cells / 940 FFs / two M9Ks (+3 LUT / +30 FF over the preceding reservation experiment). All three subsequent fits use one fixed mapped netlist: 5EC2AA8E99678A0693C238AAD41B4C62B834D5DAAA34EB9509BF5647E6439408. These mapping repetitions showed no variation; repeated fitting varies despite fixed netlist/seed, so do not attribute the observed variation specifically to af-map.
-- Three explicit native fits, all retry 3 and timing_more/highest/aggressive HOLDX/boosted SKEW/all SKOPE/sharpest TUNING: seed666_a 147.907 MHz, setup -0.511 / hold +0.542 ns (fail); seed666_b 165.207 MHz, setup +0.197 / hold +0.513 ns (pass); seed777 157.704 MHz, setup -0.091 / hold +0.483 ns (fail). All have zero tool errors/warnings and final routing overflow/conflict 0/0; all camera PCLK constraints pass. BUSCLK remains inactive/absent from final Fmax. The passing run uses 1398/2112 physical slices (66.2%) and 97.6% user timing coverage. DPCM setup passes in all three (+0.231/+0.831/+0.324 ns); remaining worst paths are bitpacker slot-to-size selection and packed-output tag-to-AHB reservation-counter clock enable.
-- Current-source timing-qualified candidate is logic/build/pipeline_timing_20260927/fit_seed666_b/board.bin, SHA-256 2FB58561D03A6F10E02E16C984078D6AC8AB4250BE9AE2667116033185E833F1. Full evidence: logic/build/pipeline_timing_20260927/SUMMARY.md, regression.log, mapping_repeat.json, map_complete/, map_repeat/ and the three fit directories. Current source/netlist hashes are verified. Root logic/board.bin is unchanged; no promotion or flashing. A single passing saved candidate does not establish consistent repeated-fit closure or hardware validation.
-
-### Previous AHB reservation experiment - 2026-09-27 (timing failed)
-
-- AHB_MEM16_PIPELINE now reserves the per-camera ring offset and chunk boundary when accepting word_in, then enqueues a registered 35-bit record `{offset[14:0], chunk_end, sel[1:0], frame_end, data[15:0]}`. The existing 256 x 36 physical mode still occupies one M9K; whole-board RAM usage remains two M9Ks. Address/data stages consume saved metadata, and chunk/frame toggles still publish only on completed AHB data phases. One enqueue clock was added; input acceptance remains one word/clock and unstalled AHB service one word/two clocks. Overrun remains UB.
-- BITPACKER3_PIPELINE and DPCM3_PIPELINE were not changed. Full scripts/run_regression.ps1 passed. New shared-AHB cases exercise consecutive same-camera reservations, forced stalls at chunk/frame boundaries and reset with queued/in-flight work followed by a fresh ring restart. The 11000-word/camera ring/stall test reached 218 outstanding words; aligned/staggered MAIN golden streams and DPCM dependency checks passed unchanged (physical read-to-write 7 clocks; final live use 8/10 clocks).
-- Prepare LOGIC and complete mapping passed: 936 LUT cells / 910 FFs / two M9Ks. Exactly one native fit invocation used seed 666, retry 3, timing_more / highest / aggressive HOLDX / boosted SKEW / all SKOPE / sharpest TUNING. Explicit seed records provenance but does not imply bit-identical repeatability. No outer seed batch or extra fit was performed.
-- Current-source fit is a timing failure at 160 MHz: SYSCLK Fmax 151.400 MHz, setup -0.355 ns, hold +0.540 ns; physical slices 1387/2112 (65.7%); routing overflow/conflict 0/0; zero tool errors/warnings. All camera PCLK constraints pass. BUSCLK remains inactive/absent from final fmax.rpt. Root logic/board.bin is unchanged and no candidate was promoted.
-- The old camera-tag-to-address-reservation path is removed, but the new global worst path remains AHB: rv32 slave_ahb_hreadyout through read_issue control to FIFO M9K ClkEn1, data 8.089 ns and skew +1.734 ns. DPCM tag selection through borrow/decrement to hi_dec[6] is -0.190 ns. Pure bitpacker worst path is s1[6] (bits[0]) through second-append selection to s2[26] (buffer[1]), +0.462 ns, data 4.944 ns and skew -0.053 ns; it is not the global bottleneck in this run. A packer output tag to AHB reservation enable is +0.210 ns and belongs to the producer/AHB boundary.
-- Reports/provenance: logic/build/ahb_reserved_20260926/{SUMMARY.md,regression.log,map_complete/,fit_seed666/summary.json,fit_seed666/module_paths.txt}. Directory suffix records the September 26 start; fitting finished September 27. Source and fitted-netlist hashes were verified. Next design discussion should address AHB RAM read-enable/prefetch timing and DPCM quantizer input selection before assuming that a bitpacker control ROM is necessary. No ROM or additional pipeline stage was implemented in this experiment.
-
-### Previous timing-qualified follow-up
-
-- DPCM3_PIPELINE now owns the two aligned border-flag registers beside camera_border; LINEBUF_FETCHER handles only RAM address/valid/tag timing. MED_PREDICTOR adds a raw A/B/C/flag input register, with four matching valid/tag stages. X and frame_end are captured beside the quantizer result, ending live CDC-slot use before WRBACK/res_out. Fixed-index field muxes avoid packed-pixel dynamic-index arithmetic.
-- BITPACKER3_PIPELINE has fixed-index camera mailbox updates, a registered pair-final count, and a registered completed context between its second append and camera-specific commit. A next same-camera issue forwards this completed context at the commit edge; flush requests still return from the second-append boundary. The three-clock camera-slot schedule is unchanged, with one extra output clock.
-- AHB_MEM16_PIPELINE separates unreset payload FFs from asynchronously reset valid/control FFs. Address payload capture uses addr_free and an explicit selected-offset mux, while per-camera offsets advance only on take_stage. Full stall/interrupt behavior remains verified. Unreset sel_chain in an unconditional posedge-only block is correct; leaving it unassigned during reset inside an asynchronous-reset block can infer a reset-dependent enable.
-- Full scripts/run_regression.ps1 passed after the final RTL change: 497054 MED predictions; 27384 Rice codes; 57292 packed words; shared AHB ring/stall tests with 11000 words/camera and an 800-clock stall burst; actual MAIN at 160 MHz SYSCLK / 14 MHz PCLK with aligned and staggered cameras, two frames per camera and exact golden output/interrupt checks.
-- The pixel-period deadline applies to live CDC-slot consumption and previous-pixel context dependencies, not the whole camera-to-AHB latency. Minimum measured CDC spacing is 11 clocks. Staggered/aligned worst last-live-use is 8/10 clocks; physical CDC-to-RAM-write is 10/12 clocks; physical RAM read-to-write is 7 clocks in both cases. A/frame/column ownership is checked separately. The aligned old write at edge 12 is safe after the next CDC update at edge 11 because its payload/address were captured at edge 10, and the next pixel reaches RAM/MED later. See logic/build/med_packer_commit_20260926/LATENCY.md.
-- Prepare LOGIC and complete mapping passed: 927 LUT cells / 856 FFs / 2 M9Ks. Final individual native fit, seed 666 / retry 0 / timing_more / highest effort: SYSCLK Fmax 162.681 MHz, setup +0.103 ns, hold +0.503 ns; physical slices 1327/2112 (62.8%); final routing overflow/conflict 0/0; zero AGM errors/warnings. All camera PCLK constraints pass. BUSCLK remains inactive and absent from fmax.rpt. The 160 MHz constraint passes this single fit with a small setup margin; 200 MHz and seed robustness are untested.
-- Current source hashes match the mapped design, and the fitted VQM matches the mapping manifest. Evidence: logic/build/med_packer_commit_20260926/{SUMMARY.md,regression.log,map_complete/,fit_seed666/summary.json,fit_seed666/alta_db/fmax.rpt}. Five single fits followed different RTL revisions in this follow-up; no seed batch or promotion was performed. Root logic/board.bin remains unchanged and does not contain this candidate.
-
-### Architecture and preceding September 26 iterations
-
-- MAIN now uses three PCLK DVP captures, one SYSCLK DPCM3_PIPELINE, one ENTROPY3_PIPELINE and one AHB_MEM16_PIPELINE. BUSCLK remains a top port for wrapper compatibility; active image processing uses SYSCLK.
-- BRAM is one inferred SDP8x1024 line buffer and one inferred 256 x 35 shared DMA FIFO. Mapping confirms two M9Ks total. The FIFO occupies a 256 x 36 physical mode and stores payload, frame_end, a 2-bit camera tag, a 15-bit reserved destination offset and chunk_end together. Read/write ports operate independently. The earlier FIFO records below were 19 bits.
-- AHB preserves SRAM base 0x20010000, three 10500-halfword rings, 1400-byte chunk interrupt toggles and final-word frame toggles on completed data phases. Address/data stages hold through HREADYOUT stalls; unstalled service sustains one word per two SYSCLK clocks.
-- Camera contract: SYSCLK >=160 MHz, equal camera PCLK <=14 MHz, at least 11 clocks between each camera's pixel updates. Producer overrun remains UB. FIFO capacity is now 256 words pooled across cameras. Explicit PIPELINE3_SIM_CHECKS and ENTROPY3_SIM_CHECKS enable diagnostics only in simulation.
-- The new quantizer is floor((X - predictor)/4), with reconstruction clamp(predictor + 4*q) and SQ_SIZE=7. Independent current goldens contain 10383 / 10120 / 10189 words/frame; historical legacy references differ and remain entropy-format fixtures only.
-- scripts/regression.sh checks actual MAIN with aligned and staggered 14 MHz camera clocks at 160 MHz SYSCLK, two full frames per camera, all residuals and AHB words against independent goldens, plus MED, entropy, AHB wrap/stall and retained low-level compatibility gates. Latest run passed; new AHB stress includes an 800-clock stall burst and maximum outstanding count 217.
-- Fresh complete-board comparison: legacy 1790 LUT cells / 1193 registers / 4 M9Ks; shared pipeline 1094 LUT cells / 799 registers / 2 M9Ks. Source/tool manifests and reports are in logic/build/mapping_pipeline3_20260926/{baseline,pipeline}/ and COMPARISON.md. This includes the whole codec refactor, rather than just AHB changes.
-- Mapping uses -DPIPELINE3_ACTIVE to exclude retired codec definitions and writes UTF-8 explicitly. af_map.tcl lowers flattened RAM-wrapper processes before memory_map so context arrays are counted. Packed payload FFs are separate from resettable valid FFs to avoid nonconstant asynchronous-load expansion.
-- Prepare LOGIC, mapping and functional regression passed. The first mapping handoff omitted fitting at the user's request.
-- Subsequent requested single native fit (seed 666, retry 0, timing_more/highest) routed with zero final overflows/conflicts, but SYSCLK Fmax is 97.248 MHz against 160 MHz; user setup slack -4.033 ns, auto setup slack -4.636 ns, hold +0.512 ns. Physical logic usage is 1396/2112 slices (66.1%). Reports: logic/build/single_fit_pipeline3_20260926_seed666_clean/. An earlier launch in the sibling directory had command quoting errors and is excluded. BUSCLK is absent because it has no active image-processing paths. No batch or promotion was performed.
-- Worst user path is lbuf_fetcher.sel_out[1] through camera metadata/border selection to MED s0[21] SyncReset, data delay 10.034 ns. The first-pixel 128 override maps to synchronous reset/load control. Suggested next work is to register aligned border flags in the existing line-buffer fetch pipeline, then simulate and perform another single fit before a batch. No RTL was changed during this fit review. Root board.bin remains unchanged and does not represent this RTL.
-- Latest follow-up: reviewed the user's valid/payload FF separation in LINEBUF_FETCHER, MED_PREDICTOR, DPCM_QUANT and WRBACK; no functional error found. DPCM3 now computes X==0 for each fixed camera slot, selects the one-bit border flags with an explicit case mux, and carries them through two unreset LINEBUF_FETCHER payload stages alongside valid/tag/RAM data. No processing cycle was added.
-- Latest full regression passed, including aligned and staggered two-frame MAIN runs at SYSCLK=160/PCLK=14 MHz. A new simulation monitor observes physical line-buffer read/write edges and confirms a maximum read-to-writeback interval of 6 clocks against the 11-clock limit.
-- Prepare LOGIC regenerates af_map.tcl and removes local edits. scripts/prepare_logic.ps1 now restores the required yosys proc after RAM-wrapper flattening; a rejected first map with unresolved context arrays is excluded. The accepted map in logic/build/border_flags_20260926/map_complete/ uses 1039 LUTs / 799 FFs / 2 M9Ks.
-- Latest single fit, same seed 666 / retry 0 / native settings as the preceding accepted run: SYSCLK Fmax 130.395 MHz, setup -1.419 ns, hold +0.548 ns; 1342/2112 logic slices (63.5%), final routing overflow/conflict 0/0. It remains a timing failure at 160 MHz. Worst path is C-context selection followed by MED A<C comparison to s0[3], data 5.748 ns and skew -1.579 ns. BUSCLK remains inactive/absent from Fmax. Reports and provenance: logic/build/border_flags_20260926/SUMMARY.md and fit_seed666/. Next candidate is a MED input register stage separating selection from arithmetic, with latency/alignment rechecked in simulation. No batch or promotion; logic/board.bin unchanged.
-
-
-Last updated: 2026-09-13 (Asia/Seoul); hardware handoff updated, RTL/timing evidence retains its original dates.
-
-## Purpose and hardware
-
-- Target: AGM AG32VH407VGT6 FPGA SoC, built with AGM/Supra `af.exe` tools.
-- Synthesis/mapping: AGM Yosys plus `sv2v` preprocessing.
-- Application: three simultaneous DVP cameras for a VR facial tracker (left eye, right eye, lower face).
-- Each DVP camera can run at up to 14 MHz PCLK.
-- Current clocks in `board.ve`: MCU/AHB SYSCLK = 160 MHz; FPGA image BUSCLK = 80 MHz. They are phase-related PLL outputs at a 2:1 ratio.
-
-## Current repository state
-
-- Current branch is `main`; this memory was refreshed after the PIN-56 timing batch promotion described below.
-- The timing/RTL consolidation is in the preceding commit `22dc99d` (`Consolidate timing-optimized facial pipeline`). The old `ahb-skid-cdc-redesign` branch still points to that preceding commit.
-- The repository is on `main`, but the working tree currently contains intentional uncommitted RTL, board-map, transport, test, documentation, and helper-script changes from the recent handoff. Generated AGM/build outputs remain local and ignored; do not discard the uncommitted work.
-- The cleanup removed 153 files from Git tracking without deleting their local copies. `git ls-files -ci --exclude-standard` currently reports zero tracked files that match `.gitignore`.
-
-## Current data path
-
-Per camera:
-
-```text
-DVP capture
-  -> JPEG-LS-style MED spatial DPCM + NEAR quantization
-  -> 16-bit-limited Rice encoder (RICE_VAR16, including escape coding)
-  -> BITPACKER16_VAR16
-  -> BUSCLK-to-SYSCLK bundled-data CDC
-  -> per-camera M9K-backed 18-bit FIFO (16-bit payload + frame_end)
-```
-
-The three SYSCLK streams feed `AHB_MEM16x3_MASTER`, which round-robins complete 16-bit words onto the AG32 AHB-Lite SRAM interface and tolerates arbitrary `HREADYOUT` stalls.
-
-## Clock domains and throughput
-
-- DVP capture begins in each camera PCLK domain.
-- DPCM, Rice, and bitpacker run at BUSCLK = 80 MHz.
-- Packed words cross to SYSCLK = 160 MHz through `BUS_TO_SYS_WORD_CDC`.
-- AHB and the output FIFOs run at SYSCLK.
-- Rice output is capped at 16 bits, so the aggregate absolute worst case is about 42 Mwords/s for three 14 MHz cameras. SYSCLK and the BRAM FIFOs provide ample average throughput margin; FIFO storage is retained to absorb unpredictable SRAM/AHB stalls.
-- The original DPCM implementation dropped 6,913 of 50,176 pixels at 80 MHz. Merging one MED processing state while retaining the required synchronous-M9K `LOAD` state made it lossless at 80 MHz.
-- Do not remove the DPCM `LOAD` state: an experiment doing so changed the compressed stream even at 96 MHz.
-
-## BRAM layout
-
-The active four-M9K physical arrangement is intentionally clock-domain separated:
-
-```text
-M9K1: cam2 line buffer
-M9K2: cam0 + cam1 line buffers
-M9K3: cam2 output FIFO
-M9K4: cam0 + cam1 output FIFOs
-```
-
-This avoids sharing one physical M9K between BUSCLK DPCM traffic and SYSCLK AHB traffic.
-
-The Icarus-compatible RAM model in `logic/sim/alta_ram9k_icarus.sv` was adapted from AGM's `alta_sim.v`. It is retained as the focused four-state comparison reference; default native M9K/AHB tests use the restricted model in `logic/sim/verilator/alta_ram9k_verilator.sv`.
-
-## AHB design details
-
-- Source: `logic/rtl/ahb_mem16x3_master.sv`.
-- SRAM base: `0x20010000`.
-- Chunk size: 1,400 bytes by default, 15 chunks per camera region.
-- AHB transfer size: 16-bit halfword.
-- Address and data phases are registered and held through `HREADYOUT=0` stalls.
-- Camera offsets are separate explicit high/low registers to avoid a wide carry chain and indexed read/modify/write muxes.
-- FIFO read addresses are registered before enabling the M9K read.
-- FIFO `mem_empty` and `mem_full` are registered. The FIFO operation pipeline guarantees at least one cycle between a pointer update and another dependent command, so the registered flags remain functionally safe while removing equality trees from immediate M9K/clock-enable control paths.
-- An extra write-address reservation stage was tested and rejected: it slightly improved SYSCLK in one fit but reduced BUSCLK below target and consumed more routing resources.
-- `frame_end` is stored in bit 16 of each 18-bit FIFO entry. A completed AHB word with `frame_end` toggles the corresponding `cam_frame_endN` GPIO-visible signal.
-- Chunk interrupts are independent toggles generated after each 1,400-byte chunk.
-
-## Functional verification
-
-Run:
-
-```powershell
-./scripts/regression.sh
-```
-
-Generated simulation products go only to `logic/build/sim/`; `logic/sim/` contains source files only.
-
-Current regression coverage and latest passing results:
-
-- Vendor-M9K layout test: pass.
-- AHB randomized held-valid/stall test: pass (11,000 words/camera, including the per-camera address-wrap range).
-- Extended AHB wrap/stall stress: pass at 11,000 words/camera.
-- Three-camera DVP -> DPCM -> Rice -> bitpacker -> CDC -> M9K FIFO -> AHB test: pass; independent camera streams produced 10,132 / 9,956 / 10,005 words and one frame marker each.
-- Exact JavaScript/RTL packed-stream comparison: all three camera streams identical to their independent references.
-- 80 MHz DPCM test: 50,176 residuals, 10,132 packed words, no dropped pixels, exact reference match.
-- Sustained three-camera AHB stress: pass at PERIOD=16 and PERIOD=12 with registered-M9K modeling, randomized stalls, and a deterministic 64-cycle stall burst.
-
-Reference/test utilities are in `logic/sim/`; real image datasets and golden outputs are in `testdata/`.
-
-## Timing status
-
-Functional correctness is established, but timing closure at 160 MHz is highly placement-sensitive because logic utilization is approximately 96-98% depending on the fit.
-
-- Historical timing results: an earlier route reached SYSCLK 166.113 MHz / BUSCLK 97.561 MHz with +0.230 ns SYSCLK setup slack, and an older main fit reported 157.679 MHz / 99.443 MHz. These results belong to earlier fit/topology states and should not be confused with the current promoted image.
-- Do not program or publish a bitstream merely because `af.exe` exits successfully. Inspect `alta_db/fmax.rpt` and require SYSCLK >= 160 MHz and BUSCLK >= 80 MHz.
-- Historical final single-clock-buffer verification (2026-09-06): Prepare LOGIC passed, mapping passed, the AG32 firmware build passed, and the then-current regression run reported the expected M9K/AHB/end-to-end results. The historical seed-9 retry-0 fit with affinity `0xF` recognized one XCLK GCLK (`dvp0_xclk_out_data_gclk_outclk`) but failed routing with 81 unresolved overflows. That seed-9 failure and the earlier “no timing-approved image” conclusion preceded the timing batch described below.
-- Historical timing-approved candidate for the previous package map (2026-09-06): the controlled parallel batch `logic/build/timing_batch_final_topology_batch1/` produced three passing routes. The selected `seed42_base` result reached SYSCLK Fmax 167.168 MHz, BUSCLK Fmax 83.029 MHz, and SYSCLK setup slack +0.456 ns. Its `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` were promoted into the `logic/` root by `scripts/promote_timing_binary.ps1`. The promoted `board.bin` SHA-256 is `4C622B77CE850D02932D32FA3E00EE4782D1F0A152C7A83448BF9202D4DC96CD`; provenance is in the ignored `logic/board.bin.source.json`.
-- The CSN relocation to PIN 56 changes the package map, so the older PIN-38 image is not valid for the current source map. The current map was remapped successfully with `af_map`, then searched with 12 explicit configurations, three concurrent jobs, retry 0, and no affinity restriction.
-- Current timing-approved candidate for the PIN-56 map (2026-09-07): `logic/build/timing_batch_csn56_maprerun/seed42_base/` reached SYSCLK Fmax 164.312 MHz / BUSCLK Fmax 91.349 MHz with reported worst setup slack +0.164 ns. Its `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` were promoted into `logic/` by `scripts/promote_timing_binary.ps1`. The promoted `logic/board.bin` SHA-256 is `F43672791DD2F8FCCDB4D8A4E82AC06B9E914C5F050D79975FE83B006696A9B4`; provenance is in the ignored `logic/board.bin.source.json`.
-- The current promoted image has a timing-qualified source report for the current PIN-56 map, but it has not yet been revalidated by a fresh full regression or hardware bring-up. Treat it as the current timing candidate, not final deployment approval.
-
-Historical isolated seed results:
-
-| Seed/configuration | SYSCLK Fmax | BUSCLK status |
-| --- | ---: | --- |
-| seed 1, retry 1 | 138.370 MHz | pass (86.618 MHz) |
-| seed 42, retry 1 | 135.501 MHz | pass (90.050 MHz) |
-| seed 888, retry 1 | 143.699 MHz | pass (96.172 MHz) |
-| seed 666, retry 5 (main run) | 155.909 MHz | pass (82.467 MHz) |
-| seed 888, retry 5 | 99.691 MHz | fail (63.091 MHz) |
-| seed 9, retry 0, process affinity `0xF`, isolated run 1 | 173.250 MHz | pass (101.616 MHz), setup slack +0.478 ns; historical result |
-| seed 9, retry 0, process affinity `0xF`, isolated run 2 | 171.556 MHz | pass (97.962 MHz), setup slack +0.421 ns; historical result |
-
-Previous package-map controlled timing batch (historical):
-
-| Configuration | SYSCLK Fmax | BUSCLK Fmax | Result |
-| --- | ---: | ---: | --- |
-| `seed42_base` | 167.168 MHz | 83.029 MHz | selected and promoted |
-| `seed42_advanced_default` | 161.264 MHz | 86.987 MHz | pass |
-| `seed666_base` | 160.875 MHz | 89.166 MHz | pass |
-
-The previous-package-map batch used 12 explicit configurations, three concurrent jobs, retry 0, and no affinity restriction. Nine configurations routed successfully; three met both clock constraints, and the strongest worst-clock margin was `seed42_base` at 3.029 MHz.
-
-Current PIN-56 controlled timing batch (`logic/build/timing_batch_csn56_maprerun/`):
-
-| Configuration | SYSCLK Fmax | BUSCLK Fmax | Result |
-| --- | ---: | ---: | --- |
-| `seed42_base` | 164.312 MHz | 91.349 MHz | selected and promoted |
-| `seed42_advanced_default` | 163.026 MHz | 86.289 MHz | pass |
-| `seed9_aggressive_default` | 161.160 MHz | 97.172 MHz | pass |
-
-Nine configurations produced timing reports; three met both clock constraints and three ended in routing/resource failure without an `fmax.rpt`. The no-report cases included unavailable GCLK resources for `sys_resetn` and final routing overflows ranging from 4 to 112. Rerunning `af_map` before this batch improved both route completion and the best timing result compared with the previous PIN-56 batch.
-
-AGM behavior discovered:
-
-- `SEED` is set once with `set_seed_rand $SEED`.
-- `--retry N` becomes `place_and_route_design -retry N`; it does not visibly assign another `SEED`, but internal retries perturb the physical solution heavily.
-- Explicit seeds, retry 0, isolated result directories, and fixed affinity are useful for documenting comparisons, but they do not guarantee deterministic AGM placement/routing. Repeated current-topology runs with the same seed and affinity produced materially different timing and routing outcomes.
-- The old two-pass seed-9/affinity-`0xF` reproducibility result is historical and must not be applied to the modified final topology.
-- `logic/af_batch.tcl` uses `JOBS` to launch independent complete fits in parallel and randomly selects values from its configuration lists. This is useful for stochastic timing search, but it is not a deterministic replay mechanism.
-- Historical note: `fit_seed_affinity.cmd` used `start /affinity` for an attempted deterministic-fit workflow. It was removed after fixed CPU affinity failed to establish deterministic AGM results.
-- All generated timing results now live under the fully ignored `logic/build/` tree. The controlled batch driver records its manifest, per-fit configuration, logs, reports, and summary there.
-
-## Build and utility scripts
-
-Shell entry points call separate Python helpers under `scripts/lib/` and
-`eda/archive/lib/`; Python implementations are not embedded in shell heredocs.
-Mapping provenance records both the shell entry point and manifest helper
-hashes. Windows simulation tools are discovered from explicit environment
-overrides or the UCRT64 installation on `PATH`, without a fixed MSYS2 root.
-
-- `scripts/prepare_logic.sh`: PlatformIO Prepare LOGIC; regenerates PLL/top-level board files after editing `board.ve` and reapplies the project-owned generated-file cleanup.
-- `scripts/map_logic.sh`: generates `logic/build/gen.v` with `tools/sv2v.exe`, then runs AGM/Yosys mapping through `scripts/map_design.tcl`.
-- `scripts/fit_logic.sh --seed N [--result-tag tag] [--retry N]`: isolated explicit-seed trial written under `logic/build/seed_N[_tag]/`; it forwards the result directory using Tcl-safe path separators. Fixed CPU affinity is intentionally unsupported because it did not establish deterministic AGM results.
-- `scripts/fit_batch.sh`: controlled stochastic timing search; launches the explicit 36 seed/setting configurations concurrently, defaults to six jobs and retry 3, isolates each result, and writes a CSV summary. The active shell interface intentionally omits fixed CPU affinity because it did not establish deterministic AGM results.
-- `scripts/promote_logic.sh`: supports `--batch-directory` for batch selection and `--fit-directory` for a standalone fit. `--validate-only` qualifies the candidate without copying artifacts; replacing production artifacts requires `--force`. Qualification checks SYSCLK, the applicable camera PCLK constraints, setup/hold and tool/routing evidence before copying `board.bin`, `board_batch.bin`, `board.inc`, and `board_routed.v` into `logic/`; writes ignored provenance to `logic/board.bin.source.json`.
-- `scripts/regression.sh`: full functional regression, including the AG32 SDK AHB model test.
-- `scripts/build_and_test.sh`: regression -> Prepare LOGIC -> map -> timing batch.
-- The shell entry points are the only supported script interface. The obsolete `fit_seed_affinity.cmd`, `fit_seed_666.cmd`, and `fit_seed_888.cmd` wrappers were removed; `fit_logic.sh` is the single seed-fit interface.
-
-PlatformIO may need permission to write its `platforms.lock` file under the configured PlatformIO home. A sandboxed agent must run Prepare LOGIC with appropriate external permission; this is an environment restriction, not a project failure.
-
-## Repository organization
-
-```text
-logic/rtl/        synthesizable SystemVerilog
-logic/sim/        testbench/model/reference source files only
-logic/build/      generated sv2v, simulation, and isolated seed products
-scripts/          build, map, fit, regression, and test entry points
-scripts/test/     focused four-state entrypoint, negative controls and benchmark helpers
-tools/            sv2v executable and pin-map HTML
-testdata/         source images, PGM/HEX data, and golden streams
-```
-
-The root `.gitignore` excludes PlatformIO state, Node dependencies, all generated AGM/build products under `logic/build/`, root board products, simulation outputs, local captures, `sv2v.exe`, and timestamped pin-map backups.
-
-Approved legacy cleanup already performed:
-
-- Deleted root `conv.js`, `test.js`, `cat110.jpg`, `cat_96.png`, `image.hex`, `out.bin`, and `test.webp`.
-- Deleted obsolete `dvp_input.sv`, `ahbdma_input.sv`, `sim_main.sv`, old AHB DMA/legacy sources, old bitpacker, and old generated simulator files.
-- Moved RTL from `logic/src` to `logic/rtl` and removed the empty old directory.
-- Removed all previously tracked files matching `.gitignore` in commit `1afd3b0`; local copies of generated outputs and dependencies were retained.
-
-## Important cautions and next work
-
-### 2026-09-13 routed-PCB review handoff
-
-- Start at [hardware/PCB_COMPONENT_AND_SIGNAL_DECISIONS.md](hardware/PCB_COMPONENT_AND_SIGNAL_DECISIONS.md)
-  for all current component, power, stackup, routing and bring-up decisions;
-  [hardware/PREORDER_REVIEW.md](hardware/PREORDER_REVIEW.md) records unresolved
-  release items. The source is `eda/main_pcb.kicad_sch` plus `eda/main_pcb.kicad_pcb`.
-- One six-layer PCB retained. User rejected custom-stackup cost and implemented
-  In2.Cu GND beneath In3.Cu USB/DVP/QIO, with power routed around it. Subsequent
-  data/clock/USB/VSYNC/XCLK stitching is closed on the final reviewed snapshot:
-  190 GND vias, same 4 D2 cutout DRC errors / 20 intentional silk warnings,
-  zero unconnected/parity items. Do not continue blanket via additions or revive
-  the obsolete four-via trial/custom-stackup suggestion.
-- Exact review: `eda/analysis/return_path_final_20260913/REVIEW.md`, PCB SHA-256
-  `a31298936a15066acad571a383bf75a1b6abe73670f2d3f1f9593e4071d7ed0c`.
-  A newer PCB save existed at documentation time (hash in the decision record);
-  compare source before applying that review to a release candidate.
-- GC0308 is a Chinese single-2.8 V module with user-known pin map, but incomplete
-  IO/current/timing/physical evidence. SCCB pull-ups are now +2V8.
-- Three LN2115 boost channels remain current. Four series XL-3216HIRC-850 per
-  eye, nominal 10 mA/string from 25 Ω sense; normal operation has eyes on with
-  device power. CE is not a physical disconnect. The older independent/default-off
-  eye requirement and provisional 4 mA assumption are superseded; startup,
-  passive current and optical qualification remain open.
-- C35/C37/C39/C41/C49/C51 are now 22 µF nominal, still 0603. Effective bias
-  capacitance, OVP voltage margin and final MPN/footprints remain open.
-- PCLK DNP shunts C46/C47/C57 were deliberately removed; do not restore the
-  earlier mandatory tuning-footprint rule. X1 is CL=9 pF, with two 12 pF loads
-  as a plausible starting point; actual oscillator qualification remains open.
-- GPIO28 C5 recovery access was agreed but remains unrouted in source. SWD can
-  keep its routing with conservative-speed bring-up and exclusive probe/C5
-  ownership. Dedicated USB normal use and PC debug/update need separate budgets.
-- L1 remains ZNR6045ST6R8M / C42429262, 6.8 µH, 3.3 A thermal / 4.3 A saturation;
-  L2–L4 remain ZEMS252012-4R7M / C42388657, 4.7 µH, 1.8 A / 2.4 A candidates.
-  Land patterns, actual power/thermal budgets and final procurement remain open.
-- Full review and dated follow-ups are indexed in the decision record. Old
-  analyzer/thermal/lifecycle scores do not establish electrical or manufacturing
-  readiness. Use `eda/AG32VH407VGT6_Pinout.csv` for AG32 physical pin identity,
-  `board.ve` for application mapping, and native schematic notes for intent.
-
-- The current branch is `main` with intentional uncommitted work; do not use `git reset`, `git checkout --`, or otherwise discard it.
-- Continue timing search with `scripts/fit_timing_batch.sh` when more margin is needed. Treat AGM results as stochastic; promote only a complete candidate whose own `fmax.rpt` meets SYSCLK and all camera PCLK constraints, then run the full regression before deployment.
-- Keep generated AGM outputs, board products, simulation captures, and local dependencies untracked. If a generated artifact is needed for handoff, record its source/configuration and timing report rather than bypassing `.gitignore`.
-- The retained Windows PowerShell version of `scripts/run_regression.ps1` historically had a `>`/UTF-16LE and stale-`.vvp` reliability hazard. The active `scripts/run_regression.sh` writes native `sv2v` output as raw UTF-8-compatible bytes and removes generated outputs before recompilation; preserve explicit exit-status checks in future script changes.
-- The recurring SYSCLK critical paths have moved among AHB channel-offset rollover logic and FIFO pointer/full/empty/M9K control. Further RTL optimization should target the reported path for a fixed mapped netlist rather than assuming one permanent bottleneck.
-- Some comments in `bitpacker.sv` still mention the old 96 MHz clock. Treat `board.ve` and this memory as authoritative; clean those comments during the next RTL documentation pass.
-- External transport to ESP32-C5 is implemented on the AG32 side as described below. ESP32-C5 firmware and final PCB clock-buffer routing remain separate bring-up work.
-
-## AG32 ↔ ESP32-C5 transport
-
-- The transport uses the AG32 FlashSPI1 hard peripheral as a 20 MHz QIO master (`SYSCLK / 8`). Do not add FPGA SPI logic; the FPGA continues to fill the existing three 15-chunk, 1,400-byte SRAM rings and emit `cambuf_intN` toggles.
-- Each SPI record is exactly 1,420 bytes: a 20-byte little-endian v1 header followed by the unmodified 1,400-byte FPGA chunk. Header fields are magic `0xC532`, version, stream ID, capture epoch, flags, sequence, payload length, frame ID, frame flags, and CRC-32/ISO-HDLC. The frame ID identifies the frame at the start of the chunk; frame flags report an end toggle or capture start. Because GPIO does not reveal the byte offset of an end, the decoder—not the MCU—assigns any remainder of that chunk to the next frame and derives frame-relative chunk ordinals. See `docs/AG32_ESP32C5_TRANSPORT.md`, `src/include/transport/transport_types.hpp`, and `src/include/transport/protocol/protocol_codec.hpp` for the authoritative wire format.
-- AG32 sends C5 SPI Slave HD QIO `Wrdma` command `0xA3`, a required zero address byte, five QIO header phases, and one final QIO DMA phase sourced directly from the FPGA-written SRAM payload. It then issues `WR_DONE` command `0x07`. The payload is never copied into an AG32 staging buffer.
-- `src/transport/transport_service.cpp` owns orchestration and lifecycle state; `control/control_channel.cpp`, `io/gpio_event_sampler.cpp`, and `io/spi_chunk_sender.cpp` own the corresponding UART, GPIO, and SPI/DMA responsibilities. `src/main.cpp` is the production MCU entry point and retains the minimal initialization path.
-- CRC implementation status: keep the current software CRC-32/IEEE implementation in `src/transport/protocol/protocol_codec.cpp`; it remains the protocol reference and must not be removed or changed while the hardware path is evaluated. The AG32 has a programmable CRC0 peripheral at `0x41002000` with CRC-32 polynomial, initial value, input/output reversal, and DMA support exposed by the installed SDK. A future optimization may feed the 16-byte metadata followed by the 1,400-byte FPGA-ring payload into CRC0 using a DMA channel separate from the SPI DMA channel, then apply the software-required final XOR `0xFFFFFFFF`. Before switching, validate hardware CRC-32/IEEE against the software implementation with `123456789 -> 0xCBF43926`, zero-length data, and arbitrary binary vectors; also verify 32-bit DMA byte ordering on the actual AG32. Treat the SDK's `CRC_CR_ENDIAN` setting as provisional because the public reference manual marks the upper CRC control bits reserved. Do not use the single CRC peripheral concurrently from data-plane and control-plane code.
-- C5 is the supervisor: use ESP-IDF SPI Slave Half Duplex QIO on SPI2, an initial pool of eight word-aligned 1,420-byte DMA receive buffers, and active-high READY only when at least two usable descriptors remain. Forward valid records to the PC as one UDP payload with custom pbufs; one internal Wi-Fi TX copy is accepted. C5/PC code lives outside this repository.
-- UART1 is 921600 baud, 8-N-1, COBS-framed with CRC-16/CCITT-FALSE. Supported phase-1 commands are HELLO, STATUS, CONFIGURE_CAPTURE, START, STOP, and RESTART. A PC sequence loss must cause reliable UDP `RESTART_CAPTURE`, C5 READY deassertion, a new capture epoch, and decoder reset; do not silently continue a variable-length compressed stream after loss.
-- FlashSPI1 uses GPIO0_4..7 for IO0..3, GPIO4_7 for SCK, and GPIO5_0 for CSN. The current package map keeps IO0..3 on PIN_51..PIN_54, SCK and CSN on PIN_55/PIN_56, UART1 TX/RX on PIN_40/PIN_42, and active-high C5 READY on GPIO3_0/PIN_44. The six SPI signals are intentionally contiguous to simplify the PCB escape and controlled-impedance routing at 20 MHz QIO.
-- PCB SI guidance for the contiguous SPI block: use a solid ground reference, keep SCK/IO0..IO3 closely length-matched, add optional AG32-end source damping (22--33 ohm for SCK/QIO and 22--47 ohm for CSN), and keep the bus away from camera clocks. Place the external camera XCLK buffer close to PIN_88 and route its three outputs with a continuous reference and approximately matched lengths.
-- GPIO4 is reserved for `cambuf_int0..2` on bits 1..3. GPIO9 carries `cam_frame_end0..2` on bits 0..2 and `cam_stabilized` on bit 3; GPIO4.4..6 are unused and GPIO4.7 remains reserved for FlashSPI1 SCK. The frame-end toggles retain the existing MCU-side frame ID/flag behavior.
-- `PLL_CLKOUT4` drives only `dvp0_xclk` on package pin 88 as the input to a PCB clock buffer; `dvp1_xclk` and `dvp2_xclk` are unassigned in the FPGA map. There is no RTL XCLK fanout. The external buffer drives all three camera XCLK inputs, while the runtime PLL_CLKOUT4 divider logic in `src/clock/xclk_controller.cpp` (called by `src/app/application.cpp`) remains authoritative. PARLIO package assignments and RTL ports were removed.
-- `src/clock/xclk_controller.cpp` derives the effective PLL/VCO source from the live `CLKOUT0_HIGH/LOW` SYSCLK divider read through FCB, then encodes CLKOUT4 using the same high/low, trim, bypass, and `/512` limits as `gen_vlog.get_pll_div()`. The current 160 MHz SYSCLK / 20 MHz XCLK case therefore remains `CLKOUT4_HIGH/LOW = 7`.
-- Final RTL/wrapper state: `logic/rtl/main.sv` has no XCLK or PARLIO ports/fanout. The ignored generated wrapper `logic/facial_v2.v` matches `logic/facial_v2_tmpl.v` and connects only `dvp0_xclk_out_data/en` to the single `dvp0_xclk` package pin; the external PCB buffer is responsible for fanout to all cameras.
-- `TRANSPORT_C5_BOARD_PINMAP_READY` is enabled for the current `board.ve` map, and `TransportService` reads GPIO3_0 directly when its service is enabled. No FPGA SPI logic or compression algorithm was added.
-- Firmware-wide assertions are provided by `src/include/assertions/assertion_handler.hpp` and `src/assertions/assertion_handler.cpp`: `ASSERT`, `ASSERT_MSG`, and `PANIC` remain active in release builds, while `DEBUG_ASSERT` variants are debug-only. The native service API is `ft::transport::TransportService`; only the SDK-required `GPIO4_isr` and `GPIO9_isr` use C linkage.
-- The target remains at least 40 Mbps sustained lossless AG32→C5 payload. Acceptance requires protocol vectors, C5 descriptor/ownership and Wi-Fi-backpressure tests, deliberate UDP-loss epoch recovery, and an extended three-camera hardware run at 1/5/10/20 MHz with logic-analyzer traces. After any pin/mapping change, run Prepare LOGIC, mapping, a deterministic timing fit, and inspect both SYSCLK and BUSCLK Fmax before using `board.bin`. The current PIN-56 image is timing-qualified and promoted, but still requires a fresh full regression and hardware bring-up acceptance; the previous PIN-38 timing image must not be reused.
-
+## Memory writing convention
+
+Write readable full sentences. Separate words and metrics from their units.
+Put exact paths, symbols, hashes, and commit IDs in backticks. Do not compress
+prose by deleting spaces or joining prose to `PASS`, status values, or commit
+IDs. When shortening a checkpoint, remove repetition or use concise sentences;
+never delete word boundaries or copy compressed internal handoff shorthand into
+this file. Read back every changed section before finishing.
+
+The 2026-10-04 readability repair corrects checkpoint text that was authored
+without proper word spacing. Git history confirms this was not an encoding or
+newline-conversion problem. Historical results and provenance remain unchanged.
+
+
+Archived history lives in [PROJECT_MEMORY_ARCHIVE.md](PROJECT_MEMORY_ARCHIVE.md).
+Open it only to investigate why an old decision was made; it is stale.
+
+## Current checkpoint — 2026-10-18
+
+Current sources of truth: `logic/rtl/*.sv` (constants in `logic/rtl/common.sv`:
+NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
+`docs/AG32_ESP32C5_TRANSPORT.md`, `protocol/v2/DATA_RECORD.md`,
+`docs/VERILATOR_SIMULATION.md` and the 2026-10-12/13 records in
+`docs/verification/`.
+
+- Pipeline: LIFECYCLE, DVP capture, shared DPCM, RICE3_PIPELINE,
+  BITPACKER3_PIPELINE, PACKER16_32, AHB_PIPELINE, all on SYSCLK 160 MHz.
+  Camera PCLKs are asynchronous at 14 MHz. BUSCLK does not exist.
+- The headless/bench test image (`logic/test`, `src/bench`, `[env:bench]`,
+  `*_headless_*` scripts, `--headless` fit/promote modes) was removed on
+  2026-10-15. Its history remains in Git and in the archive.
+- All firmware environments link with `linker/sram_fpga_reserved.ld`, which
+  keeps the upper 64 KiB of SRAM (`0x20010000`) exclusive to the FPGA writer.
+  It was previously named `bench_flash_rodata.ld` and used only by the bench.
+- The local `logic/board.bin` (untracked, provenance in
+  `logic/board.bin.source.json`) was promoted on 2026-10-17 from batch
+  candidate `seed256_base` of the redesigned pipeline. Its mapping manifest
+  matches the current `logic/rtl/*.sv`. Its `fmax.rpt` reports SYSCLK at
+  169.578 MHz and camera PCLKs at 166.251, 185.736 and 114.051 MHz. Recheck
+  the source record before flashing after any later RTL change.
+- `.vscode/launch.json` is a local, untracked debugger configuration. It holds
+  developer-specific absolute paths and must not be committed.
+- The 2026-10-18 pre-merge audit passed the functional regression with
+  `SKIP_AG32_COMPAT=1`, the MCU host tests, the protocol and quantization
+  tests, `scripts/lint_cpp.sh`, and the debug and release firmware builds. The
+  AG32 SDK-model bench was not run because the SDK model was not installed.
+- Deliberately removed tests (negative-control runner, fit/promote unit tests,
+  verilator benchmark) are not to be restored.
+- The default `ft::app::Application` leaves `TransportService` disabled on
+  purpose. C5 and PC data code still use record v1 and need the v2 migration.
+- Hardware (PCB) design is finished and manufactured. Do not change anything
+  under `hardware/` or `eda/` as part of software, RTL or documentation work.
+
+## Working notes that remain valid
+
+**AGM fitting.** `SEED` is set once with `set_seed_rand`. `--retry N` becomes
+`place_and_route_design -retry N` and perturbs placement heavily without visibly
+changing the seed. Explicit seeds, retry 0 and isolated result directories help
+document comparisons but do not give deterministic placement or routing; fixed
+CPU affinity was tried and removed. A single passing fit is not robustness
+evidence. `logic/af_batch.tcl` runs independent complete fits in parallel with
+randomized settings; it is a stochastic search, not a replay mechanism. Never
+promote a bitstream because `af.exe` exited successfully: inspect `fmax.rpt`
+(SYSCLK >= 160 MHz, all camera PCLK >= 14 MHz). A `clken_ctrl` or CE name in a
+critical path does not prove the enable logic is the bottleneck; read the whole
+path. Critical paths move between runs, so optimize the reported path of a fixed
+mapped netlist rather than assuming one permanent bottleneck.
+
+**Scripts** (shell entry points only; Python helpers live in `scripts/lib/`).
+`prepare_logic.sh` regenerates PLL/top-level files after `board.ve` edits and
+reapplies project-owned cleanup; `map_logic.sh` runs sv2v and AGM/Yosys mapping;
+`fit_logic.sh --seed N` is one isolated fit under `logic/build/seed_N[_tag]`;
+`fit_batch.sh` is the 36-profile batch; `promote_logic.sh` qualifies and installs
+a candidate (`--validate-only`, `--force`); `regression.sh` is the functional
+regression; `build_and_test.sh` chains prepare, regression, map and batch.
+The full regression needs the SDK `alta_rv32` model through `AGRV_RV32_MODEL`
+or `--alta-rv32-model-path`; `SKIP_AG32_COMPAT=1` runs only a diagnostic
+subset. `--output-dir` must stay under `logic/build`.
+PlatformIO may need permission to write `platforms.lock` under its home; that is
+an environment restriction, not a project failure.
+
+**Repository.** `logic/rtl` synthesizable RTL; `logic/sim` simulation sources
+only; `logic/build` generated and ignored; `scripts`, `scripts/lib`,
+`scripts/test`; `tools` (sv2v, pin-map HTML and its backups); `testdata`
+(`pgm/` fixtures read by the regression, sweep tool); `src` MCU C++17;
+`protocol`, `c5`, `pc`, `hardware`, `eda`. Generated AGM outputs, board
+products, simulation captures and dependencies stay untracked. Git policy
+(branches, `--no-ff` merges, policy changes on `main`) is in `AGENTS.md`.
+
+**MCU notes.** `ASSERT`, `ASSERT_MSG` and `PANIC` stay active in release builds;
+`DEBUG_ASSERT*` are debug-only (`src/include/assertions/assertion_handler.hpp`).
+`PLL_CLKOUT4` drives only `dvp0_xclk` (package pin 88) into an external PCB
+buffer that fans out to the three cameras; there is no RTL XCLK fanout. The
+runtime divider in `src/clock/xclk_controller.cpp` derives the PLL source from
+the live `CLKOUT0` SYSCLK divider. The CRC-32 software implementation in
+`src/transport/protocol/protocol_codec.cpp` is the protocol reference and stays
+while the CRC0/DMA hardware path is qualified. The transport target is at
+least 40 Mbps sustained lossless AG32 to C5; hardware acceptance (CRC0
+byte order, SPI/DMA throughput, C5 reception, camera bring-up) remains open.
+
+**MCU interrupt sharing.** The AG32 is single-core and `GPIO4_isr` (into
+`TransportService::on_chunk_interrupt`) is the only interrupt that touches
+transport state. The MCU code therefore uses no `std::atomic`: the fields the
+ISR shares are grouped in one commented `volatile` block in
+`src/include/transport/transport_service.hpp`, the ISR reads and writes them
+freely, and main-loop code writes them only inside a `CriticalSection`. Keep
+new ISR-shared state in that block under the same rule.
+
+**MCU lint and host tests.** `scripts/lint_cpp.sh` checks clang-format and runs
+clang-tidy with the AG32 RISC-V headers; `--fix` reformats. The remaining
+clang-tidy findings come from SDK register macros and fixed SRAM or MMIO
+address casts. `scripts/test/test_mcu_transport.sh` needs a C++17 host `g++`
+such as the MSYS2 UCRT64 one; an older MinGW `g++` earlier on `PATH` fails to
+build the tests.

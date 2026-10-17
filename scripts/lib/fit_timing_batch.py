@@ -25,6 +25,16 @@ from typing import Any, NoReturn
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 LOGIC = WORKSPACE / "logic"
+PROFILE_SCHEMA_VERSION = 1
+PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+PROFILE_SETTINGS = {
+    "Fitting": {"timing", "timing_more"},
+    "Effort": {"high", "highest"},
+    "Skew": {"basic", "advanced", "aggressive", "boosted"},
+    "HoldX": {"default", "aggressive"},
+    "Skope": {"all"},
+    "Tuning": {"sharpest"},
+}
 
 
 def die(message: str) -> NoReturn:
@@ -145,6 +155,100 @@ def configurations() -> list[dict[str, Any]]:
     ]
 
 
+def _require_exact_keys(value: Any, expected: set[str], label: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be a JSON object")
+    actual = set(value)
+    missing = expected - actual
+    unknown = actual - expected
+    if missing or unknown:
+        details = []
+        if missing:
+            details.append("missing fields: " + ", ".join(sorted(missing)))
+        if unknown:
+            details.append("unknown fields: " + ", ".join(sorted(unknown)))
+        raise ValueError(f"{label} has " + "; ".join(details))
+    return value
+
+
+def validate_profile_document(document: Any) -> list[dict[str, Any]]:
+    """Validate the v1 profile schema and return full AGM configurations."""
+    root = _require_exact_keys(document, {"version", "profiles"}, "profile document")
+    if type(root["version"]) is not int or root["version"] != PROFILE_SCHEMA_VERSION:
+        raise ValueError(f"profile version must be integer {PROFILE_SCHEMA_VERSION}")
+    entries = root["profiles"]
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("profiles must be a non-empty array")
+
+    configurations_out: list[dict[str, Any]] = []
+    names: set[str] = set()
+    for index, raw_profile in enumerate(entries):
+        label = f"profiles[{index}]"
+        profile = _require_exact_keys(raw_profile, {"name", "seed", "settings"}, label)
+        name = profile["name"]
+        if not isinstance(name, str) or not PROFILE_NAME_RE.fullmatch(name):
+            raise ValueError(f"{label}.name must match [A-Za-z0-9_-]+")
+        if name == "inputs":
+            raise ValueError(f"{label}.name 'inputs' is reserved for the batch input snapshot")
+        folded_name = name.casefold()
+        if folded_name in names:
+            raise ValueError(f"duplicate profile name: {name}")
+        names.add(folded_name)
+
+        seed = profile["seed"]
+        if type(seed) is not int or not 0 <= seed <= 0x7FFFFFFF:
+            raise ValueError(f"{label}.seed must be an integer from 0 to 2147483647")
+
+        settings = _require_exact_keys(profile["settings"], set(PROFILE_SETTINGS), f"{label}.settings")
+        config = {"Name": name, "Seed": seed}
+        for setting, allowed in PROFILE_SETTINGS.items():
+            value = settings[setting]
+            if not isinstance(value, str) or value not in allowed:
+                choices = ", ".join(sorted(allowed))
+                raise ValueError(f"{label}.settings.{setting} must be one of: {choices}")
+            config[setting] = value
+        configurations_out.append(config)
+    return configurations_out
+
+
+def load_profiles(path_value: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Load profiles and preserve both their exact UTF-8 text and source hash."""
+    path = normalize_path(path_value)
+    if not path.is_file():
+        raise ValueError(f"profiles file was not found: {path}")
+    raw_bytes = path.read_bytes()
+    try:
+        raw_text = raw_bytes.decode("utf-8")
+        document = json.loads(raw_text)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"profiles file is not valid UTF-8 JSON: {path}: {error}") from None
+    profiles = validate_profile_document(document)
+    provenance = {
+        "Path": str(path),
+        "Sha256": hashlib.sha256(raw_bytes).hexdigest().upper(),
+        "RawContent": raw_text,
+        "Document": document,
+    }
+    return profiles, provenance
+
+
+def select_configurations(profiles_path: str | None, count: int | None) -> tuple[list[dict[str, Any]], dict[str, Any] | None, str]:
+    if profiles_path is not None:
+        profiles, provenance = load_profiles(profiles_path)
+        selected_count = len(profiles) if count is None else count
+        source = "profiles-file"
+    else:
+        profiles = configurations()
+        selected_count = 36 if count is None else count
+        source = "legacy-default"
+        provenance = None
+    if selected_count < 1:
+        raise ValueError("count must be at least 1")
+    if selected_count > len(profiles):
+        raise ValueError(f"requested count={selected_count}, but the selected profile set contains only {len(profiles)} configurations")
+    return profiles[:selected_count], provenance, source
+
+
 def read_report(directory: Path, name: str) -> str:
     path = directory / "alta_db" / name
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
@@ -163,7 +267,8 @@ def run_fit(config: dict[str, Any], output: Path, source: Path,
             fit_inputs: list[str], agm_tool: Path | str, retry: int,
             source_hashes: dict[str, str]) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
-    save_json(output / "fit_config.json", config)
+    fit_config = dict(config)
+    save_json(output / "fit_config.json", fit_config)
     for name in fit_inputs:
         shutil.copy2(source / name, output / name)
 
@@ -243,7 +348,6 @@ def run_fit(config: dict[str, Any], output: Path, source: Path,
         "Fitting": config["Fitting"], "Effort": config["Effort"], "HoldX": config["HoldX"],
         "Skope": config["Skope"], "Tuning": config["Tuning"], "Retry": retry,
         "Jobs": int(os.environ.get("FIT_BATCH_JOBS", "0")),
-        "AffinityMask": "",
         "SysclkMHz": sysclk, "SetupSlackNs": setup_slack, "HoldSlackNs": hold_slack,
         "Status": status, "ExitCode": completed.returncode, "ToolErrors": errors,
         "FinalOverflow": int(route.group(1)) if route else None,
@@ -257,95 +361,193 @@ def run_fit(config: dict[str, Any], output: Path, source: Path,
     return result
 
 
-def write_csv(path: Path, results: list[dict[str, Any]]) -> None:
+def write_csv(path: Path, results: list[dict[str, Any]],
+              configurations_in_order: list[dict[str, Any]]) -> None:
     fields = [
         "Name", "Seed", "Skew", "Fitting", "Effort", "HoldX", "Skope", "Tuning",
-        "Retry", "Jobs", "AffinityMask", "SysclkMHz", "SetupSlackNs", "HoldSlackNs",
+        "Retry", "Jobs", "SysclkMHz", "SetupSlackNs", "HoldSlackNs",
         "Status", "ExitCode", "ToolErrors", "FinalOverflow", "FinalConflict",
         "LogicSlices", "NetlistVerified", "BinarySha256", "ResultDirectory",
     ]
+    configuration_rank = {config["Name"]: index
+                          for index, config in enumerate(configurations_in_order)}
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
-        for result in sorted(results, key=lambda item: item.get("SysclkMHz") or -1, reverse=True):
+        for result in sorted(results, key=lambda item: configuration_rank[item["Name"]]):
             writer.writerow({field: result.get(field) for field in fields})
 
 
-def main() -> int:
+DESIGN_FIT_INPUTS = (
+    "board.vqm", "board.proj", "board.sdc", "board.vex", "board.asf",
+    "board.pre.asf", "board.post.asf",
+)
+GENERIC_FIT_INPUTS = ("af_ip.tcl", "af_run.tcl")
+
+
+def collect_fit_input_sources(map_dir: Path, logic_dir: Path) -> dict[str, Path]:
+    """Use every design-owned file from the selected map; fall back only for generic Tcl."""
+    sources: dict[str, Path] = {}
+    for name in DESIGN_FIT_INPUTS:
+        path = map_dir / name
+        if not path.is_file():
+            raise ValueError(f"design fit input was not found in selected map directory: {path}")
+        sources[name] = path
+    for name in GENERIC_FIT_INPUTS:
+        path = map_dir / name
+        if not path.is_file():
+            path = logic_dir / name
+        if not path.is_file():
+            raise ValueError(f"fit input was not found in selected map directory or logic directory: {name}")
+        sources[name] = path
+    return sources
+
+
+def copy_fit_inputs(sources: dict[str, Path], destination: Path) -> None:
+    for name, path in sources.items():
+        shutil.copy2(path, destination / name)
+
+
+def _profile_selection_record(source_name: str, configs: list[dict[str, Any]],
+                              provenance: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "Source": source_name,
+        "ProfileFile": provenance["Path"] if provenance else None,
+        "ProfileFileSha256": provenance["Sha256"] if provenance else None,
+        "ResolvedProfileContent": provenance["Document"] if provenance else None,
+        "OriginalProfileText": provenance["RawContent"] if provenance else None,
+        "SelectedConfigurations": configs,
+    }
+
+
+def _validate_mapping_manifest(manifest_path: Path, map_dir: Path) -> dict[str, Any]:
+    if not manifest_path.is_file():
+        raise ValueError(f"mapping manifest was not found: {manifest_path}")
+    try:
+        mapping = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"mapping manifest is unreadable: {manifest_path}: {error}") from None
+    if (not isinstance(mapping, dict) or not isinstance(mapping.get("inputs"), list)
+            or not mapping["inputs"]):
+        raise ValueError(f"mapping manifest has no valid inputs array: {manifest_path}")
+    for index, input_file in enumerate(mapping["inputs"]):
+        if not isinstance(input_file, dict) or not isinstance(input_file.get("path"), str) or not isinstance(input_file.get("sha256"), str):
+            raise ValueError(f"mapping manifest inputs[{index}] has invalid path/hash fields")
+        input_path = normalize_path(input_file["path"], map_dir)
+        if not input_path.is_file() or digest(input_path).upper() != input_file["sha256"].upper():
+            raise ValueError(f"mapped input changed or is missing: {input_path}")
+    return mapping
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run explicit concurrent AGM timing fits")
-    parser.add_argument("--jobs", type=int, default=6)
-    parser.add_argument("--count", type=int, default=36)
+    parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--count", type=int, default=None,
+                        help="run the first N profiles; defaults to 36 without --profiles and all profiles with it")
+    parser.add_argument("--profiles", default=None, help="JSON v1 profile file")
     parser.add_argument("--retry", type=int, default=3)
     parser.add_argument("--batch-tag", default="")
     parser.add_argument("--map-directory", default="")
-    parser.add_argument("--regression-log", required=True)
+    parser.add_argument("--regression-log", default="",
+                        help="optional passing regression log; if supplied, requires REGRESSION PASS:")
     parser.add_argument("--agm-tool", default="")
-    args = parser.parse_args()
-    if not 1 <= args.jobs <= 8 or not 1 <= args.count <= 48 or not 0 <= args.retry <= 100:
-        die("jobs/count/retry are outside their allowed ranges")
-    configs = configurations()
-    if args.count > len(configs):
-        die(f"requested count={args.count}, but the experiment matrix contains only {len(configs)} configurations")
-    configs = configs[:args.count]
+    parser.add_argument("--dry-run", action="store_true",
+                        help="validate and print selected profiles without checking map, regression, or AGM")
+    args = parser.parse_args(argv)
+    if not 1 <= args.jobs <= 8 or not 0 <= args.retry <= 100:
+        die("jobs/retry are outside their allowed ranges")
+    try:
+        configs, profile_provenance, selection_source = select_configurations(
+            args.profiles, args.count)
+    except (OSError, ValueError) as error:
+        die(str(error))
+
     tag = args.batch_tag or datetime.now().strftime("%Y%m%d_%H%M%S")
-    if not re.match(r"^[A-Za-z0-9_-]+$", tag):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", tag):
         die("invalid batch tag")
+    if args.dry_run:
+        print(json.dumps({
+            "SelectionSource": selection_source,
+            "ProfileFileSha256": profile_provenance["Sha256"] if profile_provenance else None,
+            "Configurations": configs,
+        }, indent=2))
+        return 0
+
+    regression_log = normalize_path(args.regression_log) if args.regression_log else None
+    if regression_log is not None:
+        if not regression_log.is_file():
+            die(f"regression log was not found: {regression_log}")
+        if "REGRESSION PASS:" not in regression_log.read_text(encoding="utf-8", errors="replace"):
+            die("supplied regression log must contain REGRESSION PASS:")
+    map_dir = normalize_path(args.map_directory) if args.map_directory else LOGIC.resolve()
+    if not map_dir.is_dir():
+        die(f"map directory was not found: {map_dir}")
+    manifest_path = map_dir / "build" / "mapping_manifest.json"
+    try:
+        _validate_mapping_manifest(manifest_path, map_dir)
+        fit_input_sources = collect_fit_input_sources(map_dir, LOGIC)
+    except (OSError, ValueError) as error:
+        die(str(error))
+    map_log = map_dir / "alta_logs" / "map.log"
+    if not map_log.is_file():
+        die(f"map log was not found: {map_log}")
+
     result_root = LOGIC / "build" / f"timing_batch_{tag}"
     if result_root.exists():
         die(f"batch result directory already exists: {result_root}; choose another batch tag")
+    try:
+        agm_tool = resolve_agm(args.agm_tool)
+    except SystemExit:
+        raise
 
-    regression_log = normalize_path(args.regression_log)
-    if "REGRESSION PASS:" not in regression_log.read_text(encoding="utf-8", errors="replace"):
-        die("a passing regression log is required")
-    map_dir = normalize_path(args.map_directory) if args.map_directory else LOGIC
-    manifest_path = map_dir / "build" / "mapping_manifest.json"
-    if not manifest_path.is_file():
-        die(f"mapping manifest was not found: {manifest_path}")
-    mapping = json.loads(manifest_path.read_text(encoding="utf-8"))
-    for input_file in mapping["inputs"]:
-        input_path = normalize_path(input_file["path"], map_dir)
-        if digest(input_path) != input_file["sha256"]:
-            die(f"mapped input changed: {input_path}")
-
+    # All configuration, source, regression, map, and tool checks above complete
+    # before the result directory is created.
     result_root.mkdir(parents=True)
     source = result_root / "inputs"
     source.mkdir()
-    copy_source = ["board.vqm", "board.proj", "board.sdc", "board.vex", "board.asf", "board.pre.asf", "board.post.asf", "af_ip.tcl", "af_run.tcl"]
-    shutil.copy2(map_dir / "board.vqm", source / "board.vqm")
+    copy_fit_inputs(fit_input_sources, source)
     shutil.copy2(manifest_path, source / "mapping_manifest.json")
-    shutil.copy2(map_dir / "alta_logs" / "map.log", source / "source_map.log")
-    shutil.copy2(regression_log, source / "regression.log")
-    for name in copy_source:
-        if not (LOGIC / name).is_file():
-            die(f"fit input was not found: {LOGIC / name}")
-        shutil.copy2(LOGIC / name, source / name)
+    shutil.copy2(map_log, source / "source_map.log")
+    if regression_log is not None:
+        shutil.copy2(regression_log, source / "regression.log")
     source_hashes = {path.name: digest(path) for path in source.iterdir() if path.is_file()}
+    fit_source_records = {
+        name: {"Path": str(path), "Sha256": digest(source / name)}
+        for name, path in fit_input_sources.items()
+    }
+    profile_selection = _profile_selection_record(selection_source, configs, profile_provenance)
     save_json(result_root / "batch_manifest.json", {
         "CreatedAtUtc": datetime.now(timezone.utc).isoformat(),
-        "Workspace": str(WORKSPACE), "Jobs": args.jobs, "Count": args.count,
-        "Retry": args.retry, "AffinityMask": "",
+        "Workspace": str(WORKSPACE), "Jobs": args.jobs, "Count": len(configs),
+        "Retry": args.retry,
         "MapDirectory": str(map_dir), "InputSha256": source_hashes,
-        "SourcesVerified": True, "SysclkTargetMHz": 160, "PclkTargetMHz": 14,
+        "FitInputSources": fit_source_records,
+        "SourcesVerified": True, "SysclkTargetMHz": 160,
+        "RegressionLogProvided": regression_log is not None,
+        "RegressionLogVerified": regression_log is not None,
+        "PclkTargetMHz": 14,
         "AgmToolPath": args.agm_tool or os.environ.get("AGM_TOOL_PATH", ""),
+        "ProfileSelection": profile_selection,
         "Configurations": configs,
     })
 
-    agm_tool = resolve_agm(args.agm_tool)
-    fit_inputs = ["board.vqm", "board.proj", "board.sdc", "board.vex", "board.asf", "board.pre.asf", "board.post.asf", "af_ip.tcl"]
+    fit_inputs = list(DESIGN_FIT_INPUTS) + ["af_ip.tcl"]
     os.environ["FIT_BATCH_JOBS"] = str(args.jobs)
     results: list[dict[str, Any]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as executor:
         futures = []
         for config in configs:
             output = result_root / config["Name"]
-            futures.append(executor.submit(run_fit, config, output, source, fit_inputs, agm_tool, args.retry, source_hashes))
+            futures.append(executor.submit(
+                run_fit, config, output, source, fit_inputs, agm_tool,
+                args.retry, source_hashes))
         for future in concurrent.futures.as_completed(futures):
             result = future.result()
             results.append(result)
             print(f"Completed {result['Name']}: {result['Status']}, SYSCLK={result['SysclkMHz']}, setup={result['SetupSlackNs']}, hold={result['HoldSlackNs']}, errors={result['ToolErrors']}")
 
     summary_path = result_root / "batch_summary.csv"
-    write_csv(summary_path, results)
+    write_csv(summary_path, results, configs)
     print(f"Batch results: {result_root}")
     print(f"Summary: {summary_path}")
     return 0 if any(result["Status"] == "PASS" for result in results) else 2

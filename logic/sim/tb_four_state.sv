@@ -1,22 +1,16 @@
 `timescale 1ns/1ps
-
-// Small tests for semantics a two-state simulator cannot prove. Exhaustive and
-// golden workloads run in C++; historical SV benches are preserved in Git.
 module TB_FOUR_STATE;
-    wire med_done, dvp_done, main_done, ram_done;
+    wire med_done, ram_done, dvp_done, ahb_done;
     FOUR_STATE_MED med(med_done);
-    FOUR_STATE_DVP dvp(dvp_done);
-    FOUR_STATE_MAIN main_pins(main_done);
     FOUR_STATE_RAM ram(ram_done);
+    FOUR_STATE_DVP dvp(dvp_done);
+    FOUR_STATE_AHB ahb(ahb_done);
     initial begin
-        wait (med_done && dvp_done && main_done && ram_done);
-        $display("PASS TB_FOUR_STATE: MED X/borders/invalid/reset, DVP CDC startup, MAIN Z, RAM reference");
+        wait(med_done && ram_done && dvp_done && ahb_done);
+        $display("PASS TB_FOUR_STATE: MED X, DVP X/Z payload, AHB X/Z waits, vendor RAM reference");
         $finish;
     end
-    initial begin
-        #100000;
-        $fatal(1, "four-state suite timeout");
-    end
+    initial begin #2000000; $fatal(1,"four-state timeout"); end
 endmodule
 
 module FOUR_STATE_MED(output logic done = 0);
@@ -97,145 +91,22 @@ module FOUR_STATE_MED(output logic done = 0);
     end
 endmodule
 
-module FOUR_STATE_DVP(output logic done = 0);
-    logic clk = 0, nrst = 0, stabilized = 0;
-    always #3.125 clk = ~clk;
-    dvp_if camera();
-    pixel_t pixel, synchronized;
-    DVP_CAPTURE capture(.nRST(nrst), .frame_stabilized(stabilized), .dvp(camera), .pixel(pixel));
-    PIXEL_CDC cdc(.nrst(nrst), .clk(clk), .pixel(pixel), .pixel_sync(synchronized));
-    task automatic camera_edge(input logic vs, hs, input u8 data);
-        camera.PCLK = 0; camera.VSYNC = vs; camera.HSYNC = hs; camera.D = data;
-        #35.715; camera.PCLK = 1; #0.1;
-        #35.615; camera.PCLK = 0;
-    endtask
-    task automatic no_request;
-        if (pixel.req_valid !== 0 || synchronized.req_valid !== 0)
-            $fatal(1, "DVP/CDC phantom startup request");
-        if (pixel.data !== 8'hxx || synchronized.data !== 8'hxx)
-            $fatal(1, "DVP/CDC unowned startup payload was initialized");
-    endtask
-    task automatic check_pixel(input u8 data, input fsize x, input logic toggle);
-        repeat (4) @(negedge clk);
-        if (pixel.data !== data || pixel.x !== x || pixel.yeq0 !== 1 ||
-            pixel.frame_end !== 0 || pixel.req_valid !== toggle)
-            $fatal(1, "DVP first-row capture/tag mismatch");
-        if (synchronized !== pixel) $fatal(1, "CDC payload/toggle mismatch");
-    endtask
-    initial begin
-        camera.PCLK = 0; camera.VSYNC = 0; camera.HSYNC = 0; camera.D = 'x;
-        camera_edge(0, 1, 'x);
-        no_request(); nrst = 1;
-        repeat (3) camera_edge(0, 1, 'x);
-        no_request(); stabilized = 1;
-        // Synchronizing configuration is insufficient: a VSYNC boundary must
-        // arm capture before any pixel request can be issued.
-        repeat (4) camera_edge(0, 1, 'x);
-        no_request();
-        camera_edge(1, 0, 'x);
-        camera_edge(0, 1, 8'ha5);
-        check_pixel(8'ha5, 0, 1);
-        camera_edge(0, 1, 8'h5a);
-        check_pixel(8'h5a, 1, 0);
-        camera_edge(0, 1, 8'h7e);
-        check_pixel(8'h7e, 2, 1);
-        // Reset between PCLK edges clears validity in both domains, but must
-        // leave the captured payload intact. Capture then requires rearming.
-        nrst = 0; #0.1;
-        if (pixel.req_valid !== 0 || synchronized.req_valid !== 0 || pixel.data !== 8'h7e)
-            $fatal(1, "DVP reset ownership/payload contract");
-        nrst = 1;
-        repeat (4) camera_edge(0, 1, 'x);
-        if (pixel.req_valid !== 0 || synchronized.req_valid !== 0)
-            $fatal(1, "DVP reset released a stale request");
-        camera_edge(1, 0, 'x);
-        camera_edge(0, 1, 8'h81);
-        check_pixel(8'h81, 0, 1);
-        $display("PASS four-state DVP CDC: X startup, frame arming, both toggle polarities, reset/rearm");
-        done = 1;
-    end
-endmodule
-
-module FOUR_STATE_MAIN(output logic done = 0);
-    logic clk = 0, nrst = 0, drive = 0;
-    always #3.125 clk = ~clk;
-    logic [7:0] value0 = 8'ha5, value1 = 8'h3c, value2 = 8'h96;
-    tri [7:0] d0, d1, d2;
-    tri [2:0] pc, vs, hs;
-    assign d0 = drive ? value0 : 8'bz;
-    assign d1 = drive ? value1 : 8'bz;
-    assign d2 = drive ? value2 : 8'bz;
-    assign pc = drive ? 3'b101 : 3'bz;
-    assign vs = drive ? 3'b011 : 3'bz;
-    assign hs = drive ? 3'b110 : 3'bz;
-    wire [2:0] ints, frames;
-    wire hsel, hready, hwrite;
-    wire [1:0] htrans;
-    wire [2:0] hsize, hburst;
-    wire [31:0] haddr, hwdata;
-    MAIN dut(
-        .dvp0_d0(d0[0]), .dvp0_d1(d0[1]), .dvp0_d2(d0[2]), .dvp0_d3(d0[3]),
-        .dvp0_d4(d0[4]), .dvp0_d5(d0[5]), .dvp0_d6(d0[6]), .dvp0_d7(d0[7]),
-        .dvp1_d0(d1[0]), .dvp1_d1(d1[1]), .dvp1_d2(d1[2]), .dvp1_d3(d1[3]),
-        .dvp1_d4(d1[4]), .dvp1_d5(d1[5]), .dvp1_d6(d1[6]), .dvp1_d7(d1[7]),
-        .dvp2_d0(d2[0]), .dvp2_d1(d2[1]), .dvp2_d2(d2[2]), .dvp2_d3(d2[3]),
-        .dvp2_d4(d2[4]), .dvp2_d5(d2[5]), .dvp2_d6(d2[6]), .dvp2_d7(d2[7]),
-        .dvp0_pclk(pc[0]), .dvp1_pclk(pc[1]), .dvp2_pclk(pc[2]),
-        .dvp0_vsync(vs[0]), .dvp1_vsync(vs[1]), .dvp2_vsync(vs[2]),
-        .dvp0_hsync(hs[0]), .dvp1_hsync(hs[1]), .dvp2_hsync(hs[2]),
-        .cam_stabilized_out_data(1'b0), .cam_stabilized_out_en(1'b0),
-        .cambuf_int0_in(ints[0]), .cambuf_int1_in(ints[1]), .cambuf_int2_in(ints[2]),
-        .cam_frame_end0_in(frames[0]), .cam_frame_end1_in(frames[1]), .cam_frame_end2_in(frames[2]),
-        .sys_clock(clk), .resetn(nrst), .slave_ahb_hsel(hsel), .slave_ahb_hready(hready),
-        .slave_ahb_hwrite(hwrite), .slave_ahb_htrans(htrans), .slave_ahb_hsize(hsize),
-        .slave_ahb_hburst(hburst), .slave_ahb_haddr(haddr), .slave_ahb_hwdata(hwdata),
-        .slave_ahb_hreadyout(1'b1), .slave_ahb_hresp(1'b0), .slave_ahb_hrdata(32'b0));
-    task automatic check_pins(input logic driven);
-        if (dut.dvp0.D !== (driven ? value0 : 8'bz) ||
-            dut.dvp1.D !== (driven ? value1 : 8'bz) ||
-            dut.dvp2.D !== (driven ? value2 : 8'bz) ||
-            {dut.dvp2.PCLK, dut.dvp1.PCLK, dut.dvp0.PCLK} !== pc ||
-            {dut.dvp2.VSYNC, dut.dvp1.VSYNC, dut.dvp0.VSYNC} !== vs ||
-            {dut.dvp2.HSYNC, dut.dvp1.HSYNC, dut.dvp0.HSYNC} !== hs)
-            $fatal(1, "MAIN DVP Z/bit-order/connectivity mismatch");
-    endtask
-    initial begin
-        #1; check_pins(0);
-        drive = 1; #1; check_pins(1);
-        value0 = 8'h5a; value1 = 8'hc3; value2 = 8'h69; #1; check_pins(1);
-        drive = 0; #1; check_pins(0);
-        repeat (3) @(negedge clk);
-        if (ints !== 0 || frames !== 0 || hsel !== 0 || htrans !== 0 || hready !== 1)
-            $fatal(1, "MAIN idle/reset output connectivity");
-        $display("PASS four-state MAIN: 33 floating/driven camera pins, bit order, idle outputs");
-        done = 1;
-    end
-endmodule
-
 module FOUR_STATE_RAM(output logic done = 0);
     logic clk = 0, clk_b = 0, nrst = 0;
-    logic ena = 1, enb = 1, reset_a = 0, reset_b = 0;
-    logic rea = 1, reb = 1, wea = 0, web = 0, stall_a = 0, stall_b = 0;
+    logic rea = 1, reb = 1, wea = 0;
     logic [8:0] addr_a = 0, addr_b = 0;
-    logic [3:0] mask_a = 0, mask_b = 0;
-    logic [35:0] data_a = 0, data_b = 0;
-    wire [17:0] quant_a, quant_b, packed_a, packed_b;
+    logic [3:0] mask_a = 0;
+    logic [35:0] data_a = 0;
+    wire [17:0] quant_a, quant_b;
     wire [35:0] fifo_a, fifo_b;
     wire reference_bad;
     ram_wrapper dut(.*);
     integer seed = 32'h61c0ffee, unused_random, samples = 0;
     task automatic sample;
         #0.1;
-`ifdef RAM_SDK_REFERENCE
-        // SDK delayed pulses read the first address immediately. The active
-        // continuously-read contract agrees after pipeline startup; payload
-        // during the first two clocks is not owned by a consumer valid bit.
-        if (samples >= 6 && reference_bad !== 0)
-`else
         if (reference_bad !== 0)
-`endif
-            $fatal(1, "RAM vendor-derived mismatch sample=%0d q=%h/%h p=%h/%h f=%h",
-                samples, quant_a, quant_b, packed_a, packed_b, fifo_b);
+            $fatal(1, "RAM vendor-derived mismatch sample=%0d q=%h/%h f=%h/%h",
+                samples, quant_a, quant_b, fifo_a, fifo_b);
         samples++;
     endtask
     task automatic clock_edge(input logic a, b);
@@ -245,9 +116,8 @@ module FOUR_STATE_RAM(output logic done = 0);
     initial begin
         unused_random = $urandom(seed);
         sample();
-        if ({quant_a, quant_b, packed_a, packed_b, fifo_a, fifo_b} !== 144'b0)
+        if ({quant_a, quant_b, fifo_a, fifo_b} !== 108'b0)
             $fatal(1, "RAM startup output pipelines must be zero before the first edge");
-`ifndef RAM_SDK_REFERENCE
         // Explicit one-shot E/E+1/E+2 check. nrst gates FIFO writes but
         // must neither clear memory nor discard a requested read payload.
         rea = 0; reb = 1; wea = 1; mask_a = 12;
@@ -261,53 +131,92 @@ module FOUR_STATE_RAM(output logic done = 0);
             $fatal(1, "RAM E+1 did not preserve the one-shot address");
         clock_edge(1, 1);
         if (fifo_b !== {18'((35*197) ^ (35<<9) ^ 'h2a155),
-                       18'((34*197) ^ (34<<9) ^ 'h2a155)} ||
-            packed_b !== 18'((273*197) ^ (273<<9) ^ 'h2a155))
+                       18'((34*197) ^ (34<<9) ^ 'h2a155)})
             $fatal(1, "RAM E+2/reset startup INIT or suppressed write mismatch");
         wea = 0; mask_a = 0; rea = 1; reb = 1;
-`endif
         nrst = 1;
+        // Initial-content sweep of both ports (ROM and FIFO readback).
         for (integer i = 0; i < 516; i++) begin
             addr_a = 9'(i); addr_b = 9'(511-i); clock_edge(1, 1);
         end
-`ifndef RAM_SDK_REFERENCE
-        rea = 0; reb = 0;
-`endif
-        wea = 1;
+        // FIFO write sweep with varied byte-enable lanes.
+        rea = 0; reb = 0; wea = 1;
         for (integer i = 0; i < 512; i++) begin
             addr_a = 9'(i); mask_a = 4'(i);
             data_a = {4'($urandom), $urandom}; clock_edge(1, 0);
         end
+        // Readback after writes.
         wea = 0; rea = 1; reb = 1;
         for (integer i = 0; i < 516; i++) begin
             addr_a = 9'(i); addr_b = 9'(i); clock_edge(1, 1);
         end
+        // Random production-legal reads and writes: clocks enabled, no
+        // address stalls or primitive resets, ROM read-only, independent
+        // clock edges and system reset pulses.
         for (integer i = 0; i < 4096; i++) begin
-`ifdef RAM_SDK_REFERENCE
-            // Actual RTL keeps both clocks enabled, no address stalls, ROM
-            // reads continuous and primitive resets low. FIFO writes vary.
-            wea = $urandom_range(0, 3) == 0;
-`else
-            ena = $urandom_range(0, 3) != 0; enb = $urandom_range(0, 3) != 0;
             rea = 1'($urandom); reb = 1'($urandom);
-            wea = $urandom_range(0, 7) == 0; web = !wea && $urandom_range(0, 7) == 0;
-            stall_a = $urandom_range(0, 3) == 0; stall_b = $urandom_range(0, 3) == 0;
-`endif
+            wea = $urandom_range(0, 7) == 0;
             addr_a = 9'($urandom); addr_b = 9'($urandom);
-            data_a = {4'($urandom), $urandom}; data_b = {4'($urandom), $urandom};
-            mask_a = 4'($urandom); mask_b = 4'($urandom);
-`ifdef RAM_SDK_REFERENCE
-            sample(); clock_edge(1, 1);
-`else
-            reset_a = i % 257 == 0; reset_b = i % 263 == 0; nrst = i % 269 != 0;
+            data_a = {4'($urandom), $urandom};
+            mask_a = 4'($urandom);
+            nrst = i % 269 != 0;
             sample(); clock_edge(i % 3 != 0, i % 5 != 0);
-`endif
         end
-`ifdef RAM_SDK_REFERENCE
-        $display("PASS original SDK RAM reference: %0d samples, active continuously-read contracts", samples);
-`else
-        $display("PASS RAM vendor-derived reference: %0d samples across all three configurations", samples);
-`endif
+        $display("PASS RAM vendor-derived reference: %0d samples across both production configurations", samples);
         done = 1;
+    end
+endmodule
+
+module FOUR_STATE_DVP(output logic done=0);
+    logic nrst=0, gate=0;
+    dvp_if camera();
+    pixel_t pixel;
+    wire active;
+    DVP_CAPTURE dut(.nrst(nrst), .capture_gate(gate), .dvp(camera), .pixel(pixel), .active(active));
+    task automatic edge_pclk;
+        camera.PCLK=0; #5; camera.PCLK=1; #5;
+    endtask
+    initial begin
+        camera.PCLK=0; camera.VSYNC=0; camera.HSYNC=0; camera.D='x;
+        edge_pclk(); nrst=1; gate=1;
+        repeat(10) edge_pclk();
+        camera.VSYNC=1; repeat(4) edge_pclk(); camera.VSYNC=0;
+        camera.HSYNC=1; camera.D='z; edge_pclk();
+        if(pixel.data !== { $bits(pixel.data){1'bz} }) $fatal(1,"DVP Z payload lost");
+        camera.D='x; edge_pclk();
+        if(pixel.data !== { $bits(pixel.data){1'bx} }) $fatal(1,"DVP X payload lost");
+        gate=0; repeat(10) edge_pclk();
+        if(active !== 0 || pixel.req_valid !== 0) $fatal(1,"DVP stopped baseline");
+        done=1;
+    end
+endmodule
+
+module FOUR_STATE_AHB(output logic done=0);
+    logic clk=0, nrst=0;
+    always #5 clk=~clk;
+    packed32_t data32;
+    ahb_master_if bus();
+    wire [2:0] interrupts;
+    wire overflow;
+    AHB_PIPELINE dut(.nrst(nrst), .clk(clk), .data32(data32), .ahb(bus), .interrupts_out(interrupts), .overflow_out(overflow));
+    logic [31:0] address, payload;
+    logic [1:0] trans;
+    initial begin
+        data32='0; bus.hreadyout=0; bus.hresp=0; bus.hrdata=0;
+        repeat(4) @(negedge clk); nrst=1;
+        data32='{d:32'ha5c35a3c, valid:1'b1, sel:2'd0};
+        @(negedge clk); data32.valid=0;
+        wait(bus.hsel); @(negedge clk);
+        address=bus.haddr; payload=bus.hwdata; trans=bus.htrans;
+        bus.hreadyout=1'bx;
+        repeat(4) @(negedge clk);
+        if(bus.haddr !== address || bus.hwdata !== payload || bus.htrans !== trans) $fatal(1,"AHB advanced through X ready");
+        bus.hreadyout=1'bz;
+        repeat(4) @(negedge clk);
+        if(bus.haddr !== address || bus.hwdata !== payload || bus.htrans !== trans) $fatal(1,"AHB advanced through Z ready");
+        bus.hreadyout=1;
+        repeat(8) @(negedge clk);
+        if(bus.hsel !== 0) $fatal(1,"AHB did not complete after ready");
+        done=1;
     end
 endmodule

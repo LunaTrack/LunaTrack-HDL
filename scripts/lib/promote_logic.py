@@ -51,7 +51,7 @@ def checked_directory(value, root):
     return directory
 
 
-def qualify(directory, batch=False, headless=False):
+def qualify(directory, batch=False):
     report_path = directory / 'alta_db/fmax.rpt'
     binary = directory / 'board.bin'
     if not report_path.is_file() or not binary.is_file() or binary.stat().st_size == 0:
@@ -64,11 +64,15 @@ def qualify(directory, batch=False, headless=False):
     sysclk = clocks.get(SYSCLK)
     if sysclk is None or sysclk < 160:
         raise ValueError('SYSCLK Fmax must be >=160 MHz')
-    if headless:
-        config = json.loads(read(directory / 'fit_config.json'))
-        if not isinstance(config, dict) or config.get('production_board_bin_untouched') is not True:
-            raise ValueError('headless fit config must confirm production binary isolation')
-    elif any(clocks.get(f'dvp{camera}_pclk', 0) < 14 for camera in range(3)):
+    config_path = directory / 'fit_config.json'
+    config = None
+    if config_path.is_file():
+        config = json.loads(read(config_path))
+        if not isinstance(config, dict):
+            raise ValueError('fit config must be a JSON object')
+    if config and config.get('production_board_bin_untouched') is True:
+        raise ValueError('headless fit results are no longer supported')
+    if any(clocks.get(f'dvp{camera}_pclk', 0) < 14 for camera in range(3)):
         raise ValueError('all three camera PCLK Fmax values must be >=14 MHz')
 
     slacks = {}
@@ -107,6 +111,8 @@ def qualify(directory, batch=False, headless=False):
             raise ValueError('summary must be a JSON object')
         if summary.get('Status') != 'PASS' or summary.get('NetlistVerified') is not True:
             raise ValueError('summary does not qualify status/netlist')
+        if summary.get('Headless') is True:
+            raise ValueError('headless fit results are no longer supported')
         for key in ('ExitCode', 'ToolErrors', 'FinalOverflow', 'FinalConflict'):
             if finite(summary.get(key), key) != 0:
                 raise ValueError(f'summary {key} is not zero')
@@ -119,28 +125,25 @@ def qualify(directory, batch=False, headless=False):
         'Name': directory.name, 'Directory': directory, 'SysclkMHz': sysclk,
         'SetupSlackNs': slacks['setup'], 'HoldSlackNs': slacks['hold'],
         'BinarySha256': binary_hash, 'ReportPath': report_path, 'RunLogPath': log_path,
-        'CameraQualification': 'headless-explicit' if headless else 'all-three',
+        'CameraQualification': 'all-three',
     }
 
 
 def main(argv=None, root=ROOT):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--batch-directory', '-BatchDirectory')
-    mode.add_argument('--fit-directory', '-FitDirectory')
-    parser.add_argument('--candidate-name', '-CandidateName', default='')
-    parser.add_argument('--force', '-Force', action='store_true')
-    parser.add_argument('--validate-only', '-ValidateOnly', action='store_true')
-    parser.add_argument('--headless', action='store_true')
+    mode.add_argument('--batch-directory')
+    mode.add_argument('--fit-directory')
+    parser.add_argument('--candidate-name', default='')
+    parser.add_argument('--force', action='store_true')
+    parser.add_argument('--validate-only', action='store_true')
     args = parser.parse_args(argv)
     if args.fit_directory and args.candidate_name:
         parser.error('--candidate-name is batch-only')
-    if args.headless and not args.fit_directory:
-        parser.error('--headless is single-fit only')
     directory = checked_directory(args.fit_directory or args.batch_directory, root)
     candidates = []
     if args.fit_directory:
-        candidates.append(qualify(directory, headless=args.headless))
+        candidates.append(qualify(directory))
     else:
         rejected = []
         for candidate in sorted(directory.iterdir()):

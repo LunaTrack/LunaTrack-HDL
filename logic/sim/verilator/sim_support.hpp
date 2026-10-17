@@ -28,7 +28,8 @@ inline void require(bool condition, const std::string& message) {
 struct Options {
     uint32_t seed = 1;
     std::string fixture_dir;
-    int main_clock_mhz = 160;
+    int main_clock_mhz = 0;
+    double camera_clock_mhz = 0;
     int phase = 0;
     std::string trace_path;
     std::string coverage_path;
@@ -51,6 +52,7 @@ inline Options parse_options(int argc, char** argv) {
         if (arg == "--seed") options.seed = parse_integer<uint32_t>(value);
         else if (arg == "--fixture-dir") options.fixture_dir = value;
         else if (arg == "--main-clock-mhz") options.main_clock_mhz = parse_integer<int>(value);
+        else if (arg == "--camera-clock-mhz") options.camera_clock_mhz = std::stod(value);
         else if (arg == "--phase") options.phase = parse_integer<int>(value);
         else if (arg == "--trace") options.trace_path = value;
         else if (arg == "--coverage") options.coverage_path = value;
@@ -62,7 +64,7 @@ inline Options parse_options(int argc, char** argv) {
     return options;
 }
 
-inline std::vector<uint32_t> load_hex(const std::string& path, size_t count) {
+inline std::vector<uint32_t> load_hex(const std::string& path, size_t count = 0) {
     std::ifstream file(path);
     require(file.good(), "missing fixture: " + path);
     std::vector<uint32_t> values;
@@ -75,10 +77,10 @@ inline std::vector<uint32_t> load_hex(const std::string& path, size_t count) {
         const auto value = std::stoull(token, &used, 16);
         require(used == token.size() && value <= UINT32_MAX, "invalid hex in " + path);
         values.push_back(static_cast<uint32_t>(value));
-        require(values.size() <= count, "fixture too long: " + path);
+        require(count == 0 || values.size() <= count, "fixture too long: " + path);
     }
     require(file.eof(), "fixture read failed: " + path);
-    require(values.size() == count, "fixture length: " + path + " got " + std::to_string(values.size()));
+    require(count == 0 || values.size() == count, "fixture length: " + path + " got " + std::to_string(values.size()));
     return values;
 }
 
@@ -170,12 +172,12 @@ public:
     }
     template<class Pre, class Post> void tick(Pre pre, Post post) {
         eval();
-        advance_to(context.time() + 3125);
+        advance_to(context.time() + 500000 / options.main_clock_mhz);
         pre();
         model.clk = 1;
         eval();
         post();
-        advance_to(context.time() + 3125);
+        advance_to(context.time() + 500000 / options.main_clock_mhz);
         model.clk = 0;
         eval();
     }

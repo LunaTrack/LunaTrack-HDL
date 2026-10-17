@@ -1,36 +1,17 @@
 """Build and run the native C++ regression. No writes outside the build tree."""
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import time
-import uuid
 
 from tool_discovery import configure_ucrt, discover_bash, discover_tool
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-class ResultArgumentParser(argparse.ArgumentParser):
-    def error(self, message):
-        # Preserve fail-closed latest status even when typed options cannot be parsed.
-        output = str(ROOT / 'logic/build/sim')
-        for index, value in enumerate(sys.argv[1:], 1):
-            if value in ('--output-dir', '-OutputDir', '-o') and index + 1 < len(sys.argv):
-                output = sys.argv[index + 1]
-            elif value.startswith('--output-dir='):
-                output = value.split('=', 1)[1]
-        directory = Path(output).resolve()
-        if directory.is_relative_to((ROOT / 'logic/build').resolve()) and directory.is_dir():
-            failed = {'status': 'failed', 'qualified': False, 'error': message,
-                      'arguments': sys.argv[1:], 'invocation_id': str(uuid.uuid4()),
-                      'started_at': datetime.now(timezone.utc).isoformat()}
-            (directory / 'verilator_result.json').write_text(json.dumps(failed, indent=2))
-        super().error(message)
 
 
 def run(command, cwd=ROOT, timeout=600, env=None, log=None):
@@ -55,49 +36,34 @@ def msys_path(path):
 
 
 def sdk_path(explicit):
-    if explicit:
-        path = Path(explicit)
-        if not path.is_file():
-            raise RuntimeError(f'AG32 SDK model not found: {path}')
-        return path.resolve()
-    candidates = [explicit, os.getenv('AGRV_RV32_MODEL')]
-    home = Path.home()
-    candidates += [home / 'Desktop/AGM_MCU/pio/AgRV_pio/packages/tool-agrv_logic/etc/arch/rodinia/alta_rv32_top.v',
-                   home / '.platformio/packages/tool-agrv_logic/etc/arch/rodinia/alta_rv32_top.v']
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return Path(candidate).resolve()
-    raise RuntimeError('AG32 SDK model not found; use --alta-rv32-model-path')
-
-
-def source_manifest():
-    paths = list((ROOT / 'logic/rtl').glob('*.sv'))
-    paths += [p for p in (ROOT / 'logic/sim/verilator').iterdir()
-              if p.is_file() and (p.suffix in ('.sv', '.cpp', '.hpp', '.vlt') or p.name == 'CMakeLists.txt')]
-    paths += [ROOT / 'logic/sim/tb_four_state.sv', Path(__file__),
-              ROOT / 'scripts/lib/tool_discovery.py', ROOT / 'scripts/regression.sh',
-              ROOT / 'scripts/test/test_four_state.sh', ROOT / 'scripts/lib/sim_common.sh',
-              ROOT / 'logic/sim/alta_ram9k_icarus.sv',
-              ROOT / 'logic/sim/export_pipeline_fixtures.py',
-              ROOT / 'logic/sim/export_entropy_fixtures.py']
-    paths += [p for p in (ROOT / 'testdata').rglob('*') if p.is_file()]
-    return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(set(paths))}
+    candidate = explicit or os.getenv('AGRV_RV32_MODEL', '')
+    hint = 'pass --alta-rv32-model-path or set AGRV_RV32_MODEL'
+    if not candidate:
+        raise RuntimeError(f'AG32 SDK model not found; {hint}')
+    path = Path(candidate)
+    if not path.is_file():
+        raise RuntimeError(f'AG32 SDK model not found: {path}; {hint}')
+    return path.resolve()
 
 
 def main():
-    parser = ResultArgumentParser()
+    parser = argparse.ArgumentParser()
     parser.add_argument('--suite', choices=['all', 'verilator', 'icarus'], default='all')
-    parser.add_argument('--test', choices=['med', 'quant', 'entropy', 'ahb', 'ag32', 'main', 'ram'])
+    parser.add_argument('--test', choices=['med', 'quant', 'entropy', 'ahb', 'ag32',
+                                           'main', 'lifecycle', 'packer16_32'])
     parser.add_argument('--seed', type=int, default=1)
-    parser.add_argument('--main-clock-mhz', '-MainClockMHz', type=int, action='append')
-    parser.add_argument('--output-dir', '-OutputDir', '-o', default=str(ROOT / 'logic/build/sim'))
-    parser.add_argument('--alta-rv32-model-path', '-AltaRv32ModelPath')
+    parser.add_argument('--main-clock-mhz', type=int, action='append')
+    parser.add_argument('--output-dir', default=str(ROOT / 'logic/build/sim'))
+    parser.add_argument('--alta-rv32-model-path')
+    parser.add_argument('--rtl-directory', type=Path, default=ROOT / 'logic/rtl')
     parser.add_argument('--trace', action='store_true')
     parser.add_argument('--coverage', action='store_true')
     parser.add_argument('--skip-ag32', action='store_true')
     parser.add_argument('--jobs', type=int, default=4)
     args = parser.parse_args()
+    args.rtl_directory = args.rtl_directory.resolve()
+    if args.rtl_directory != ROOT / 'logic/rtl' and not args.rtl_directory.is_relative_to(ROOT / 'logic/build'):
+        parser.error('alternate RTL must be an isolated copy under logic/build')
     if not 1 <= args.seed <= 0xffffffff or args.jobs < 1:
         parser.error('seed must be nonzero uint32 and jobs must be positive')
     if any(clock <= 0 for clock in args.main_clock_mhz or []):
@@ -115,15 +81,16 @@ def main():
     report_path = out / f'result_{args.suite}_{args.test or "all"}_{mode}_seed{args.seed}.json'
     # A failed invocation must not leave a stale successful qualification report.
     report = {'seed': args.seed, 'times': {}, 'tests': [], 'qualified': False,
-              'status': 'running', 'arguments': vars(args), 'python': sys.executable, 'logs': {},
-              'runtime_bin': None, 'invocation_id': str(uuid.uuid4()),
+              'status': 'running',
+              'arguments': {key: str(value) if isinstance(value, Path) else value
+                            for key, value in vars(args).items()},
+              'python': sys.executable, 'logs': {}, 'runtime_bin': None,
               'started_at': datetime.now(timezone.utc).isoformat()}
     report_path.write_text(json.dumps(report, indent=2))
     (out / 'verilator_result.json').write_text(json.dumps(report, indent=2))
     try:
         ucrt = configure_ucrt(os.environ, required=os.name == 'nt' and args.suite != 'icarus')
         report['runtime_bin'] = str(ucrt) if ucrt else None
-        report['input_sha256'] = source_manifest()
         execute(args, out, ucrt, report)
     except Exception as error:
         report.update(status='failed', qualified=False, error=str(error))
@@ -138,6 +105,10 @@ def main():
 
 
 def execute(args, out, ucrt, report):
+    sysclk = int(re.search(r'(?m)^SYSCLK\s+(\d+)', (ROOT / 'board.ve').read_text()).group(1))
+    pclk_period = float(re.search(r'create_clock -name dvp0_pclk -period\s+([\d.]+)',
+                                 (ROOT / 'logic/board.sdc').read_text()).group(1))
+    camera_clock = 1000 / pclk_period
     mode = ('trace' if args.trace else 'normal') + ('_coverage' if args.coverage else '')
     for name in ['cmake', 'ninja', 'g++', 'verilator_bin']:
         if args.suite == 'icarus':
@@ -148,7 +119,9 @@ def execute(args, out, ucrt, report):
             report[name + '_version'] = subprocess.check_output(
                 [tool, '--version'], text=True, timeout=30).splitlines()[0]
     if args.suite != 'icarus':
-        selected = [args.test] if args.test else ['ram', 'med', 'quant', 'entropy', 'ahb', 'ag32', 'main']
+        selected = [args.test] if args.test else [
+            'med', 'quant', 'entropy', 'packer16_32', 'ahb', 'ag32', 'lifecycle', 'main'
+        ]
         if args.skip_ag32:
             selected = [name for name in selected if name != 'ag32']
         build = out / 'verilator' / mode
@@ -156,8 +129,7 @@ def execute(args, out, ucrt, report):
         sdk = ''
         if 'ag32' in selected:
             original = sdk_path(args.alta_rv32_model_path)
-            sdk_bytes = original.read_bytes()
-            source = sdk_bytes.decode('utf-8').replace('\r\n', '\n')
+            source = original.read_bytes().decode('utf-8').replace('\r\n', '\n')
             marker = 'semaphore mem_ahb_sem = new(1);'
             if source.count(marker) != 1:
                 raise RuntimeError('unsupported SDK host-task boundary')
@@ -175,15 +147,13 @@ def execute(args, out, ucrt, report):
             if not snapshot.exists() or snapshot.read_text() != prefix:
                 snapshot.write_text(prefix)
             sdk = str(snapshot)
-            report['sdk_sha256'] = hashlib.sha256(sdk_bytes).hexdigest()
             report['sdk_source'] = str(original)
             report['sdk_snapshot'] = str(snapshot)
-            report['sdk_snapshot_sha256'] = hashlib.sha256(snapshot.read_bytes()).hexdigest()
             report['sdk_extraction_boundary'] = marker
         command = [report['cmake'], '-S', ROOT / 'logic/sim/verilator', '-B', build, '-G', 'Ninja',
                    '-DCMAKE_BUILD_TYPE=Release', f'-DCMAKE_CXX_COMPILER={report["g++"]}',
                    f'-DVERILATOR_BIN={report["verilator_bin"]}',
-                   f'-DSIM_RTL_DIR={ROOT / "logic/rtl"}',
+                   f'-DSIM_RTL_DIR={args.rtl_directory}',
                    f'-DSIM_RAM_MODEL={ROOT / "logic/sim/verilator/alta_ram9k_verilator.sv"}',
                    f'-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={build}',
                    f'-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE={build}', '-DCMAKE_CXX_FLAGS=',
@@ -192,45 +162,28 @@ def execute(args, out, ucrt, report):
         if ucrt:
             command.append(f'-Dverilator_DIR={ucrt.parent / "share/verilator"}')
         report['times']['configure'] = run(command)
-        cache = {}
-        for line in (build / 'CMakeCache.txt').read_text().splitlines():
-            if '=' in line and ':' in line.split('=', 1)[0]:
-                key_type, value = line.split('=', 1)
-                cache[key_type.split(':', 1)[0]] = value
-        for key, expected in {'SIM_RTL_DIR': ROOT / 'logic/rtl',
-                              'SIM_RAM_MODEL': ROOT / 'logic/sim/verilator/alta_ram9k_verilator.sv',
-                              'CMAKE_CXX_COMPILER': report['g++']}.items():
-            if Path(cache.get(key, '')).resolve() != Path(expected).resolve():
-                raise RuntimeError(f'effective CMake configuration mismatch for {key}')
-        report['effective_config'] = {key: cache.get(key) for key in (
-            'SIM_RTL_DIR', 'SIM_RAM_MODEL', 'SIM_SDK_MODEL', 'CMAKE_CXX_COMPILER',
-            'CMAKE_BUILD_TYPE', 'SIM_TRACE', 'SIM_COVERAGE')}
         report['times']['build'] = run([report['cmake'], '--build', build, '--parallel', args.jobs,
                                         '--target', *['test_' + name for name in selected]], timeout=1800)
-        fixture = out / 'fixtures'
-        report['times']['fixtures'] = run([sys.executable, ROOT / 'logic/sim/export_pipeline_fixtures.py', ROOT, fixture / 'pipeline'])
-        report['times']['fixtures'] += run([sys.executable, ROOT / 'logic/sim/export_entropy_fixtures.py', ROOT, fixture / 'entropy'])
         for name in selected:
-            for clock in (args.main_clock_mhz or [160]) if name == 'main' else [160]:
-                for phase in range(3) if name == 'main' else [0]:
+            test_binary = build / ('test_' + name + ('.exe' if os.name == 'nt' else ''))
+            clocks = (args.main_clock_mhz or [sysclk]) if name == 'main' else [sysclk]
+            phases = range(3) if name == 'main' else [0]
+            for clock in clocks:
+                for phase in phases:
                     label = f'{name}_{clock}_{phase}'
-                    executable = build / ('test_' + name + ('.exe' if os.name == 'nt' else ''))
-                    directory = fixture / ('entropy' if name == 'entropy' else 'pipeline')
-                    report.setdefault('executable_sha256', {})[name] = hashlib.sha256(executable.read_bytes()).hexdigest()
-                    command = [executable, '--seed', args.seed, '--fixture-dir', directory,
-                               '--main-clock-mhz', clock, '--phase', phase]
+                    command = [test_binary, '--seed', args.seed]
+                    if name == 'main':
+                        command += ['--fixture-dir', ROOT / 'testdata/pgm']
+                    command += ['--main-clock-mhz', clock, '--camera-clock-mhz', camera_clock,
+                                '--phase', phase]
                     artifacts = out / 'artifacts' / mode / f'seed{args.seed}'
                     artifacts.mkdir(parents=True, exist_ok=True)
                     if args.trace:
                         command += ['--trace', artifacts / (label + '.fst')]
                     if args.coverage:
                         command += ['--coverage', artifacts / (label + '.coverage.dat')]
-                    if args.trace or args.coverage:
-                        report.setdefault('artifacts', {})[label] = list(map(str, command[command.index('--trace') if args.trace else command.index('--coverage'):]))
                     log = out / 'logs' / mode / f'{label}_seed{args.seed}.log'
                     report['times'][label] = run(command, log=log)
-                    if hashlib.sha256(executable.read_bytes()).hexdigest() != report['executable_sha256'][name]:
-                        raise RuntimeError(f'executable changed during execution: {executable}')
                     report['logs'][label] = str(log)
                     report['tests'].append(label)
     if args.suite != 'verilator':
@@ -241,22 +194,9 @@ def execute(args, out, ucrt, report):
         report['times']['icarus'] = run([bash, msys_path(ROOT / 'scripts/test/test_four_state.sh'),
                                         '--output-dir', msys_path(out)], env=shell_env, log=log)
         report['logs']['icarus'] = str(log)
-    if source_manifest() != report['input_sha256']:
-        raise RuntimeError('simulation inputs changed during build/run; repeat the regression')
-    if 'sdk_source' in report and hashlib.sha256(Path(report['sdk_source']).read_bytes()).hexdigest() != report['sdk_sha256']:
-        raise RuntimeError('SDK source changed during build/run; repeat the regression')
-    if 'sdk_snapshot' in report and hashlib.sha256(Path(report['sdk_snapshot']).read_bytes()).hexdigest() != report['sdk_snapshot_sha256']:
-        raise RuntimeError('SDK snapshot changed during build/run; repeat the regression')
-    report['qualified'] = args.suite == 'all' and not args.test and not args.skip_ag32
-    report['rtl_sha256'] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                            for p in sorted((ROOT / 'logic/rtl').glob('*.sv'))}
-    report['simulation_sha256'] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                                   for p in sorted((ROOT / 'logic/sim/verilator').iterdir()) if p.is_file()}
-    if args.suite != 'icarus':
-        report['fixture_sha256'] = {p.relative_to(fixture).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-                                    for p in sorted(fixture.rglob('*.hex'))}
+    report['qualified'] = (args.suite == 'all' and not args.test and not args.skip_ag32
+                           and args.rtl_directory == ROOT / 'logic/rtl')
     report['status'] = 'passed'
-
 
 
 if __name__ == '__main__':

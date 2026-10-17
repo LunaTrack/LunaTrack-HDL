@@ -15,58 +15,92 @@ typedef struct packed {
 } pixel_t;
 
 module DVP_CAPTURE(
-	input logic nRST,
+	input logic nrst,
 	
-    input boolean frame_stabilized,
+    input boolean capture_gate,
 
 	dvp_if dvp,
 	
-	output pixel_t pixel
+	output pixel_t pixel,
+	output boolean active
 );  
-    // Before camera configuration is done, it should not process camera data.
-    // So mcu will assert frame_stabilized to HIGH when configuration is done and some time is passed
-    // Then after few frames (1 to 3 i guess? see code) discarded, this logic will work
-    (* async_reg = 1, keep = 1 *) boolean frame_stabilized_ff1;
-    (* async_reg = 1, keep = 1 *) boolean frame_stabilized_ff2;
-    boolean frame_stabilized_ff3;
+    // nrst is sysclk domain. nrst=1 may place near pclk rising edge, causing some metastability problems.
+    (* async_reg = 1, keep = 1 *) boolean nrst_ff1;
+    (* async_reg = 1, keep = 1 *) boolean nrst_ff2;
+    wire dvp_nrst = nrst_ff2;
+
+    always_ff @(posedge dvp.PCLK or negedge nrst)
+        if (!nrst) begin
+            nrst_ff1 <= 0;
+            nrst_ff2 <= 0;
+        end else begin
+            nrst_ff1 <= nrst;
+            nrst_ff2 <= nrst_ff1;
+        end
+
+    // capture_gate might be asynchronous. ff1, ff2 syncs with PCLK domain, ff3 syncs with VSYNC, thus frame aligned.
+    (* async_reg = 1, keep = 1 *) boolean capture_gate_ff1;
+    (* async_reg = 1, keep = 1 *) boolean capture_gate_ff2;
+    boolean capture_gate_ff3;
 
     fsize x;
     fsize y;
+    boolean href_prev;
+    boolean row_full;
 
-    always_ff @(posedge dvp.PCLK or negedge nRST)
-		if (!nRST) begin
-			x <= 0;
-			y <= 0;
+    assign active = capture_gate_ff3;
+
+    always_ff @(posedge dvp.PCLK or negedge dvp_nrst)
+        if (!dvp_nrst) begin
+            x <= 0;
+            y <= 0;
             pixel.req_valid <= 0;
-            frame_stabilized_ff1 <= 0;
-            frame_stabilized_ff2 <= 0;
-            frame_stabilized_ff3 <= 0;
-		end else begin
-            frame_stabilized_ff1 <= frame_stabilized;
-            frame_stabilized_ff2 <= frame_stabilized_ff1;
+            row_full <= 0;
+            href_prev <= 0;
+            capture_gate_ff1 <= 0;
+            capture_gate_ff2 <= 0;
+            capture_gate_ff3 <= 0;
+        end else begin
+            capture_gate_ff1 <= capture_gate;
+            capture_gate_ff2 <= capture_gate_ff1;
 
-			if (dvp.VSYNC) begin
-				x <= 0;
-				y <= 0;
-                frame_stabilized_ff3 <= frame_stabilized_ff2;
-			end else if (dvp.HSYNC && frame_stabilized_ff3) begin
-                if (x == consts::FRAME_SIZE - 1) begin
-					x <= 0;
-					y <= y + 1;
-				end else begin
-					x <= x + 1;
-				end
+            if (!capture_gate_ff2) begin
+                x <= 0;
+                y <= 0;
+                pixel.req_valid <= 0;
+                row_full <= 0;
+                href_prev <= 0;
+                capture_gate_ff3 <= 0;
+            end else begin
+                // VSYNC blanking clears HREF history so the frame's first row is not miscounted.
+                href_prev <= dvp.HSYNC && !dvp.VSYNC;
 
-
-                pixel.req_valid <= ~pixel.req_valid;
-			end
-		end
-    // Payload has no asynchronous reset. The toggle alone owns validity.
-    always_ff @(posedge dvp.PCLK)
-        if (!dvp.VSYNC && dvp.HSYNC && frame_stabilized_ff3) begin
-            pixel.data <= dvp.D;
-            pixel.x <= x;
-            pixel.yeq0 <= y == 0;
-            pixel.frame_end <= (x == consts::FRAME_SIZE - 1) && (y == consts::FRAME_SIZE - 1);
+                if (dvp.VSYNC) begin
+                    x <= 0;
+                    y <= 0;
+                    row_full <= 0;
+                    capture_gate_ff3 <= capture_gate_ff2;
+                end else if (!dvp.HSYNC) begin
+                    // x clears while HREF is low; y advances on the HREF falling edge.
+                    x <= 0;
+                    row_full <= 0;
+                    if (href_prev && capture_gate_ff3) y <= y + 1;
+                end else if (capture_gate_ff3 && !row_full) begin
+                    // Accept the first FRAME_SIZE pixels of a row; extra pixels are dropped.
+                    pixel.req_valid <= ~pixel.req_valid;
+                    if (x == consts::FRAME_SIZE - 1) row_full <= 1;
+                    else x <= x + 1;
+                end
+            end
         end
+
+    // No need for complex conditions. anyways gated by req_valid.
+    // Also, at this clock ratio (sysclk 10x+ faster than pclk), sysclk will consume the payload before next pclk arrives
+    // so this can never overwrite data while/before sysclk consumes. But remember. this only applies in current pclk frequency assumptions
+    always_ff @(posedge dvp.PCLK) begin
+        pixel.data <= dvp.D;
+        pixel.x <= x;
+        pixel.yeq0 <= y == 0;
+        pixel.frame_end <= (x == consts::FRAME_SIZE - 1) && (y == consts::FRAME_SIZE - 1);
+    end
 endmodule

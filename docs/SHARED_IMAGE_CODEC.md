@@ -1,78 +1,123 @@
-# 공유 이미지 codec — NEAR=2
+# Shared image codec
 
-현재 `MAIN`의 이미지 경로는 SYSCLK 160 MHz에서 DPCM3_PIPELINE,
-ENTROPY3_PIPELINE, AHB_MEM32_PIPELINE을 사용한다. 상수의 소스는
-`logic/rtl/common.sv`이고, 독립 scalar reference는
-`logic/sim/export_pipeline_fixtures.py`다. 이전 per-camera codec과
-`codec_reference.js`의 저장된 fixtures는 legacy entropy-format 검사 용도다.
+This document describes the codec implemented by the active FPGA pipeline. The
+authoritative sources are `logic/rtl/common.sv` (constants),
+`logic/rtl/spatial_dpcm.sv`, `logic/rtl/rice.sv`, `logic/rtl/bitpacker.sv`,
+`logic/rtl/packer16_32.sv` and `logic/rtl/ahb.sv`. The independent C++
+reference model is `logic/sim/verilator/codec_reference.hpp`.
 
-## 양자화와 복원
-
-8비트 픽셀 X와 MED predictor P에서 signed residual r=X-P를 계산한다.
-현재 NEAR=2, 간격 D=5, signed quantized residual 폭 SQ_SIZE=7이다.
+All three cameras share one pipeline running on SYSCLK (160 MHz):
 
 ```
-q = sign(r) * floor((abs(r) + 2) / 5)
-receiver_reconstruction = clamp(P + 5*q, 0, 255)
+DVP capture (PCLK) -> PIXEL_CDC -> PIXEL_ARBITER -> LINEBUF_FETCHER -> MED
+  -> DPCM_QUANT -> RICE3_PIPELINE -> BITPACKER3_PIPELINE -> PACKER16_32
+  -> AHB_PIPELINE -> AG32 SRAM
 ```
 
-q의 범위는 -51..51이다. 모든 픽셀의 복원 오차는 절대값 2 이하다.
-이전 active quantizer의 floor(r/4), clamp(P+4*q)와 양자화 의미가 다르므로
-새 RTL에 이전 복원식을 사용하는 receiver를 연결하면 안 된다.
-현재 PC crate는 전송 record 검증을 구현하며 이미지 decoder는 아직 구현하지 않았다.
+## Parameters
 
-Encoder의 ROM은 residual의 9비트 2의 보수 비트열을 주소로 사용하며,
-7비트 q와 correction=r-5*q를 가리키는 5비트 one-hot mask를 반환한다.
-correction은 -2..2이며 mask bit i는 correction=i-2를 의미한다.
-Encoder는 ROM을 읽는 동안 clamp(X+2), clamp(X+1), X, clamp(X-1),
-clamp(X-2)를 병렬 계산하고, 등록된 ROM mask로 해당 후보를 선택한다.
-이것은 clamp(X-correction), 즉 receiver의 clamp(P+5*q)와 정확히 같다.
-division/multiply는 ROM 초기값 계산에만 있고 runtime RTL에는 없다.
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `FRAME_SIZE` | 224 | Camera must output 224 x 224 pixels per frame |
+| `NEAR` | 3 | Maximum absolute reconstruction error |
+| `NEAR_DENOM` | 7 | `2*NEAR + 1`, the quantizer step |
+| `SQ_SIZE` | 7 | Signed width of the quantized residual |
+| `K` | 1 | Rice parameter |
 
-MED는 복원된 A/B/C를 사용한다. 첫 행의 첫 픽셀 predictor는128,
-첫 행의 나머지는 A, 첫 열은 B다. 내부 픽셀은 C>=max(A,B)이면 min(A,B),
-C<=min(A,B)이면 max(A,B), 그 외에는 A+B-C를 사용한다.
-Receiver도 원본 픽셀이 아니라 동일한 복원값으로 이 context를 갱신해야 한다.
+Changing a constant changes the stream format. Receivers must be built for the
+same values.
 
-## Rice와 packing
+## Prediction and quantization
 
-Rice K=2와 기존 custom packing 순서는 유지한다.
-signed q를 q>=0이면2*q, 아니면-2*q-1로 zigzag 변환한다.
-quotient=zigzag>>2가9 미만이면 code=(1<<2)|(zigzag&3),
-length=quotient+3을 사용한다. 그 외에는 length16, low7-bit raw zigzag escape다.
+Pixels are 8-bit. MED uses the reconstructed neighbors A (left), B (above) and
+C (above-left), never the original pixels:
 
-Bitpacker는 code의 low nibble부터 최대4비트씩 꺼내고,
-buffer=(buffer<<n)|chunk로 붙인다. count>=16이면 low16을 출력하고
-high remainder를 보관한다. 마지막 partial word는 frame 끝에서 shift 없이
-flush한다. 이 기존 nibble/word 순서를 보존했으며 일반적인 bitstream 순서로
-가정하면 안 된다. 전체 JPEG-LS 표준 bitstream 호환성을 의미하지 않는다.
+- The first pixel of a frame uses predictor 128.
+- The remaining pixels of the first row use A. The first column uses B.
+- Otherwise the predictor is `min(A,B)` if `C >= max(A,B)`, `max(A,B)` if
+  `C <= min(A,B)`, and `A + B - C` otherwise.
 
-AHB ring/chunk/event 동작과 전송 record header의 레이아웃은 바뀌지 않았다.
-NEAR=2 도입 전 shift quantizer와 golden payload는 다르지만, 현재 후보 선택
-최적화와 이전 NEAR=2 correction 방식의 packed payload는 같다.
+For pixel X and predictor P the residual is `r = X - P`:
 
-## BRAM과 파이프라인
+```
+q = sign(r) * floor((abs(r) + NEAR) / NEAR_DENOM)
+reconstruction = clamp(P + NEAR_DENOM * q, 0, 255)
+```
 
-- Bitpacker는 한 M9K를 packed256x18 두 영역으로 사용한다. 주소는
-  {C[3:0],S[3:0]}이며 normal S=min(L,8), flush S=9다.
-  두 read port가 control과 keep/carry mask를 같은 시점에 반환한다.
-- Quant-Recon은 별도 한 M9K의512x18 모드에서12 useful bits를 사용한다.
-  subtract FF, ROM read, ROM output FF/복원 후보 FF, 선택 FF의4단계이고 valid/sel/X/frame_end도
-  같은 지연을 따른다. payload FF는 reset하지 않고 valid만 reset한다.
-  등록된 quantizer 결과와 tag/X가 RAM 입력을 직접 구동하므로 추가 WRBACK FF는 없다.
-  MED 샘플링과 A-context commit이 같은 에지면 최신 등록 복원값을 bypass한다.
-- AHB의256x36 M9K는 두 물리적18비트 절반의 output FF를 사용한다.
-  외부 grouped-record snapshot FF를 대체한다. 카메라별로 두 halfword를
-  하나의 32-bit AHB write로 묶고, odd-aligned tail은 halfword write로
-  보낸다. 읽기 지연과 completion-time event 처리는 유지한다.
-- 전체 M9K는 line buffer, AHB FIFO, bitpacker ROM, quantizer ROM의 네 개다.
-- 카메라 조건은 동일한 PCLK<=14 MHz와 카메라별 최소11 SYSCLK 간격이다.
-  이11클록은 CDC capture 간격이다. Arbiter 뒤의 RAM 읽기는9클록 간격까지
-  압축될 수 있어 read-to-write 지연만으로 의존성을 판단하지 않는다.
-  이전 복원값의 MED 사용 시점, live CDC slot의 마지막 사용, 서로 다른
-  column의 RAM 접근 및 writeback 순서를 따로 검증한다.
-  Overrun은 기존과 같이 UB이며 추가 backpressure hardware는 없다.
+so `|X - reconstruction| <= NEAR`. The line buffer stores the reconstruction.
+A receiver must update its context with reconstructed values.
 
-기능 변경 후 전체 regression, BRAM 변경 후 Prepare/map/explicit-seed fit을
-실행하고 실제 final Fmax를 확인한다. 코드가 compile되거나 fit이 exit0으로
-끝났다는 것만으로 timing 통과를 의미하지 않는다.
+Hardware: the quantizer uses one M9K ROM (512 x 18) addressed by the 9-bit
+two's-complement residual. Each word holds `q` and a one-hot mask of the
+correction `r - NEAR_DENOM*q`. In parallel the pipeline forms the seven clamped
+candidates `X - c` for `c` in `-NEAR..NEAR`; the registered mask selects the
+one equal to `clamp(P + NEAR_DENOM*q)`. Division and multiplication exist only in
+the ROM initialization function. The quantizer has four stages: subtract,
+ROM read, ROM output and candidate registers, selection. The registered result
+feeds the line-buffer write directly. When a MED sample and the matching A-context
+commit fall on the same edge, the new reconstruction is forwarded into MED.
+
+## Rice code
+
+`q` is zigzag mapped: `zigzag = 2*q` for `q >= 0`, otherwise `-2*q - 1`.
+
+With `quotient = zigzag >> K` and `Q_THRESH = 16 - SQ_SIZE = 9`:
+
+- `quotient < 9`: codeword is `quotient` zeros, a one, then the low `K` bits of
+  `zigzag`; its length is `quotient + 1 + K`.
+- Otherwise: a 16-bit escape holding the raw zigzag value in the low 7 bits
+  (at least nine leading zeros, so it cannot be mistaken for a normal code).
+
+After the last residual of a frame (`frame_end`), `RICE3_PIPELINE` emits an
+in-band delimiter for that camera: the 16-bit words `16'h0000` and then
+`16'h0001`, interleaved at lowest priority with other cameras' residuals.
+
+## Bit packing
+
+`BITPACKER3_PIPELINE` accepts one codeword per clock and appends it MSB first to
+that camera's stream. It is a five-stage shift pipeline with no ROM (S0 position,
+S1-S3 shifts, S4 merge). Each camera keeps its bit position and partial word;
+whenever 16 bits are complete a halfword is emitted. Streams are continuous
+across frames: partial words are never padded or flushed at a frame end, and
+the delimiter is the only frame boundary. Only a pipeline reset discards a
+partial word.
+
+`PACKER16_32` pairs consecutive halfwords of one camera into a 32-bit word
+`{second, first}`. SRAM is little-endian, so a receiver rebuilds each halfword
+from bytes `[lo, hi]` and consumes it bit 15 first down to bit 0, not
+byte-MSB-first.
+
+## AHB writer and SRAM layout
+
+`AHB_PIPELINE` buffers the three streams in a shared 256 x 36 M9K FIFO
+(`alta_ram9k`, both output registers enabled): a 2-bit camera selector and a
+32-bit word. Every write is one 32-bit aligned AHB SINGLE write to the camera's
+ring. 350 writes complete one 1,400-byte chunk, after which that stream's chunk
+toggle is published once the final write has completed; each ring wraps after
+5,250 words (15 chunks, 21,000 bytes). Ring bases are `0x20010000`,
+`0x20015208` and `0x2001A410`. FIFO overflow sets a sticky flag until the
+pipeline is reset.
+
+## Resources and camera timing
+
+The design uses three M9K blocks: the DPCM line buffer, the quantizer ROM and the
+AHB FIFO.
+
+Each camera needs PCLK <= 14 MHz and at least 11 SYSCLK cycles between pixel
+captures. This is the CDC capture spacing. Reads after arbitration can be
+compressed to nine cycles, so read-to-write latency alone does not prove
+dependency safety; the MAIN bench separately checks MED context use, live CDC
+slot ownership, column accesses and write ordering. An overrun is undefined: no
+backpressure hardware exists.
+
+## Verification
+
+Run `scripts/regression.sh` after any functional change (see
+[VERILATOR_SIMULATION.md](VERILATOR_SIMULATION.md)). After BRAM, clock or mapping
+changes run Prepare LOGIC, mapping and an explicit-seed fit, then inspect the
+actual `fmax.rpt`. A fit process exiting with code 0 does not establish timing
+acceptance. A software-only parameter study tool is documented in
+[QUANTIZATION_SWEEP.md](QUANTIZATION_SWEEP.md).
+
+The PC crate validates transport records but does not yet implement an image
+decoder.

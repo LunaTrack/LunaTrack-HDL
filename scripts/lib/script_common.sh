@@ -9,6 +9,9 @@ if [[ -n "${FACIAL_SCRIPT_COMMON_LOADED:-}" ]]; then
 fi
 FACIAL_SCRIPT_COMMON_LOADED=1
 
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+SCRIPT_WORKSPACE_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd)
+
 script_die() {
     printf 'ERROR: %s\n' "$*" >&2
     return 1
@@ -111,7 +114,11 @@ script_run_agm() {
     # af_cmd is normally a batch file.  Always use cmd/call for batch tools so
     # the same entry point works from MSYS2 and from a native Windows prompt.
     if [[ "$windows_tool" =~ \.(bat|cmd)$ ]]; then
-        cmd.exe /d /c call "$windows_tool" "$@"
+        # /d and /c are cmd switches, not MSYS paths. Conversion otherwise
+        # launches an interactive cmd which can exit successfully without
+        # ever running the fit. Callers already convert file paths explicitly.
+        MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 \
+            cmd.exe /d /c call "$windows_tool" "$@"
     else
         "$tool" "$@"
     fi
@@ -124,4 +131,41 @@ script_require_file() {
 
 script_sha256() {
     sha256sum "$1" | awk '{print toupper($1)}'
+}
+
+script_parse_output_dir() {
+    SIM_OUTPUT_DIR=${SIM_OUTPUT_DIR:-"$SCRIPT_WORKSPACE_DIR/logic/build/sim"}
+
+    while (($# > 0)); do
+        case "$1" in
+            -o|--output-dir)
+                (($# >= 2)) || { script_die "$1 requires a directory"; return 1; }
+                SIM_OUTPUT_DIR=$2
+                shift 2
+                ;;
+            --)
+                shift
+                break
+                ;;
+            -h|--help)
+                return 2
+                ;;
+            *)
+                script_die "unknown argument: $1"
+                return 1
+                ;;
+        esac
+    done
+
+    mkdir -p "$SIM_OUTPUT_DIR"
+    export SIM_OUTPUT_DIR
+}
+
+script_prepend_timescale() {
+    local source=$1
+    local destination=$2
+    {
+        printf '%s\n' '`timescale 1ns/1ps'
+        cat "$source"
+    } > "$destination"
 }

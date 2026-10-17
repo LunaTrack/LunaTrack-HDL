@@ -1,11 +1,12 @@
 `timescale 1ns/1ps
 
-// Simulation-only model of the three configurations instantiated by the RTL.
-// Deliberately excludes vendor timing checks, X collision injection and unused
-// modes. Use alta_ram9k_icarus.sv for four-state/vendor-derived comparisons.
-// SIM_CONTROL_TEST explicitly opts into the compatibility model's extra
-// controls for reference stress. Production instances enforce the active
-// contract instead. See RAM_CONTRACT.md for edge/address/reset semantics.
+// Simulation-only model of the two configurations instantiated by the RTL:
+// the quantizer ROM (x18 narrow, bidir_dual_port, port A output register) and
+// the AHB FIFO (x36, simple_dual_port, both output registers). Deliberately
+// excludes vendor timing checks, X collision injection and unused modes. Use
+// alta_ram9k_icarus.sv for four-state and vendor-derived comparisons.
+// Unsupported configurations and controls terminate with $fatal.
+// See RAM_CONTRACT.md for edge and address semantics.
 module alta_ram9k #(
     parameter integer DATA_WIDTH_A = 18, ADDR_WIDTH_A = 9, BYTE_WIDTH_A = 2,
     parameter integer DATA_WIDTH_B = 18, ADDR_WIDTH_B = 9, BYTE_WIDTH_B = 2,
@@ -18,8 +19,7 @@ module alta_ram9k #(
     parameter string PORTB_RSTIN_EN = "yes", PORTB_RSTOUT_EN = "yes",
     parameter string PORTA_WRITEMODE = "normal", PORTB_WRITEMODE = "normal",
     parameter string PORTA_OUTREG = "yes", PORTB_OUTREG = "no",
-    parameter string INIT_PORT = "a",
-    parameter bit SIM_CONTROL_TEST = 1'b0
+    parameter string INIT_PORT = "a"
 ) (
     input logic [DATA_WIDTH_A-1:0] DataInA,
     input logic [DATA_WIDTH_B-1:0] DataInB,
@@ -39,9 +39,7 @@ module alta_ram9k #(
         ADDR_WIDTH_A == 9 && ADDR_WIDTH_B == 9 &&
         BYTE_WIDTH_A == 2 && BYTE_WIDTH_B == 2 &&
         CLKMODE == "independent" && OPERATION_MODE == "bidir_dual_port" &&
-        PORTA_OUTREG == "yes" &&
-        ((PACKEDMODE == "no" && PORTB_OUTREG == "no") ||
-         (PACKEDMODE == "yes" && PORTB_OUTREG == "yes"));
+        PACKEDMODE == "no" && PORTA_OUTREG == "yes" && PORTB_OUTREG == "no";
     initial begin
         if (!(NARROW || (WIDE && ADDR_WIDTH_A == 8 && ADDR_WIDTH_B == 8 &&
             BYTE_WIDTH_A == 4 && BYTE_WIDTH_B == 4 && CLKMODE == "read_write" &&
@@ -56,19 +54,17 @@ module alta_ram9k #(
     end
 
     // $fatal remains active without --assert. These checks run when a control
-    // changes, including between clocks, so an unsupported tied-off input
-    // cannot silently change behavior or disappear behind a clock enable.
-    if (!SIM_CONTROL_TEST) begin : active_controls
-        always @* begin
-            if (!ClkEn0 || !ClkEn1)
-                $fatal(1, "alta_ram9k_verilator: disabled clock enable requires SIM_CONTROL_TEST");
-            if (AddressStallA || AddressStallB)
-                $fatal(1, "alta_ram9k_verilator: address stall requires SIM_CONTROL_TEST");
-            if (AsyncReset0 || AsyncReset1)
-                $fatal(1, "alta_ram9k_verilator: primitive reset requires SIM_CONTROL_TEST");
-            if (!WIDE && (WeA || WeB))
-                $fatal(1, "alta_ram9k_verilator: ROM write requires SIM_CONTROL_TEST");
-        end
+    // changes, including between clocks, so an unsupported input cannot
+    // silently change behavior.
+    always @* begin : production_controls
+        if (!ClkEn0 || !ClkEn1)
+            $fatal(1, "alta_ram9k_verilator: clock enables must be tied high");
+        if (AddressStallA || AddressStallB)
+            $fatal(1, "alta_ram9k_verilator: address stall is unsupported");
+        if (AsyncReset0 || AsyncReset1)
+            $fatal(1, "alta_ram9k_verilator: primitive reset is unsupported");
+        if (!WIDE && (WeA || WeB))
+            $fatal(1, "alta_ram9k_verilator: quantizer ROM is read-only");
     end
     if (WIDE) begin : fifo_controls
         always @* if (WeB || ReA)
@@ -77,22 +73,18 @@ module alta_ram9k #(
 
     if (WIDE) begin : wide_sdp
         logic [35:0] mem[0:255];
-        logic [7:0] write_address_q = 0, read_address_q = 0;
+        logic [7:0] read_address_q = 0;
         logic pending = 0;
         logic [35:0] read_data = 0, out_data = 0;
-        wire [7:0] wa = AddressStallA ? write_address_q : AddressA;
-        wire [7:0] ra = AddressStallB ? read_address_q : AddressB;
         initial for (integer i = 0; i < 256; i++) mem[i] = INIT_VAL[i*36 +: 36];
         // x36 has four 9-bit lanes, not four 8-bit bytes. Physical INIT
         // words 2*i and 2*i+1 form the low and high halves respectively.
-        always @(posedge Clk0) if (ClkEn0) begin
-            if (!AddressStallA) write_address_q <= AddressA;
-            if (WeA) for (integer lane = 0; lane < 4; lane++)
-                if (ByteEnA[lane]) mem[wa][lane*9 +: 9] <= DataInA[lane*9 +: 9];
-        end
-        always @(posedge Clk1) if (ClkEn1) begin
-            if (!AddressStallB) read_address_q <= AddressB;
-            if (pending) read_data <= mem[ReB ? ra : read_address_q];
+        always @(posedge Clk0) if (WeA)
+            for (integer lane = 0; lane < 4; lane++)
+                if (ByteEnA[lane]) mem[AddressA][lane*9 +: 9] <= DataInA[lane*9 +: 9];
+        always @(posedge Clk1) begin
+            read_address_q <= AddressB;
+            if (pending) read_data <= mem[ReB ? AddressB : read_address_q];
             out_data <= read_data;
             pending <= ReB;
         end
@@ -102,76 +94,28 @@ module alta_ram9k #(
         assign DataOutA = out_data;
         assign DataOutB = out_data;
     end else begin : narrow_ports
-        // Both independent ports intentionally write this shared memory.
-        // Simultaneous same-address writes remain outside the design contract.
-        /* verilator lint_off MULTIDRIVEN */
+        // Quantizer ROM: independent clocks, port A output register, port B
+        // direct read. Writes and control inputs are rejected above.
         logic [17:0] mem[0:511];
-        /* verilator lint_on MULTIDRIVEN */
-        logic [8:0] address_a = 0, address_b = 0;
         logic [8:0] request_a = 0, request_b = 0;
         logic pending_a = 0, pending_b = 0;
-        logic [17:0] read_a = 0, read_b = 0, out_a = 0, out_b = 0;
-        wire [8:0] pa = PACKEDMODE == "yes" ? {1'b0, AddressA[7:0]} : 9'(AddressA);
-        wire [8:0] pb = PACKEDMODE == "yes" ? {1'b1, AddressB[7:0]} : 9'(AddressB);
-        if (SIM_CONTROL_TEST) begin : collision_guard
-            // Independent clocks may rise in either scheduler order. The
-            // second write monitor sees the first monitor's blocking update.
-            // $realtime retains sub-nanosecond precision (unlike $time with
-            // this module's 1ns time unit), avoiding false collisions for
-            // distinct edges closer than 1ns. Addresses precede NBA updates.
-            realtime write_time_a = -1.0, write_time_b = -1.0;
-            logic [8:0] written_address_a = 0, written_address_b = 0;
-            always @(posedge Clk0) if (ClkEn0 && !AsyncReset0 && WeA) begin
-                if (write_time_b == $realtime &&
-                    written_address_b == (AddressStallA ? address_a : pa))
-                    $fatal(1, "alta_ram9k_verilator: simultaneous same-address dual writes");
-                write_time_a = $realtime;
-                written_address_a = AddressStallA ? address_a : pa;
-            end
-            always @(posedge Clk1) if (ClkEn1 && !AsyncReset1 && WeB) begin
-                if (write_time_a == $realtime &&
-                    written_address_a == (AddressStallB ? address_b : pb))
-                    $fatal(1, "alta_ram9k_verilator: simultaneous same-address dual writes");
-                write_time_b = $realtime;
-                written_address_b = AddressStallB ? address_b : pb;
-            end
-        end
+        logic [17:0] read_a = 0, read_b = 0, out_a = 0;
         initial for (integer i = 0; i < 512; i++) mem[i] = INIT_VAL[i*18 +: 18];
-        // Request -> read -> optional output FF. A continuous read uses this
-        // edge's physical address; a one-shot uses the saved request address.
-        // AddressStall holds write/request registers, matching the reference
-        // (including its continuous-read behavior when AddressStall is high).
-        always @(posedge Clk0 or posedge AsyncReset0) begin
-            if (AsyncReset0) begin
-                address_a <= 0; request_a <= 0; pending_a <= 0;
-                read_a <= 0; out_a <= 0;
-            end else if (ClkEn0) begin
-                if (!AddressStallA) address_a <= pa;
-                if (ReA && !AddressStallA) request_a <= pa;
-                if (pending_a) read_a <= mem[ReA ? pa : request_a];
-                out_a <= read_a;
-                pending_a <= ReA;
-                if (WeA) for (integer lane = 0; lane < 2; lane++)
-                    if (ByteEnA[lane])
-                        mem[AddressStallA ? address_a : pa][lane*9 +: 9] <= DataInA[lane*9 +: 9];
-            end
+        // Request -> read -> output register on port A; port B is request ->
+        // read. A continuous read uses this edge's address; a one-shot uses
+        // the address saved by the request edge.
+        always @(posedge Clk0) begin
+            if (ReA) request_a <= AddressA;
+            if (pending_a) read_a <= mem[ReA ? AddressA : request_a];
+            out_a <= read_a;
+            pending_a <= ReA;
         end
-        always @(posedge Clk1 or posedge AsyncReset1) begin
-            if (AsyncReset1) begin
-                address_b <= 0; request_b <= 0; pending_b <= 0;
-                read_b <= 0; out_b <= 0;
-            end else if (ClkEn1) begin
-                if (!AddressStallB) address_b <= pb;
-                if (ReB && !AddressStallB) request_b <= pb;
-                if (pending_b) read_b <= mem[ReB ? pb : request_b];
-                out_b <= read_b;
-                pending_b <= ReB;
-                if (WeB) for (integer lane = 0; lane < 2; lane++)
-                    if (ByteEnB[lane])
-                        mem[AddressStallB ? address_b : pb][lane*9 +: 9] <= DataInB[lane*9 +: 9];
-            end
+        always @(posedge Clk1) begin
+            if (ReB) request_b <= AddressB;
+            if (pending_b) read_b <= mem[ReB ? AddressB : request_b];
+            pending_b <= ReB;
         end
         assign DataOutA = out_a;
-        assign DataOutB = PORTB_OUTREG == "yes" ? out_b : read_b;
+        assign DataOutB = read_b;
     end
 endmodule
