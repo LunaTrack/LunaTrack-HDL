@@ -1,0 +1,115 @@
+{
+  "control_version": 2,
+  "description": "Byte-exact vectors for protocol/v2/CONTROL_UDP.md. Connection 1 pairs in key mode; connection 2 reconnects in session mode.",
+  "inputs": {
+    "key_utf8": "FV2TESTKEYABCDEFGHJKMNPQRS",
+    "device_id_hex": "0102030405060708",
+    "session_id_hex": "a1a2a3a4a5a6a7a8",
+    "c5_nonce_1_hex": "000102030405060708090a0b0c0d0e0f",
+    "pc_nonce_1_hex": "101112131415161718191a1b1c1d1e1f",
+    "c5_nonce_2_hex": "202122232425262728292a2b2c2d2e2f",
+    "pc_nonce_2_hex": "303132333435363738393a3b3c3d3e3f",
+    "conn_id_1": 287454020,
+    "conn_id_2": 1432778632,
+    "data_port": 47532,
+    "c5_name": "facial-c5",
+    "pc_name": "test-pc"
+  },
+  "derived": {
+    "session_key_hex": "3a757bf9bfcfc67d03a6a3081126f330bbc2664d9ae87b0500bef86bc42676b3",
+    "conn_key_1_hex": "6585887a9fe60098f865bb6ccfc94e40bacc95e66b64dce783e98db14e2d223c",
+    "conn_key_2_hex": "57e31d56e739d92f2260380023e39f6928585125d305cc04fd9a954b3cdba91d"
+  },
+  "messages": [
+    {
+      "name": "discovery_1",
+      "description": "DISCOVERY txid 7, active 0, name facial-c5, c5_nonce_1",
+      "hex": "43c5022000010700000023000102030405060708000102030405060708090a0b0c0d0e0f000966616369616c2d6335"
+    },
+    {
+      "name": "probe_any",
+      "description": "PROBE txid 1 with an all-zero device filter",
+      "hex": "43c5022300010100000008000000000000000000"
+    },
+    {
+      "name": "handshake_key_request",
+      "description": "key-mode HANDSHAKE, txid 1, attempt 1; trailer keyed by the device key",
+      "hex": "43c502210001010000003a000102030405060708000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0000000000000000acb907746573742d7063e640e72cf8af6a1592dae4381c796f7b"
+    },
+    {
+      "name": "handshake_key_accept",
+      "description": "accepted HANDSHAKE response issuing session_id and conn_id_1; trailer keyed by conn_key_1",
+      "hex": "43c502210101010000000f000100a1a2a3a4a5a6a7a84433221100277ceb6bd32c4e4ed8cc691d30a745da"
+    },
+    {
+      "name": "handshake_reject_bad_proof",
+      "description": "rejected HANDSHAKE response, reason BAD_PROOF, zero trailer",
+      "hex": "43c5022103010100000018000001000000000000000000000000096261642070726f6f6600000000000000000000000000000000"
+    },
+    {
+      "name": "ping_1",
+      "description": "PING txid 2 on connection 1",
+      "hex": "43c5022200010200000004004433221105b26571585621a302005eb002c7eee7"
+    },
+    {
+      "name": "pong_1",
+      "description": "PONG txid 2, capture STOPPED, epoch 0",
+      "hex": "43c50222010102000000070044332211000000d3e3ccc071d5d92a20e3007c4c56aed9"
+    },
+    {
+      "name": "start_1",
+      "description": "START_CAPTURE txid 3, attempt 1",
+      "hex": "43c50204000103000000040044332211bfe2cff5d972241020b3d3aeb060f859"
+    },
+    {
+      "name": "start_1_retransmit",
+      "description": "START_CAPTURE txid 3, attempt 2 (same txid, new trailer)",
+      "hex": "43c50204000203000000040044332211e1845c92d35495a8f27971ca6873feda"
+    },
+    {
+      "name": "epoch_started_1",
+      "description": "EPOCH_STARTED txid 3 for START_CAPTURE, epoch 0x1234",
+      "hex": "43c502820101030000000700443322110434121e3ac6996e7ee8de2c10eaf4d1613f94"
+    },
+    {
+      "name": "configure_1",
+      "description": "CONFIGURE_CAPTURE txid 4 with an empty configuration body",
+      "hex": "43c50203000104000000040044332211f03d747c3ab8c4afafafb3649a95766c"
+    },
+    {
+      "name": "nack_configure_1",
+      "description": "NACK txid 4 for CONFIGURE_CAPTURE, reason UNSUPPORTED",
+      "hex": "43c5028103010400000016004433221103050f6e6f7420696d706c656d656e7465647fd2943d2d431149d243a3fc7c92a48e"
+    },
+    {
+      "name": "stop_1",
+      "description": "STOP_CAPTURE txid 5",
+      "hex": "43c502050001050000000400443322118b00ffcff33bc55d6ae26520ad83ed48"
+    },
+    {
+      "name": "ack_stop_1",
+      "description": "ACK txid 5 for STOP_CAPTURE",
+      "hex": "43c50280010105000000050044332211053936dd459531d5421ad814efb1a35cfc"
+    },
+    {
+      "name": "discovery_2",
+      "description": "DISCOVERY txid 9, active 0, c5_nonce_2",
+      "hex": "43c5022000010900000023000102030405060708202122232425262728292a2b2c2d2e2f000966616369616c2d6335"
+    },
+    {
+      "name": "handshake_session_request",
+      "description": "session-mode HANDSHAKE (MODE flag), txid 1; trailer keyed by session_key",
+      "hex": "43c502210401010000003a000102030405060708202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fa1a2a3a4a5a6a7a8acb907746573742d70635b7628ebac0544b203958087797578c6"
+    },
+    {
+      "name": "handshake_session_accept",
+      "description": "accepted session-mode response, same session_id, conn_id_2; trailer keyed by conn_key_2",
+      "hex": "43c502210101010000000f000100a1a2a3a4a5a6a7a88877665500c456a4e2ae5f2332494c84ef5ade2e8f"
+    },
+    {
+      "name": "ping_2",
+      "description": "PING txid 2 on connection 2",
+      "hex": "43c5022200010200000004008877665547f6144f599268415079050609ec33d5"
+    }
+  ]
+}

@@ -1,10 +1,14 @@
 # Shared Protocol
 
-`v1/` retains the original shared contract and unchanged control framing.
+`v1/` retains the original shared contract and is frozen.
 [`v2/DATA_RECORD.md`](v2/DATA_RECORD.md) defines the current AG32 data format:
-18-byte header, 1,400-byte payload, no frame ID or chunk frame flags. UART and
-reliable UDP control remain version 1. C5 and PC data implementations still
-use v1 and require a separate migration before connecting to the new MCU.
+18-byte header, 1,400-byte payload, no frame ID or chunk frame flags.
+[`v2/CONTROL_UDP.md`](v2/CONTROL_UDP.md) defines PC-to-C5 UDP control
+version 2: discovery, key pairing with persistent sessions, HMAC-authenticated
+control packets, ping/pong liveness and no CRC. Its vectors are in
+[`v2/control_golden_vectors.json`](v2/control_golden_vectors.json). AG32 UART
+control remains version 1. The C5 still implements v1 data and control and
+requires a separate migration before connecting to the new MCU.
 `src/include/transport/transport_types.hpp`,
 `src/include/transport/protocol/protocol_codec.hpp`, and
 `docs/AG32_ESP32C5_TRANSPORT.md` remain authoritative for current AG32 data
