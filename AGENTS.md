@@ -1,6 +1,6 @@
 # Agent Notes
 
-Read `PROJECT_MEMORY.md` before changing RTL, clock settings, BRAM layout, AHB behavior, simulation infrastructure, AGM build scripts, or software source codes. It records the verified architecture, timing caveats, test commands, directory reorganization, and current uncommitted state. basically project's histories and memories.
+Read `PROJECT_MEMORY.md` before changing RTL, clock settings, BRAM layout, AHB behavior, simulation infrastructure, AGM build scripts, or software source codes. It records the current checkpoint and the working notes that remain valid. `PROJECT_MEMORY_ARCHIVE.md` holds superseded history; read it only to investigate an old decision, and verify anything from it against the source.
 
 After any functional RTL optimization, run `scripts/regression.sh`. After any clock, mapping, or physical-layout change, also run `scripts/prepare_logic.sh`, `scripts/map_logic.sh`, and an explicit-seed fit with `scripts/fit_logic.sh`, then inspect SYSCLK and all camera PCLK entries in the generated `fmax.rpt` before treating `board.bin` as usable. AGM placement remains stochastic even with a fixed seed. BUSCLK is intentionally absent from the active design and must not be treated as a required clock.
 
