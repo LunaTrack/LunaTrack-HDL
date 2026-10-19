@@ -31,7 +31,8 @@ byte-exact vectors for every message below.
 
 | Endpoint | Default UDP port | Purpose |
 | --- | ---: | --- |
-| PC discovery socket | 47530 | Receives `DISCOVERY`; sends `PROBE`. |
+| PC discovery socket | 47530 | Receives broadcast `DISCOVERY`. |
+| PC probe socket | chosen by PC | Sends `PROBE`; receives the unicast `DISCOVERY` answer. |
 | C5 control socket | 47531 | Sends `DISCOVERY`; receives `PROBE`, `HANDSHAKE` and session requests. |
 | PC data socket | chosen by PC | Receives data records; announced in `HANDSHAKE`. |
 
@@ -123,6 +124,11 @@ meaning to the PC. Flags are zero and attempt is 1.
 A matching C5 answers with a unicast `DISCOVERY` to the probe's source address
 and port, whether or not it has an active connection. The C5 rate-limits these
 replies to one per 100 ms per source.
+
+The PC should send `PROBE` from a socket with a port of its own rather than
+from the discovery port. Several PC instances on one host can share the
+discovery port, and the host delivers a unicast datagram to only one of them,
+so an answer sent to the shared port could reach the wrong instance.
 
 ### `HANDSHAKE` request (PC → C5)
 
