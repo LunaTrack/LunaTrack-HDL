@@ -184,6 +184,8 @@ XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
 
     // Report the achieved frequency. It uses the rounded divider, so it can differ from the request.
     const std::uint64_t actual_hz = pll_source_hz / divider;
+
+    this->achieved_hz = (std::uint32_t) actual_hz;
     // Only dbg_printf reads this, and dbg_printf compiles to nothing without SDK_DEBUG.
     // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
     [[maybe_unused]] const float actual_xclk_mhz = (float) actual_hz / 1000000.0f;

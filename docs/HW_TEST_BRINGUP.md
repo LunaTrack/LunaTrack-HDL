@@ -10,8 +10,7 @@ The test firmware is built by `[env:hw-test]` from `src/hw_test/`. It links only
 the services it exercises; `src/main.cpp` stays the production entry point.
 
 Available instruments: a multimeter (V, Ω, A, continuity) and a spare ESP32-S3
-used as a frequency counter (`tools/s3_freq_counter/`, created when stage 1
-reaches the clock measurements). There is no oscilloscope, so frequencies come
+used as a frequency counter (`tools/s3-dbg-tool/`). There is no oscilloscope, so frequencies come
 from the S3 counter and from register read-back, and a clock that toggles at
 50 % duty reads about half its supply on the DC voltage range.
 
@@ -197,17 +196,20 @@ The `hw-test` firmware runs stage 2 after the stage 1 clock report:
    `logic/rtl/dvp.sv` needs, each read back immediately and again after 300 ms:
    - 0x24 = 0xB1: only Y, one byte per pixel.
    - 0x25 = 0x0F: data, PCLK, HSYNC and VSYNC outputs enabled.
-   - 0x26 = 0x33: VSYNC and HSYNC high valid, PCLK running around the syncs and in
-     blanking. dvp.sv resets its counters and arms capture on PCLK edges during
-     VSYNC. esp32-camera and Linux use 0x03, which stops PCLK around the syncs; that
-     measured 2.8 MHz average at TP24.
+   - 0x26 = 0x32: HSYNC high valid, VSYNC low valid, PCLK running around the syncs
+     and in blanking. "Valid" is the level during the frame. dvp.sv treats VSYNC
+     high as blanking, where it resets its counters and arms capture on PCLK edges.
+     The first setting, 0x33 (VSYNC high valid), kept VSYNC high for the whole frame
+     (2.77 V average at pin 92; HREF 0.57 V), so stage 3 captured nothing.
+     esp32-camera and Linux use 0x03, which also stops PCLK around the syncs.
    - 0x28 = 0x00: no clock division (as in Linux). PCLK measured a steady 10 MHz
      at TP24, one PCLK per two MCLK cycles; 0x11 gave 5 MHz.
-   - 0x1F = 0x03: PCLK pad drive 10 mA, data and sync 4 mA. With the table's 0x00
-     (PCLK 2 mA) the S3 counter read a wandering 1.7 to 2.8 MHz and TP24 averaged
-     1.3 to 1.5 V; with 0x03 it reads 10 MHz and a steady 1.44 V. Raising the data
-     and sync drive as well (0x17) made PCLK miscount again (3.9 to 7 MHz), so
-     their edges couple into PCLK.
+   - 0x1F = 0x15: the datasheet default pad drive (sync 8 mA, data 6 mA, PCLK
+     4 mA); the table writes 0x00. Before the stage 3 rework, PCLK2 was shorted to
+     D0 at the AG32. The PCLK count then depended on which pin drove harder: 0x00
+     read a wandering 1.7 to 2.8 MHz, 0x03 (PCLK 10 mA, data 4 mA) a steady 10 MHz,
+     0x17 (stronger data) 3.9 to 7 MHz. After the short was removed, 0x15 reads a
+     steady 10 MHz.
    - P1:0x53 = 0x03: PCLK not gated while subsampling (bit 7 clear).
    - Output size as the mainline Linux driver does it: the sensor window stays
      648x488, the subsampler halves it (P1:0x54 = 0x22, P1:0x55 = 0x03,
@@ -232,20 +234,103 @@ Pass criteria:
 | ch2 | GC0308 ID 0x9B (match) | |
 | Default table | only a few registers differ on read-back (status or self-clearing registers); note which | |
 | Settings | 0 differ on both pages, immediately and after 300 ms | |
-| Report | 0x24=0xB1, 0x25=0x0F, 0x26=0x33, 0x28=0x00, sensor window 648x488, P1:0x54=0x22, crop on at x 48 y 8, 224x224 | |
+| Report | 0x24=0xB1, 0x25=0x0F, 0x26=0x32, 0x28=0x00, sensor window 648x488, P1:0x54=0x22, crop on at x 48 y 8, 224x224 | |
 | PCLK2 at TP24 | steady 10 MHz on the S3 counter, about 1.44 V DC | Pass (console test 2026-10-23) |
 | +2V8 and current | +2V8 at 2.8 V with the camera running; note the input current increase | |
 
 The S3 counter is a pessimistic receiver for the 2.8 V camera signals: its input
 high threshold is about 2.5 V. The AG32 guarantees VIH at 1.5 V (reference manual,
-electrical characteristics), so the FPGA inputs have far more margin. The
-0x17 result (PCLK miscounting once data and sync drive rose) may still be real
-coupling on the camera flex, so stage 3 checks the capture path with the sensor test
-pattern (P0:0x2E) for row length and pixel errors.
+electrical characteristics), so the FPGA inputs have far more margin. Stage 3
+still checks the data lines with the sensor test pattern (P0:0x2E), because a
+solder short already affected PCLK2 and D0.
 
 The row length (224 bytes per HREF if only-Y really gives one byte per PCLK) and
 the frame rate are checked in stage 3 from capture timing.
 
-Stage 3 note: `logic/rtl/lifecycle.sv` raises `capture_status` only when all three
-DVP inputs are active (`&dvp_active`), so with only DVP2 connected a capture
-request is never acknowledged. Stage 3 has to account for that.
+## Stage 3 — FPGA capture of DVP2
+
+The production bitstream runs unchanged. `logic/rtl/lifecycle.sv` raises
+`capture_status` only when all three DVP inputs are active (`&dvp_active`), so
+with only DVP2 connected a capture is never acknowledged. The pipeline itself
+does not need that acknowledgment: a rising `capture_ctrl` releases the pipeline
+reset and opens every DVP gate, and the arbiter, codec and AHB writer handle each
+camera on its own. Stage 3 therefore drives `capture_ctrl` and watches the DVP2
+chunk toggle (GPIO4 bit 3) directly instead of using `TransportService`.
+
+The console command `c` runs one capture:
+
+1. Raises `capture_ctrl`. DVP2's gate opens at the next VSYNC, so the stream starts
+   at the first pixel of a frame, and the pipeline reset that `capture_ctrl` LOW
+   held has cleared the bit packer.
+2. Busy-polls the toggle and copies each finished 1,400-byte chunk from the DVP2
+   ring (`0x2001A410`, 15 slots) into a 28-chunk (39,200 byte) MCU buffer, with
+   its arrival time. It stops when the buffer is full, or 1 s without a first
+   chunk, or 500 ms without a later one.
+3. Reads the sticky `ahb_ovf`, then drops `capture_ctrl`.
+4. Decodes the copy in software (`src/hw_test/frame_decoder.cpp`, checked bit
+   exact against `logic/sim/verilator/codec_reference.hpp` on gradient, bar and
+   noise frames) and prints, for each frame up to the delimiter: pixel count as
+   rows plus remainder, escapes, bits per pixel, Y min, mean and max, the largest
+   difference from row 0 in the same column, and the frame period from the chunk
+   arrival times.
+
+`i N` prints frame N of the last capture as hex rows. `tools/hw-test/capture_frame.py`
+turns that into a PNG, from a saved console log or by driving the port itself
+(close the monitor first):
+
+```
+python tools/hw-test/capture_frame.py --port COM7 --capture --frame 0 -o frame.png
+```
+
+How to read the frame report:
+
+- Each frame must be `complete` with 50176 pixels = 224 rows + 0. Rows shorter
+  than 224 pixels, or fewer than 224 rows per VSYNC, never reach `frame_end`, so
+  the first frame comes out `truncated` with no delimiter. More than 224 rows
+  shows up from frame 1 on as extra rows: dvp.sv keeps counting rows past 223
+  until VSYNC, and those rows are encoded at the start of the next frame.
+- `CORRUPT` means a codeword the encoder cannot produce, so the stream copy or
+  the AHB writes are broken, not the camera data.
+- With the sensor test pattern on (`w 2E 01` or `w 2E 02` on page 0, `w 2E 00`
+  to turn it off), a pattern of identical rows keeps the row 0 deviation within
+  6 (twice the codec error of 3); larger values point to pixel errors on the
+  camera flex. Test the pattern before judging a live image.
+- `capture_status stayed LOW` is expected with one camera. Toggles on the other
+  streams mean the unconnected DVP0 or DVP1 PCLK inputs are picking up noise.
+  The `capture_status` line (GPIO4 bit 4) is therefore not yet tested on
+  hardware; an MCU poll after stop could not catch the roughly 300 ns pulse
+  LIFECYCLE gives while a gate closes. Check it once all three cameras run.
+- If PCLK keeps running while the subsampler skips pixels (P1:0x53 bit 7 clear),
+  each skipped pixel would also be clocked in. The row would then fill after 112
+  output pixels, each followed by a skipped one, and the PNG would show the left
+  half of the view stretched to twice its width.
+
+Pass criteria:
+
+| Step | Pass | Result |
+|---|---|---|
+| Chunks | 28 chunks, no timeout | Pass: 28 chunks, first after 40 ms, 272 KB/s (2026-10-23) |
+| ahb_ovf | 0 | Pass |
+| Other streams | 0 toggles | Pass |
+| Frame size | every complete frame 50176 pixels (224 rows + 0) | Pass: frames 0 and 1 complete, frame 2 cut by the buffer end |
+| Test pattern | complete frames, row 0 deviation <= 6 for a pattern of identical rows; PNG looks as expected | |
+| Frame period | note the fps | 52 ms, about 19 fps (chunk-time estimate), 2.1 bits/pixel live |
+| Live image | the PNG shows the scene, correct aspect, no stripes or tearing | |
+
+The first capture timed out with no chunks because VSYNC was high valid (0x26 =
+0x33); see stage 2. It passed after `w 26 32`, which is now the default. The test
+pattern and the live image both decoded correctly (visual check, 2026-10-23).
+
+The 19 fps follows from the esp32-camera table timing at a 20 MHz XCLK. One row
+is Hb (0x0F low nibble and 0x01: 0x132 = 306) + Sh_delay (0x12: 42) + 652 = 1000
+PCLK, and a frame is about VB (12) + 488 rows, so 50 ms at 10 MHz PCLK; subsample
+and crop do not shorten it. Blanking will be reduced later.
+
+After stage 3 the XCLK request moved to 24 MHz in both `hw-test` and the
+production application. CLKOUT4 divides the 320 MHz PLL by an integer, so 24 MHz
+becomes 320 / 13 = 24.615 MHz and PCLK about 12.3 MHz, for about 24 fps with the
+table blanking. hw-test prints the achieved XCLK. This setting is not yet
+measured on the board. For an overclock option, 320 / 12 = 26.667 MHz (PCLK 13.3
+MHz) is the fastest divider under the 14 MHz PCLK limit; 28 MHz would round to
+320 / 11 = 29.091 MHz (PCLK 14.5 MHz, over the limit). Exact 24 or 28 MHz needs a
+different PLL frequency, which is a bitstream change.

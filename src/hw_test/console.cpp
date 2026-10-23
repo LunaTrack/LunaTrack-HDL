@@ -1,4 +1,4 @@
-#include "hw_test/sccb_console.hpp"
+#include "hw_test/console.hpp"
 
 #include <board.h>
 #include <uart.h>
@@ -32,11 +32,12 @@ int parse_args(const char* text, unsigned& first, unsigned& second) {
 
 } // namespace
 
-void SccbConsole::print_help() const {
-    std::printf("console: r RR | w RR VV | p VV (0xFE) | d (dump page) | m VV (mux) | q (heartbeat on/off) | h\n");
+void Console::print_help() const {
+    std::printf("console: r RR | w RR VV | p VV (0xFE) | d (dump page) | m VV (mux) | c (capture) | i [N] (print frame) | q "
+                "(heartbeat on/off) | h\n");
 }
 
-void SccbConsole::poll() {
+void Console::poll() {
     // The console shares UART0 with the logger (logger_if = UART0, J1 pins 4 and 6).
     UART_TypeDef* uart = UART0;
 
@@ -58,7 +59,7 @@ void SccbConsole::poll() {
     }
 }
 
-void SccbConsole::execute() {
+void Console::execute() {
     unsigned   first = 0U;
     unsigned   second = 0U;
     const int  args = parse_args(this->line + 1, first, second);
@@ -96,6 +97,10 @@ void SccbConsole::execute() {
         const SccbStatus status = this->bus.write_byte(MUX_ADDRESS, (std::uint8_t) first);
 
         std::printf("mux <- 0x%02X (%s)\n", first, to_string(status));
+    } else if (command == 'c' && args == 0) {
+        this->capture.run();
+    } else if (command == 'i' && args <= 1) {
+        this->capture.dump_frame(args == 1 ? (std::uint32_t) first : 0U);
     } else if (command == 'q' && args == 0) {
         this->heartbeat = !this->heartbeat;
         std::printf("heartbeat %s\n", this->heartbeat ? "on" : "off");

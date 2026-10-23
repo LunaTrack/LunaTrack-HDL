@@ -20,7 +20,8 @@ using transport::GPIO9_AHB_OVF;
 using transport::GPIO9_CAPTURE_CTRL;
 
 // The production application requests this XCLK; the test checks the same value.
-constexpr std::uint32_t XCLK_MHZ = 20U;
+// The 320 MHz PLL divides it to 24.615 MHz (divider 13), so PCLK is about 12.3 MHz.
+constexpr std::uint32_t XCLK_MHZ = 24U;
 
 // C5 READY is GPIO3 bit 0 (package pin 44), an input to the AG32.
 constexpr std::uint8_t GPIO3_C5_READY = 0x01U;
@@ -35,7 +36,7 @@ constexpr std::uint32_t SCCB_HZ = 100000U;
 // and channel n serves DVPn. Only DVP2 (FPC1) has a camera for now.
 constexpr std::uint8_t MUX_ADDRESS = 0x70U;
 constexpr std::uint8_t MUX_CHANNELS = 3U;
-constexpr std::uint8_t CAMERA_CHANNEL = 2U;
+constexpr std::uint8_t CAMERA_CHANNEL = HwTest::CAMERA_STREAM;
 
 // The GC0308 logic runs from XCLK, so give it time after XCLK starts before SCCB.
 constexpr std::uint32_t CAMERA_CLOCK_SETTLE_MS = 20U;
@@ -65,7 +66,8 @@ void HwTest::run() {
     // On this board they are FPGA-to-MCU status lines, so return them to inputs first.
     this->configure_gpio();
 
-    std::printf("\n\n===== facial_v2 hw-test: stage 1 (AG32 + production bitstream) =====\n");
+    std::printf("\n\n===== facial_v2 hw-test =====\n");
+    std::printf("\n===== stage 1: AG32 and production bitstream =====\n");
 
     this->report_reset_cause();
     this->report_clocks();
@@ -76,10 +78,12 @@ void HwTest::run() {
 
     // XclkController::configure() moved SYSCLK through HSI and back; confirm it returned.
     std::printf("SYSCLK after XCLK setup: %u Hz\n", (unsigned) SYS_GetSysClkFreq());
+    std::printf("XCLK requested %u MHz, set to %u Hz\n", (unsigned) XCLK_MHZ, (unsigned) this->xclk_controller.xclk_hz());
 
     this->run_camera_stage();
 
-    std::printf("capture_ctrl held LOW. Expect every status line at 0 and no changes.\n");
+    std::printf("===== stage 3: FPGA capture of DVP%u =====\n", (unsigned) CAMERA_STREAM);
+    std::printf("capture_ctrl held LOW until 'c'. Expect every status line at 0 and no changes.\n");
     this->console.print_help();
     std::printf("\n");
 
@@ -142,7 +146,7 @@ void HwTest::run_camera_stage() {
         const SccbStatus status = camera.read_chip_id(id);
 
         if (status == SccbStatus::OK) {
-            std::printf("ch%u: GC0308 ID 0x%02X (%s)\n                        ",
+            std::printf("ch%u: GC0308 ID 0x%02X (%s)\n",
                         (unsigned) channel,
                         (unsigned) id,
                         id == Gc0308::CHIP_ID ? "match" : "MISMATCH");
@@ -160,7 +164,7 @@ void HwTest::run_camera_stage() {
         return;
     }
 
-    camera.report(XCLK_MHZ * 1000000U);
+    camera.report(this->xclk_controller.xclk_hz());
 
     // Leave the mux on the camera channel so later stages can adjust the sensor.
     std::printf("GC0308 configured; mux left on ch%u\n\n", (unsigned) CAMERA_CHANNEL);

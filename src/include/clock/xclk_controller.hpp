@@ -22,6 +22,15 @@ public:
     // achieved value is printed with dbg_printf. Reconfigures the PLL, so SYSCLK runs from HSI while
     // the PLL is being written and then returns to the HSE-fed PLL.
     XclkStatus configure(std::uint32_t xclk_mhz);
+
+    // XCLK in Hz after the last successful configure(), from the rounded divider;
+    // 0 before the first one. With the 320 MHz PLL a 24 MHz request gives 24.615 MHz.
+    std::uint32_t xclk_hz() const {
+        return this->achieved_hz;
+    }
+
+private:
+    std::uint32_t achieved_hz = 0U;
 };
 
 } // namespace ft::clock

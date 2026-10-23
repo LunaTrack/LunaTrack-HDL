@@ -32,19 +32,24 @@ constexpr RegValue PAGE0_OVERRIDES[] = {
     { 0x24U, 0xB1U },
     // output_en: data, PCLK, HSYNC and VSYNC drivers on.
     { 0x25U, 0x0FU },
-    // sync_mode: VSYNC and HSYNC high valid, PCLK allowed around VSYNC and HSYNC
-    // (bits 4 and 5) and not gated in blanking (bit 3 clear), so PCLK runs all the
-    // time. dvp.sv resets its counters and arms capture on PCLK edges during VSYNC.
-    // esp32-camera and Linux use 0x03, which stops PCLK around the syncs.
-    { 0x26U, 0x33U },
-    // clk_div_mode: no division, as in Linux. With a 20 MHz XCLK, PCLK measured a
-    // steady 10 MHz at TP24 (one PCLK per two MCLK cycles), under the 14 MHz FPGA
-    // constraint and 16x below SYSCLK for the dvp.sv handshake. 0x11 gave 5 MHz.
+    // sync_mode: HSYNC high valid (high during pixels), VSYNC low valid, PCLK allowed
+    // around VSYNC and HSYNC (bits 4 and 5) and not gated in blanking (bit 3 clear),
+    // so PCLK runs all the time. "Valid" means the level during the frame: with
+    // VSYNC high valid (0x33) VSYNC stayed high (2.77 V average) and dvp.sv, which
+    // treats VSYNC high as blanking, captured nothing. Low valid makes VSYNC high only
+    // between frames, where dvp.sv resets its counters and arms capture on PCLK edges.
+    // esp32-camera and Linux use 0x03, which also stops PCLK around the syncs.
+    { 0x26U, 0x32U },
+    // clk_div_mode: no division, as in Linux. PCLK is one per two MCLK cycles: a
+    // 20 MHz XCLK measured a steady 10 MHz at TP24, and 0x11 gave 5 MHz. The 24.615
+    // MHz XCLK gives about 12.3 MHz, under the 14 MHz FPGA constraint and 13 SYSCLK
+    // cycles per pixel for the dvp.sv handshake (11 needed).
     { 0x28U, 0x00U },
-    // PAD_drv: PCLK at the strongest 10 mA, sync and data at the weakest 4 mA. With
-    // the table's 0x00 (PCLK 2 mA) the S3 counter missed edges at TP24. Raising data
-    // and sync drive too (0x17) made PCLK miscount again, so their edges couple into it.
-    { 0x1FU, 0x03U },
+    // PAD_drv: the datasheet default, sync 8 mA, data 6 mA, PCLK 4 mA. The table
+    // writes 0x00 (all weakest). PCLK readings that depended on these drive settings
+    // came from a PCLK2-D0 solder short, where the stronger driver won; after the
+    // repair 0x15 gives a steady 10 MHz at TP24.
+    { 0x1FU, 0x15U },
     // Crop window on the subsampled 320x240 image: enable, y0 = 8, x0 = 48, 224x224.
     { 0x46U, 0x80U },
     { 0x47U, 0x08U },
@@ -258,14 +263,13 @@ void Gc0308::report(std::uint32_t xclk_hz) {
                 (unsigned) frame_rows,
                 (unsigned) mclk_divider);
 
-    // The datasheet does not say how a row-time unit relates to PCLK in Y-only
-    // mode, so report the rate for one unit per divided MCLK cycle and leave the
-    // real figure to the stage 3 capture timing.
-    const std::uint32_t unit_hz = xclk_hz / mclk_divider;
+    // One unit is one PCLK, two divided MCLK cycles: with a 20 MHz XCLK this gives
+    // 1000 x 500 units = 50 ms, and stage 3 measured a 52 ms frame period.
+    const std::uint32_t unit_hz = xclk_hz / (2U * mclk_divider);
     const std::uint32_t frame_units = row_time * frame_rows;
     const std::uint32_t fps_x10 = frame_units == 0U ? 0U : (unit_hz * 10U) / frame_units;
 
-    std::printf("  if 1 unit = 1 divided MCLK cycle (%u Hz): %u.%u fps\n",
+    std::printf("  1 unit = 1 PCLK (%u Hz): about %u.%u fps\n",
                 (unsigned) unit_hz,
                 (unsigned) (fps_x10 / 10U),
                 (unsigned) (fps_x10 % 10U));

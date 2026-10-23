@@ -10,8 +10,9 @@ int Application::run() {
     // Bring up the board clocks and pins before any peripheral is configured.
     board_init();
 
-    // The cameras need a 20 MHz XCLK. Without it they cannot run, so a failure is fatal.
-    const clock::XclkStatus xclk_status = xclk_controller.configure(20U);
+    // The cameras run from a 24 MHz XCLK request (24.615 MHz from the 320 MHz PLL).
+    // Without it they cannot run, so a failure is fatal.
+    const clock::XclkStatus xclk_status = xclk_controller.configure(24U);
     ASSERT_MSG(xclk_status == clock::XclkStatus::OK, "failed to configure camera XCLK");
 
     // Transport remains deliberately disabled on the default application path:
