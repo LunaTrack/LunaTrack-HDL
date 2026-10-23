@@ -62,6 +62,7 @@ eda/**/~*
 eda/**/*.pdf
 eda/**/bom.csv
 eda/merged_bom.csv
+eda/bom
 
 # Local EDA analysis snapshots; retain review Markdown only
 eda/analysis/**
