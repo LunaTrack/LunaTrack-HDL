@@ -159,7 +159,9 @@ capture_ctrl held LOW. Expect every status line at 0 and no changes.
    of R35, R33 and R32 reads about 1.4 V. A reading of 0 V or the full rail means
    the clock is stuck.
 8. XCLK with the S3 counter at TP13 and at the camera side of R35, R33 and R32:
-   each reads 20 MHz ±0.1 %.
+   each reads 20 MHz ±0.1 %. The counter (`tools/s3-dbg-tool`) prints CH0..CH2
+   (GPIO4..GPIO6) and a 10 MHz self-test once a second on its UART0 console; wire
+   each input through 100..330 Ω with GND close to the probed point.
 9. Record the input current increase over stage 0.
 
 | Step | Result | Notes |
@@ -171,7 +173,7 @@ capture_ctrl held LOW. Expect every status line at 0 and no changes.
 | 5 C5 reset | Pass | C5 restarts, AG32 keeps running |
 | 6 AG32 reset ×5 | Pass | Dozens of SW4 resets, each with reset cause `PIN` and identical clocks |
 | 7 XCLK DC level | Pass | TP13 1.42 V (43 % of 3.3 V), R35 / R33 / R32 camera side 1.31 V (47 % of 2.8 V): toggling, not stuck |
-| 8 XCLK frequency | | |
+| 8 XCLK frequency | Pass | S3 counter through 270 Ω: TP13 19.999643, R35 19.999641, R33 19.999641, R32 19.999638 MHz; self-test 10.000066 MHz (+6.6 ppm gate error), so XCLK is about −24 ppm, within crystal tolerance |
 | 9 Current | | |
 
 ## Stage 2 — Cameras, one at a time, IR off
