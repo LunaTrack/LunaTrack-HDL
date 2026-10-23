@@ -329,8 +329,52 @@ and crop do not shorten it. Blanking will be reduced later.
 After stage 3 the XCLK request moved to 24 MHz in both `hw-test` and the
 production application. CLKOUT4 divides the 320 MHz PLL by an integer, so 24 MHz
 becomes 320 / 13 = 24.615 MHz and PCLK about 12.3 MHz, for about 24 fps with the
-table blanking. hw-test prints the achieved XCLK. This setting is not yet
-measured on the board. For an overclock option, 320 / 12 = 26.667 MHz (PCLK 13.3
+table blanking. hw-test prints the achieved XCLK; stage 4 measured 24 fps. For an overclock option, 320 / 12 = 26.667 MHz (PCLK 13.3
 MHz) is the fastest divider under the 14 MHz PCLK limit; 28 MHz would round to
 320 / 11 = 29.091 MHz (PCLK 14.5 MHz, over the limit). Exact 24 or 28 MHz needs a
 different PLL frequency, which is a bitstream change.
+
+## Stage 4 — Codec on hardware
+
+Stage 3 already shows the codec output is well formed: frames decode to exactly
+224 x 224 pixels and end at the delimiter, with no invalid codewords, and the
+images look right. Stage 4 adds three checks the hardware has not had yet. It
+uses the same DVP2 capture, so all three cameras are not needed.
+
+- **Determinism.** Every complete frame now has an FNV-1a hash of its decoded
+  pixels (`c` prints it, `src/hw_test/frame_decoder.cpp` computes it). A static
+  input must decode to the same pixels every time. The GC0308 test pattern is the
+  static input; if it still varies, the sensor's own processing (AEC, AWB)
+  changes the pattern rather than the codec.
+- **Repeated start and stop.** `s N` (hex, default 16) runs N captures back to
+  back. Each restarts the pipeline from reset, so each must again start at a frame
+  boundary. One line per capture shows chunks, complete frames, the frame 0 hash
+  and how many frames differ from frame 0 of the first capture, plus any
+  `TIMEOUT`, `AHB_OVF`, `OTHER STREAMS`, `WRONG SIZE` or `CORRUPT`. A summary line
+  closes the soak.
+- **Content.** Bits per pixel and escapes from `c` across scenes: the test pattern,
+  a covered lens, a bright light, a high-detail scene. No scene may give a
+  `CORRUPT` frame or `ahb_ovf`. With one camera the AHB writer has plenty of
+  headroom (worst case 16 bits per pixel at about 12 Mpixel/s during HREF, against
+  about 390 Mbps); the three-camera worst case is a stage 7 item.
+
+Procedure (hw-test firmware with XCLK 24 MHz):
+
+1. Check the boot log: `XCLK requested 24 MHz, set to 24615384 Hz`. Run `c` and
+   note the frame period (about 24 fps expected).
+2. Test pattern: `p 00`, `w 2E 01`, `c`. Every complete frame must show the same
+   hash. Then `s 20` (32 captures): every line clean, 0 differ.
+3. Live scene: `w 2E 00`, `s 20`. Every line clean; hashes differ, which is
+   expected.
+4. `c` with the lens covered, at a bright light and at a detailed scene: note bits
+   per pixel and escapes.
+
+Pass criteria:
+
+| Step | Pass | Result |
+|---|---|---|
+| XCLK 24 MHz | 24615384 Hz reported; frame period noted | Pass: 24 fps (2026-10-23) |
+| Pattern determinism | same hash in every frame of a capture | Pass |
+| Pattern soak | 32 of 32 captures clean, 0 differ | Pass: 0 differ |
+| Live soak | 32 of 32 captures clean | Pass |
+| Content | no CORRUPT, no ahb_ovf; note bits per pixel and escapes per scene | Pass: no CORRUPT, no ahb_ovf |

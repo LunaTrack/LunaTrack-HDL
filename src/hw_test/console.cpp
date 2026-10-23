@@ -15,6 +15,9 @@ namespace {
 constexpr std::uint8_t MUX_ADDRESS = 0x70U;
 constexpr std::uint8_t REG_PAGE = 0xFEU;
 
+// A soak without an argument runs 16 captures.
+constexpr std::uint32_t DEFAULT_SOAK_CAPTURES = 16U;
+
 // Parses up to two hex arguments after the command letter. Returns how many it found.
 int parse_args(const char* text, unsigned& first, unsigned& second) {
     char* end = nullptr;
@@ -33,7 +36,8 @@ int parse_args(const char* text, unsigned& first, unsigned& second) {
 } // namespace
 
 void Console::print_help() const {
-    std::printf("console: r RR | w RR VV | p VV (0xFE) | d (dump page) | m VV (mux) | c (capture) | i [N] (print frame) | q "
+    std::printf("console: r RR | w RR VV | p VV (0xFE) | d (dump page) | m VV (mux) | c (capture) | s [N] (N captures) | i [N] "
+                "(print frame) | q "
                 "(heartbeat on/off) | h\n");
 }
 
@@ -98,7 +102,9 @@ void Console::execute() {
 
         std::printf("mux <- 0x%02X (%s)\n", first, to_string(status));
     } else if (command == 'c' && args == 0) {
-        this->capture.run();
+        this->capture.run(true);
+    } else if (command == 's' && args <= 1) {
+        this->capture.soak(args == 1 ? (std::uint32_t) first : DEFAULT_SOAK_CAPTURES);
     } else if (command == 'i' && args <= 1) {
         this->capture.dump_frame(args == 1 ? (std::uint32_t) first : 0U);
     } else if (command == 'q' && args == 0) {

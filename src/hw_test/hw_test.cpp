@@ -83,7 +83,7 @@ void HwTest::run() {
     this->run_camera_stage();
 
     std::printf("===== stage 3: FPGA capture of DVP%u =====\n", (unsigned) CAMERA_STREAM);
-    std::printf("capture_ctrl held LOW until 'c'. Expect every status line at 0 and no changes.\n");
+    std::printf("capture_ctrl held LOW until 'c' or 's'. Expect every status line at 0 and no changes.\n");
     this->console.print_help();
     std::printf("\n");
 

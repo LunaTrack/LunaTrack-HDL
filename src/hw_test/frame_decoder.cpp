@@ -149,6 +149,7 @@ FrameStats FrameDecoder::decode_frame(bool print_rows) {
         if (value < stats.min) stats.min = value;
         if (value > stats.max) stats.max = value;
         stats.sum += value;
+        stats.hash = (stats.hash ^ value) * FrameStats::FNV_PRIME;
 
         if (y == 0U) {
             this->row0[x] = value;

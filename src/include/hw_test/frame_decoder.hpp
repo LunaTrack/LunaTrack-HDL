@@ -30,6 +30,13 @@ struct FrameStats {
     // Largest difference between a pixel and the row 0 pixel in its column. A
     // pattern of identical rows keeps it within twice the codec error of 3.
     std::uint8_t max_row0_deviation = 0U;
+
+    // FNV-1a over the reconstructed pixels. A static input, such as the sensor
+    // test pattern, must give the same hash in every frame and every capture.
+    std::uint32_t hash = FNV_OFFSET_BASIS;
+
+    static constexpr std::uint32_t FNV_OFFSET_BASIS = 2166136261U;
+    static constexpr std::uint32_t FNV_PRIME = 16777619U;
 };
 
 // Software decoder for one camera stream of the shared codec

@@ -16,6 +16,7 @@ namespace ft::hw_test {
 //   d           dump registers 0x00..0xFF of the current page
 //   m VV        write the TCA9546A control byte (bit n enables channel n)
 //   c           run one FPGA capture and report its frames
+//   s [N]       run N captures (default 16) with a one-line summary each
 //   i [N]       print frame N (default 0) of the last capture as hex rows
 //   q           toggle the one-second heartbeat
 //   h           list the commands
