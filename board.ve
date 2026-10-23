@@ -3,7 +3,7 @@ SYSCLK 160
 
 HSECLK 12
 
-# Camera XCLK output. The runtime divider remains controlled by src/example.c.
+# Camera XCLK output. The runtime divider remains controlled by src/clock/xclk_controller.cpp.
 # Only dvp0_xclk is bonded to the package; the PCB clock buffer fans out to
 # the three camera XCLK inputs.
 PLL_CLKOUT4 dvp0_xclk
@@ -11,10 +11,9 @@ PLL_CLKOUT4 dvp0_xclk
 GPIO4_1 cambuf_int0:INPUT
 GPIO4_2 cambuf_int1:INPUT
 GPIO4_3 cambuf_int2:INPUT
-GPIO9_0 cam_frame_end0:INPUT
-GPIO9_1 cam_frame_end1:INPUT
-GPIO9_2 cam_frame_end2:INPUT
-GPIO9_3 cam_stabilized:OUTPUT
+GPIO4_4 capture_status:INPUT
+GPIO9_1 capture_ctrl:OUTPUT
+GPIO9_2 ahb_ovf:INPUT
 
 SPI1_SI_IO0    PIN_51
 SPI1_SO_IO1    PIN_52

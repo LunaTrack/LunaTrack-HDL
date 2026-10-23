@@ -1,8 +1,5 @@
 {
   "scripts": {
-    "test:protocol": "node tests/test_transport_protocol.js"
-  },
-  "dependencies": {
-    "sharp": "^0.34.5"
+    "test:protocol": "node tests/proto/test_transport_protocol.js && node tests/proto/test_control_v2.js"
   }
 }

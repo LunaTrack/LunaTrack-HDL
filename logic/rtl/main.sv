@@ -34,14 +34,13 @@ module MAIN(
     inout              dvp2_hsync,
     inout              dvp2_pclk,
     inout              dvp2_vsync,
-    input              cam_stabilized_out_data,
-    input              cam_stabilized_out_en,
+    input              capture_ctrl_out_data,
+    input              capture_ctrl_out_en,
     output tri0        cambuf_int0_in,
     output tri0        cambuf_int1_in,
     output tri0        cambuf_int2_in,
-    output tri0        cam_frame_end0_in,
-    output tri0        cam_frame_end1_in,
-    output tri0        cam_frame_end2_in,
+    output tri0        capture_status_in,
+    output tri0        ahb_ovf_in,
 
     input              sys_clock,
     input              resetn,
@@ -59,9 +58,9 @@ module MAIN(
 );
     ahb_master_if ahb();
 
-    assign ahb.hreadyout = slave_ahb_hreadyout;
-    assign ahb.hresp     = slave_ahb_hresp;
-    assign ahb.hrdata    = slave_ahb_hrdata;
+    assign ahb.hreadyout    = slave_ahb_hreadyout;
+    assign ahb.hresp        = slave_ahb_hresp;
+    assign ahb.hrdata       = slave_ahb_hrdata;
     assign slave_ahb_hsel   = ahb.hsel;
     assign slave_ahb_hready = ahb.hready;
     assign slave_ahb_htrans = ahb.htrans;
@@ -94,23 +93,70 @@ module MAIN(
 
     // Only DVP capture uses PCLK. The shared codec and DMA use SYSCLK.
     pixel_t pixels[3];
-    wire cam_stabilized = cam_stabilized_out_data & cam_stabilized_out_en;
-    DVP_CAPTURE capture0(.nRST(resetn), .frame_stabilized(cam_stabilized), .dvp(dvp0), .pixel(pixels[0]));
-    DVP_CAPTURE capture1(.nRST(resetn), .frame_stabilized(cam_stabilized), .dvp(dvp1), .pixel(pixels[1]));
-    DVP_CAPTURE capture2(.nRST(resetn), .frame_stabilized(cam_stabilized), .dvp(dvp2), .pixel(pixels[2]));
+
+    logic[2:0] dvp_active_vec;
+    logic dvp_capture_gate;
+    logic pipeline_nrst;
+
+    LIFECYCLE lifecycle(
+        .nrst(resetn),
+        .sysclk(sys_clock),
+        .capture_ctrl(capture_ctrl_out_data & capture_ctrl_out_en),
+        .dvp_active(dvp_active_vec),
+        .capture_gate(dvp_capture_gate),
+        .capture_status(capture_status_in),
+        .pipeline_nrst(pipeline_nrst)
+    );
+
+    logic dvp_active0, dvp_active1, dvp_active2;
+    assign dvp_active_vec = { dvp_active0, dvp_active1, dvp_active2 };
+
+    DVP_CAPTURE capture0(.nrst(resetn), .capture_gate(dvp_capture_gate), .dvp(dvp0), .pixel(pixels[0]), .active(dvp_active0));
+    DVP_CAPTURE capture1(.nrst(resetn), .capture_gate(dvp_capture_gate), .dvp(dvp1), .pixel(pixels[1]), .active(dvp_active1));
+    DVP_CAPTURE capture2(.nrst(resetn), .capture_gate(dvp_capture_gate), .dvp(dvp2), .pixel(pixels[2]), .active(dvp_active2));
 
     sdp8_port_if line_read();
     sdp8_port_if line_write();
     SDP8x1024 linebuf(.clk_r(sys_clock), .port_r(line_read), .clk_w(sys_clock), .port_w(line_write));
+    
     res_t residual;
-    packed16_t packed_word;
-    DPCM3_PIPELINE dpcm(.nrst(resetn), .clk(sys_clock), .pixel_in(pixels),
-        .mem_ro(line_read), .mem_wo(line_write), .res_out(residual));
-    ENTROPY3_PIPELINE entropy(.nrst(resetn), .clk(sys_clock), .residual(residual), .packed_out(packed_word));
 
-    logic [2:0] cambuf_ints, cam_frame_end_ints;
-    assign {cambuf_int2_in, cambuf_int1_in, cambuf_int0_in} = cambuf_ints;
-    assign {cam_frame_end2_in, cam_frame_end1_in, cam_frame_end0_in} = cam_frame_end_ints;
-    AHB_MEM16_PIPELINE ahb_ctrl(.nRST(resetn), .SYSCLK(sys_clock), .word_in(packed_word),
-        .ahb(ahb), .interrupts_out(cambuf_ints), .frame_end_out(cam_frame_end_ints));
+    DPCM3_PIPELINE dpcm(
+        .nrst(pipeline_nrst),
+        .clk(sys_clock), 
+        .pixel_in(pixels),
+        .mem_ro(line_read), .mem_wo(line_write), 
+        .res_out(residual)
+    );
+    
+    packed16_t packed16;
+
+    ENTROPY3_PIPELINE entropy(
+        .nrst(pipeline_nrst), 
+        .clk(sys_clock), 
+        .residual(residual), 
+        .packed_out(packed16)
+    );
+
+    packed32_t packed32;
+
+    PACKER16_32 packer16_32(
+        .nrst(pipeline_nrst),
+        .clk(sys_clock),
+        .in16(packed16),
+        .out32(packed32)
+    );
+
+    logic[2:0] cambuf_ints;
+    
+    assign { cambuf_int2_in, cambuf_int1_in, cambuf_int0_in } = cambuf_ints;
+
+    AHB_PIPELINE ahb_pipeline(
+        .nrst(pipeline_nrst),
+        .clk(sys_clock),
+        .data32(packed32),
+        .ahb(ahb),
+        .interrupts_out(cambuf_ints),
+        .overflow_out(ahb_ovf_in)
+    );
 endmodule
