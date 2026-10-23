@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "assertions/assertion_handler.hpp"
+#include "hw_test/gc0308.hpp"
 #include "transport/transport_types.hpp"
 
 namespace ft::hw_test {
@@ -25,6 +26,19 @@ constexpr std::uint32_t XCLK_MHZ = 20U;
 constexpr std::uint8_t GPIO3_C5_READY = 0x01U;
 
 constexpr std::uint32_t HEARTBEAT_MS = 1000U;
+constexpr std::uint32_t CONSOLE_POLL_MS = 10U;
+
+// SCCB runs at 100 kHz for bring-up; the GC0308 allows 400 kHz.
+constexpr std::uint32_t SCCB_HZ = 100000U;
+
+// TCA9546A with A0..A2 open (100 kOhm pull-downs). Control bit n enables channel n,
+// and channel n serves DVPn. Only DVP2 (FPC1) has a camera for now.
+constexpr std::uint8_t MUX_ADDRESS = 0x70U;
+constexpr std::uint8_t MUX_CHANNELS = 3U;
+constexpr std::uint8_t CAMERA_CHANNEL = 2U;
+
+// The GC0308 logic runs from XCLK, so give it time after XCLK starts before SCCB.
+constexpr std::uint32_t CAMERA_CLOCK_SETTLE_MS = 20U;
 
 // Reset-cause flags in SYS->RST_CNTL, printed by report_reset_cause().
 struct ResetFlag {
@@ -62,7 +76,12 @@ void HwTest::run() {
 
     // XclkController::configure() moved SYSCLK through HSI and back; confirm it returned.
     std::printf("SYSCLK after XCLK setup: %u Hz\n", (unsigned) SYS_GetSysClkFreq());
-    std::printf("capture_ctrl held LOW. Expect every status line at 0 and no changes.\n\n");
+
+    this->run_camera_stage();
+
+    std::printf("capture_ctrl held LOW. Expect every status line at 0 and no changes.\n");
+    this->console.print_help();
+    std::printf("\n");
 
     BoardSignals  previous = this->read_signals();
     std::uint32_t uptime_s = 0U;
@@ -74,11 +93,77 @@ void HwTest::run() {
 
         previous = signals;
 
-        this->report_signals(uptime_s, signals);
+        if (this->console.heartbeat_enabled()) this->report_signals(uptime_s, signals);
 
-        UTIL_IdleMs(HEARTBEAT_MS);
+        // Poll the console through the heartbeat interval so typed commands run promptly.
+        for (std::uint32_t elapsed_ms = 0U; elapsed_ms < HEARTBEAT_MS; elapsed_ms += CONSOLE_POLL_MS) {
+            this->console.poll();
+            UTIL_IdleMs(CONSOLE_POLL_MS);
+        }
+
         uptime_s++;
     }
+}
+
+void HwTest::run_camera_stage() {
+    std::printf("\n===== stage 2: SCCB and GC0308 on DVP%u =====\n", (unsigned) CAMERA_CHANNEL);
+
+    // DVP0 PCLK is on package pin 77, which is JTDI until released. SWD uses only
+    // JTMS and JTCK, so releasing JTDI keeps the debugger working.
+    SYS_DisableJTDI();
+    std::printf("JTDI (pin 77, DVP0 PCLK) released to user IO, SWJ_CNTL=0x%02x\n", (unsigned) SYS->SWJ_CNTL);
+
+    UTIL_IdleMs(CAMERA_CLOCK_SETTLE_MS);
+    this->sccb.init(SCCB_HZ);
+
+    // Mux: all channels off must ACK and read back as 0.
+    std::uint8_t     control = 0xFFU;
+    const SccbStatus off_status = this->sccb.write_byte(MUX_ADDRESS, 0x00U);
+    const SccbStatus off_read = this->sccb.read_byte(MUX_ADDRESS, control);
+
+    std::printf("mux 0x%02X: write %s, read %s, control=0x%02X (expect 0x00)\n",
+                (unsigned) MUX_ADDRESS,
+                to_string(off_status),
+                to_string(off_read),
+                (unsigned) control);
+
+    if (off_status != SccbStatus::OK) {
+        std::printf("mux not responding; skipping the camera stage\n");
+        return;
+    }
+
+    Gc0308 camera(this->sccb);
+
+    // Probe every channel. Channels without a camera must NACK at the GC0308 address.
+    for (std::uint8_t channel = 0U; channel < MUX_CHANNELS; channel++) {
+        this->sccb.write_byte(MUX_ADDRESS, (std::uint8_t) (1U << channel));
+
+        std::uint8_t     id = 0U;
+        const SccbStatus status = camera.read_chip_id(id);
+
+        if (status == SccbStatus::OK) {
+            std::printf("ch%u: GC0308 ID 0x%02X (%s)\n                        ",
+                        (unsigned) channel,
+                        (unsigned) id,
+                        id == Gc0308::CHIP_ID ? "match" : "MISMATCH");
+        } else {
+            std::printf("ch%u: no camera (%s)\n", (unsigned) channel, to_string(status));
+        }
+    }
+
+    this->sccb.write_byte(MUX_ADDRESS, (std::uint8_t) (1U << CAMERA_CHANNEL));
+
+    std::printf("configuring GC0308 on ch%u\n", (unsigned) CAMERA_CHANNEL);
+
+    if (!camera.configure()) {
+        std::printf("GC0308 configuration FAILED\n");
+        return;
+    }
+
+    camera.report(XCLK_MHZ * 1000000U);
+
+    // Leave the mux on the camera channel so later stages can adjust the sensor.
+    std::printf("GC0308 configured; mux left on ch%u\n\n", (unsigned) CAMERA_CHANNEL);
 }
 
 void HwTest::configure_gpio() {

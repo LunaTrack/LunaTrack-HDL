@@ -3,6 +3,8 @@
 #include <cstdint>
 
 #include "clock/xclk_controller.hpp"
+#include "hw_test/sccb_bus.hpp"
+#include "hw_test/sccb_console.hpp"
 
 namespace ft::hw_test {
 
@@ -23,9 +25,10 @@ struct BoardSignals {
     }
 };
 
-// Stage 1 board bring-up: the AG32 alone with the production bitstream loaded.
-// Reports the reset cause and clock tree on UART0, configures the camera XCLK,
-// holds capture stopped and prints a one-second heartbeat of the FPGA status lines.
+// Board bring-up with the production bitstream loaded. Stage 1 reports the reset
+// cause and clock tree on UART0 and configures the camera XCLK. Stage 2 brings up
+// SCCB and the GC0308 on DVP2. Capture stays stopped, and a one-second heartbeat
+// of the FPGA status lines follows.
 class HwTest {
 public:
     // Never returns: the heartbeat loop runs until reset.
@@ -36,6 +39,10 @@ private:
     // capture_ctrl LOW, so the FPGA pipeline stays stopped for the whole test.
     void configure_gpio();
 
+    // Stage 2: releases JTDI, checks the TCA9546A mux, probes each mux channel for a
+    // GC0308 and configures the one on DVP2 with register read-back.
+    void run_camera_stage();
+
     void report_reset_cause();
     void report_clocks();
     void report_signals(std::uint32_t uptime_s, const BoardSignals& signals);
@@ -43,6 +50,8 @@ private:
     BoardSignals read_signals() const;
 
     clock::XclkController xclk_controller {};
+    SccbBus               sccb {};
+    SccbConsole           console { this->sccb };
 
     // Number of heartbeat samples whose signals differed from the previous sample.
     // With capture stopped every status line must stay constant, so this stays 0.

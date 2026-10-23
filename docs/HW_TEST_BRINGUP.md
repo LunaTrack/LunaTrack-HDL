@@ -30,7 +30,7 @@ Taken from the KiCad netlist exported from `eda/main_pcb.kicad_sch`.
 | `PWM_F` / `PWM_E0` / `PWM_E1` | 16 / 17 / 18 | MT9284 EN and BSS138 gate, 47 kΩ to GND | Must stay below 0.3 V |
 | I2C0 SCL / SDA | 30 / 34 | TCA9546A, 4.7 kΩ to +3V3 | Mux address 0x70 with JP4..JP6 open |
 | XCLK | 88 | U15 buffer, TP13, then R35 / R33 / R32 (22 Ω) to DVP0 / DVP1 / DVP2 | |
-| PCLK0 / PCLK1 / PCLK2 | 77 / 66 / 1 | TP21 / TP22 / no test point | |
+| PCLK0 / PCLK1 / PCLK2 | 77 / 66 / 1 | TP21 / TP22 / TP24 | |
 
 Mux channels 0, 1 and 2 serve DVP0, DVP1 and DVP2 (FPC1). Downstream SCCB pull-ups
 are 4.7 kΩ to +2V8. The +2V8 regulator is U20 (ME6206A28); U19 is the TCA9546A.
@@ -176,24 +176,76 @@ capture_ctrl held LOW. Expect every status line at 0 and no changes.
 | 8 XCLK frequency | Pass | S3 counter through 270 Ω: TP13 19.999643, R35 19.999641, R33 19.999641, R32 19.999638 MHz; self-test 10.000066 MHz (+6.6 ppm gate error), so XCLK is about −24 ppm, within crystal tolerance |
 | 9 Current | | |
 
-## Stage 2 — Cameras, one at a time, IR off
+## Stage 2 — GC0308 on DVP2, IR off
 
-Not implemented in the firmware yet. The plan:
+Only the DVP2 camera (FPC1, mux channel 2) is available, so stage 2 runs on DVP2.
+DVP2 has no IR LED connector. Its RESET and PWDN pins are strapped on the board
+(RESET through R42/C50 to +2V8, PWDN through R46 to GND), so the firmware does not
+control them.
 
-1. With power off, plug in DVP0 only and check +2V8 and the input current.
-2. SCCB at 100 kHz: the mux ACKs at 0x70, a written control byte reads back, mux
-   channel 0 reaches a GC0308 at 0x21 whose register 0x00 reads 0x9B (to be
-   confirmed against the module datasheet), and unpopulated channels NACK.
-3. Repeat for DVP1 on channel 1 and DVP2 on channel 2, confirming that each channel
-   reaches the camera on the matching DVP pins.
-4. Configure each GC0308 for what `logic/rtl/dvp.sv` expects: Y only, one byte per
-   PCLK sampled on the rising edge, VSYNC high during vertical blanking, HREF high
-   during active pixels, at least 224 pixels per row and 224 rows, and PCLK at most
-   14 MHz. Read the clock and timing registers back and print the derived PCLK and
-   frame rate.
-5. PCLK on TP21 and TP22: about 1.4 V DC, and the S3 counter matches the
-   register-derived PCLK. PCLK2 has no test point and is checked in stage 3 from
-   capture timing.
-6. Run all three cameras together and record the +2V8 current and U20 temperature.
+The `hw-test` firmware runs stage 2 after the stage 1 clock report:
 
-Stage 2 does not request capture; capture starts in stage 3.
+1. Releases JTDI (pin 77) to user IO for DVP0 PCLK. SWD keeps working because it
+   uses only JTMS and JTCK.
+2. Starts I2C0 at 100 kHz and checks the TCA9546A at 0x70: writing 0x00 must ACK
+   and read back 0x00.
+3. Selects mux channels 0, 1 and 2 in turn and reads the GC0308 ID (P0:0x00) at
+   0x21. Channels 0 and 1 have no camera and must report NACK; channel 2 must read
+   0x9B.
+4. On channel 2: soft reset (0xFE = 0xF0), the esp32-camera default table
+   (`src/include/hw_test/gc0308_default_regs.hpp`, 239 writes), then the settings
+   `logic/rtl/dvp.sv` needs, each read back immediately and again after 300 ms:
+   - 0x24 = 0xB1: only Y, one byte per pixel.
+   - 0x25 = 0x0F: data, PCLK, HSYNC and VSYNC outputs enabled.
+   - 0x26 = 0x33: VSYNC and HSYNC high valid, PCLK running around the syncs and in
+     blanking. dvp.sv resets its counters and arms capture on PCLK edges during
+     VSYNC. esp32-camera and Linux use 0x03, which stops PCLK around the syncs; that
+     measured 2.8 MHz average at TP24.
+   - 0x28 = 0x00: no clock division (as in Linux). PCLK measured a steady 10 MHz
+     at TP24, one PCLK per two MCLK cycles; 0x11 gave 5 MHz.
+   - 0x1F = 0x03: PCLK pad drive 10 mA, data and sync 4 mA. With the table's 0x00
+     (PCLK 2 mA) the S3 counter read a wandering 1.7 to 2.8 MHz and TP24 averaged
+     1.3 to 1.5 V; with 0x03 it reads 10 MHz and a steady 1.44 V. Raising the data
+     and sync drive as well (0x17) made PCLK miscount again (3.9 to 7 MHz), so
+     their edges couple into PCLK.
+   - P1:0x53 = 0x03: PCLK not gated while subsampling (bit 7 clear).
+   - Output size as the mainline Linux driver does it: the sensor window stays
+     648x488, the subsampler halves it (P1:0x54 = 0x22, P1:0x55 = 0x03,
+     P1:0x56..0x59 = 0) and the crop window (0x46 = 0x80, y0 8, x0 48, 224x224)
+     cuts the centre of the 320x240 result.
+   - Page switches change only bit 0 of 0xFE (Linux regmap `selector_mask` 0x01).
+     Writing the window registers 0x05..0x0C and raw 0xFE values 0x00/0x01 was tried
+     first: the window registers kept their defaults and P1:0x54 reverted.
+5. Prints the format, sync, clock, subsample and crop registers and the frame
+   timing they imply. The datasheet does not say how a row-time unit maps to PCLK
+   in Y-only mode, so the printed frame rate is an estimate; stage 3 measures it.
+6. Leaves a UART0 console running (`r RR`, `w RR VV`, `p VV`, `d`, `m VV`, `q`,
+   `h`; hex arguments) for trying register values while the S3 counter watches
+   PCLK2 at TP24.
+
+Pass criteria:
+
+| Step | Pass | Result |
+|---|---|---|
+| Mux | write OK, read OK, control 0x00 | |
+| ch0, ch1 | no camera (NACK) | |
+| ch2 | GC0308 ID 0x9B (match) | |
+| Default table | only a few registers differ on read-back (status or self-clearing registers); note which | |
+| Settings | 0 differ on both pages, immediately and after 300 ms | |
+| Report | 0x24=0xB1, 0x25=0x0F, 0x26=0x33, 0x28=0x00, sensor window 648x488, P1:0x54=0x22, crop on at x 48 y 8, 224x224 | |
+| PCLK2 at TP24 | steady 10 MHz on the S3 counter, about 1.44 V DC | Pass (console test 2026-10-23) |
+| +2V8 and current | +2V8 at 2.8 V with the camera running; note the input current increase | |
+
+The S3 counter is a pessimistic receiver for the 2.8 V camera signals: its input
+high threshold is about 2.5 V. The AG32 guarantees VIH at 1.5 V (reference manual,
+electrical characteristics), so the FPGA inputs have far more margin. The
+0x17 result (PCLK miscounting once data and sync drive rose) may still be real
+coupling on the camera flex, so stage 3 checks the capture path with the sensor test
+pattern (P0:0x2E) for row length and pixel errors.
+
+The row length (224 bytes per HREF if only-Y really gives one byte per PCLK) and
+the frame rate are checked in stage 3 from capture timing.
+
+Stage 3 note: `logic/rtl/lifecycle.sv` raises `capture_status` only when all three
+DVP inputs are active (`&dvp_active`), so with only DVP2 connected a capture
+request is never acknowledged. Stage 3 has to account for that.
