@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "hw_test/capture_test.hpp"
+#include "hw_test/link_test.hpp"
 #include "hw_test/sccb_bus.hpp"
 
 namespace ft::hw_test {
@@ -18,11 +19,16 @@ namespace ft::hw_test {
 //   c           run one FPGA capture and report its frames
 //   s [N]       run N captures (default 16) with a one-line summary each
 //   i [N]       print frame N (default 0) of the last capture as hex rows
+//   t [N]       send N synthetic records to the C5 (default 1000)
+//   a           turn the automatic record bursts to the C5 on or off (on at boot)
+//   o VV [N]    close each record with opcode VV and N zero bytes (address and
+//               dummy clocks); `o 7 2` is the production WR_DONE and the default
+//   y           print the C5 READY level and the control link counters
 //   q           toggle the one-second heartbeat
 //   h           list the commands
 class Console {
 public:
-    Console(SccbBus& bus, CaptureTest& capture) : bus(bus), capture(capture) {}
+    Console(SccbBus& bus, CaptureTest& capture, LinkTest& link) : bus(bus), capture(capture), link(link) {}
 
     // Reads any pending UART0 bytes and runs a command on each completed line.
     // Never blocks, except while a command runs.
@@ -39,6 +45,7 @@ private:
 
     SccbBus&     bus;
     CaptureTest& capture;
+    LinkTest&    link;
 
     char        line[32] = {};
     std::size_t length = 0U;

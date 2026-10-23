@@ -378,3 +378,107 @@ Pass criteria:
 | Pattern soak | 32 of 32 captures clean, 0 differ | Pass: 0 differ |
 | Live soak | 32 of 32 captures clean | Pass |
 | Content | no CORRUPT, no ahb_ovf; note bits per pixel and escapes per scene | Pass: no CORRUPT, no ahb_ovf |
+
+## Stage 5 — AG32 to C5 link
+
+Stage 5 checks the three AG32-to-C5 connections with the production AG32
+transport code: UART1 control, the READY line and SPI1 QIO records. The C5 runs
+the `feature/hw-test` firmware of the `facial_v2_c5` repository (ESP-IDF 6.0).
+
+Only one log can be watched at a time: the AG32 console needs the debugger
+connector and the C5 log needs USB, and both supply the board. So the AG32 runs
+the link test by itself and the C5 log judges every part of it. Flash the AG32
+with the debugger, then unplug it and run the board from the C5's USB.
+
+AG32 side (`src/hw_test/link_test.cpp`): hw-test initializes the production
+`TransportService` after stage 2. The service stays STOPPED, so it never raises
+`capture_ctrl`; its control channel answers the C5's HELLO and STATUS requests.
+The main loop polls without sleeping, because the UART1 RX FIFO holds only 16
+bytes (about 170 us at 921600 baud). While READY is high, the AG32 sends bursts
+of 1000 records on stream 2, each burst a new epoch, with 50 ms between bursts.
+Each record goes through the record sender's backend calls: CRC0 by DMA,
+WAIT_READY, WRDMA (command 0xA3, one quad address byte, the 18-byte header in
+five quad phases, the payload by DMA) and WR_DONE (0x07). Payload byte i is
+i + sequence. The CRC0 result goes on the wire, as in production, and is also
+compared with a software CRC-32 on the AG32. Console commands, when the debugger
+is connected: `a` turns the bursts off and on (turn them off for stages 3 and
+4), `t [N]` (hex, default 1000) sends one burst with a full report (records per
+second, Mbps including the test's own payload fill and CRC, average time per
+stage), and `y` prints READY and the control channel's error counters. `c`,
+`s` and `i` do not poll the control channel, so the C5 counts a few control
+timeouts while they run.
+
+C5 side (`facial_v2_c5/main/`): SPI2 half-duplex QIO slave in segment mode on
+the IO_MUX pins (IO0..IO3 GPIO7, 2, 5, 4; SCK GPIO6; CSN GPIO10), eight 1,440-byte
+DMA buffers, READY (GPIO8) high while at least two are posted. Each record is
+checked for length 1,418, header fields, sequence continuity, the payload
+pattern and, last, the CRC-32. A CRC failure on a record whose header and
+payload are intact therefore points at the AG32's CRC0. The first two records
+and the first failures are dumped in hex. UART1 (RX GPIO23, TX GPIO24) sends
+HELLO and STATUS alternately every 500 ms. Every 10 s the C5 holds READY low for
+one second and counts the records that still arrive: the AG32 checks READY
+before each record, so at most the one already started may arrive. A report
+line every second gives records per second, Mbps, every error counter, the
+READY hold results and the control counters. During a hold the AG32's burst
+stops with a READY timeout (100 ms) and the next burst starts a new epoch.
+
+Findings so far (2026-10-23):
+
+- UART1 control works both ways: HELLO and STATUS ACKs, round trip about 1 ms.
+- READY works both ways: the AG32 reads it, and during a READY hold CS activity
+  drops from about 1,070 to 1 edge per second (the C5 counts CS falling edges
+  with a GPIO interrupt on GPIO10).
+- CRC0 matches the software CRC-32 (0 mismatches), but takes 1,354 us per record
+  with byte-wide DMA. That caps the link near 7 Mbps against the 40 Mbps target
+  and needs its own fix. WRDMA takes 173 us (142 us of quad data at 20 MHz).
+- Dummy clocks. The C5 slave latched command 0xA3 and address 0 but counted
+  11,312 data bits, 1,414 bytes: the ESP32 slave half-duplex protocol puts 8
+  dummy clocks after the address (ESP-IDF's master uses 8 in every line mode on
+  the C5), and the production WRDMA had none, so 4 header bytes were lost. The
+  production backend now sends the address and 4 dummy quad bytes.
+- No record completed, because the C5 raised `cmd_err` on the bare WR_DONE
+  opcode: its driver completes a receive buffer only on WR_DONE (CMD7). The RX
+  FIFO overflow flag that came with it was a consequence: the unclosed buffer
+  filled up with the next record. The C5 prints the slave's last command, address,
+  data bit count and error flags (cleared after each print) whenever CS toggles
+  without a record. The AG32 console command `o VV [N]` closes records with
+  opcode VV and N zero bytes. `o 7 2`, the opcode then the address byte and 8
+  dummy clocks on one line, completed records, and the production WR_DONE now
+  sends exactly that (`o 7 0` reproduces the failure). `o 7 1`, `o A7 5` and
+  `o A7 1` work as well, so the slave needs clocks after the opcode rather than a
+  particular address and dummy pattern; production keeps the ESP-IDF form.
+- With both fixes the first records arrived intact: header fields in order, the
+  payload pattern from byte 0, and the CRC0 value correct, so the QIO byte and
+  nibble order and the payload DMA are right.
+- Records were lost only right after a C5 reset (1 of 10, or a gap of 4 in 1,000),
+  never in later bursts. The C5 prints its first two records on the 115200 baud
+  console, which blocks the receiver task for about 20 ms, and READY was updated
+  only by that task: it stayed high while all 8 buffers filled, and the next
+  records found no buffer. READY now follows the driver's receive callback in the
+  SPI interrupt, which drops it as soon as fewer than two buffers remain. The
+  production C5 firmware needs the same structure.
+
+If records then complete, the dumps tell the rest: `magic found at byte N` means
+N extra bytes in front, and a correct header with `bad pattern` at byte 0 to 3
+points to byte or nibble order on the QIO lines.
+
+Procedure:
+
+1. Flash the AG32 hw-test with the debugger, then unplug the debugger.
+2. Flash the C5 over USB (`idf.py -p <port> flash monitor` in `facial_v2_c5`)
+   and keep the monitor open. Expect the CRC-32 self-test `0xCBF43926` and
+   `SPI2 slave HD QIO ready`. The AG32 starts its bursts as soon as READY rises.
+3. Read the first two record dumps for the framing, then let it run for a
+   minute or more.
+
+Pass criteria (all from the C5 log):
+
+| Step | Pass | Result |
+|---|---|---|
+| C5 boot | CRC-32 self-test 0xCBF43926, SPI and UART started | Pass (2026-10-23) |
+| Control | HELLO and STATUS ACKs, control timeouts and bad frames stay 0 | Pass: round trip about 1 to 2 ms, 0 bad frames. The one timeout per READY hold is the AG32 waiting out its 100 ms READY timeout without polling the control channel |
+| Framing | first records 1,418 bytes, header and pattern correct | Pass after the WRDMA dummy clocks and the WR_DONE address and dummy clocks |
+| Records | `len`, `hdr`, `seq`, `pat` stay 0 over 100,000 or more records | 0 errors over 18,570 records in bursts, plus single runs of 1,000 and 3,640 all received; 100,000 not reached yet |
+| CRC0 | `crc` stays 0 | Pass: 0 CRC errors, CRC0 matches the software CRC-32 |
+| READY | every READY hold ok (at most one record while held) | Pass: 0 records while held, CS down to 2 edges per second |
+| Throughput | note records/s and Mbps; the transport target is 40 Mbps sustained | Fail: about 530 records/s, 6 Mbps. Per record: CRC0 1,354 us (byte-wide DMA), test payload fill 247 us, WRDMA 173 us, WR_DONE 11 us |

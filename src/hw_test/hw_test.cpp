@@ -8,6 +8,7 @@
 
 #include "assertions/assertion_handler.hpp"
 #include "hw_test/gc0308.hpp"
+#include "transport/internal/transport_backend.hpp"
 #include "transport/transport_types.hpp"
 
 namespace ft::hw_test {
@@ -26,8 +27,7 @@ constexpr std::uint32_t XCLK_MHZ = 24U;
 // C5 READY is GPIO3 bit 0 (package pin 44), an input to the AG32.
 constexpr std::uint8_t GPIO3_C5_READY = 0x01U;
 
-constexpr std::uint32_t HEARTBEAT_MS = 1000U;
-constexpr std::uint32_t CONSOLE_POLL_MS = 10U;
+constexpr std::uint32_t HEARTBEAT_US = 1000000U;
 
 // SCCB runs at 100 kHz for bring-up; the GC0308 allows 400 kHz.
 constexpr std::uint32_t SCCB_HZ = 100000U;
@@ -82,15 +82,31 @@ void HwTest::run() {
 
     this->run_camera_stage();
 
-    std::printf("===== stage 3: FPGA capture of DVP%u =====\n", (unsigned) CAMERA_STREAM);
+    std::printf("===== stages 3 and 4: FPGA capture of DVP%u =====\n", (unsigned) CAMERA_STREAM);
     std::printf("capture_ctrl held LOW until 'c' or 's'. Expect every status line at 0 and no changes.\n");
+
+    // Stage 5 takes over the GPIO lines with the same directions configure_gpio() set.
+    this->link.start();
+
     this->console.print_help();
     std::printf("\n");
 
+    const transport::internal::TransportBackend& clock = transport::internal::sdk_transport_backend();
+
     BoardSignals  previous = this->read_signals();
     std::uint32_t uptime_s = 0U;
+    std::uint32_t next_heartbeat_us = clock.now_us();
 
+    // Poll continuously: the control channel must drain the 16-byte UART1 FIFO
+    // within about 170 us. Commands that run for a while (captures) pause it.
     while (true) {
+        this->link.poll();
+        this->console.poll();
+
+        if ((std::int32_t) (clock.now_us() - next_heartbeat_us) < 0) continue;
+
+        next_heartbeat_us += HEARTBEAT_US;
+
         const BoardSignals signals = this->read_signals();
 
         if (signals != previous) this->signal_changes++;
@@ -98,12 +114,6 @@ void HwTest::run() {
         previous = signals;
 
         if (this->console.heartbeat_enabled()) this->report_signals(uptime_s, signals);
-
-        // Poll the console through the heartbeat interval so typed commands run promptly.
-        for (std::uint32_t elapsed_ms = 0U; elapsed_ms < HEARTBEAT_MS; elapsed_ms += CONSOLE_POLL_MS) {
-            this->console.poll();
-            UTIL_IdleMs(CONSOLE_POLL_MS);
-        }
 
         uptime_s++;
     }

@@ -5,6 +5,7 @@
 #include "clock/xclk_controller.hpp"
 #include "hw_test/capture_test.hpp"
 #include "hw_test/console.hpp"
+#include "hw_test/link_test.hpp"
 #include "hw_test/sccb_bus.hpp"
 
 namespace ft::hw_test {
@@ -57,7 +58,8 @@ private:
     clock::XclkController xclk_controller {};
     SccbBus               sccb {};
     CaptureTest           capture { CAMERA_STREAM };
-    Console               console { this->sccb, this->capture };
+    LinkTest              link {};
+    Console               console { this->sccb, this->capture, this->link };
 
     // Number of heartbeat samples whose signals differed from the previous sample.
     // With capture stopped every status line must stay constant, so this stays 0.
