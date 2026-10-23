@@ -1,0 +1,197 @@
+# Board Bring-up with the hw-test Firmware
+
+This is the staged bring-up of the assembled main PCB with every chip connected:
+AG32 to C5 (QIO, UART1, READY, SWD, AG32 reset) and AG32 to the three GC0308
+cameras (DVP, SCCB through the TCA9546A, buffered XCLK). Each stage adds one new
+link and must pass before the next one starts. Record the results in the table at
+the end of each stage.
+
+The test firmware is built by `[env:hw-test]` from `src/hw_test/`. It links only
+the services it exercises; `src/main.cpp` stays the production entry point.
+
+Available instruments: a multimeter (V, Ω, A, continuity) and a spare ESP32-S3
+used as a frequency counter (`tools/s3_freq_counter/`, created when stage 1
+reaches the clock measurements). There is no oscilloscope, so frequencies come
+from the S3 counter and from register read-back, and a clock that toggles at
+50 % duty reads about half its supply on the DC voltage range.
+
+## Board facts used by the tests
+
+Taken from the KiCad netlist exported from `eda/main_pcb.kicad_sch`.
+
+| Net | AG32 package pin | Other end | Rule during bring-up |
+|---|---|---|---|
+| SWDIO / SWCLK | 72 / 76 | C5 GPIO0 / GPIO1, J1 | C5 keeps both high-impedance |
+| `AG32_nRST` | 14 | C5 GPIO9, SW4, J1 pin 9 | C5 keeps GPIO9 high-impedance |
+| QIO IO0..IO3, SCK, CSN | 51..54, 55, 56 (AG32 outputs) | C5 GPIO7, 2, 5, 4, 6, 10 through 33 Ω / 22 Ω | C5 pins stay inputs |
+| UART1 TX / RX | 40 / 42 | C5 GPIO23 / GPIO24 | |
+| READY | 44 (input) | C5 GPIO8 | |
+| UART0 TX / RX (console) | 68 / 69 | J1 pin 4 / pin 6 | 115200 8-N-1 |
+| `PWM_F` / `PWM_E0` / `PWM_E1` | 16 / 17 / 18 | MT9284 EN and BSS138 gate, 47 kΩ to GND | Must stay below 0.3 V |
+| I2C0 SCL / SDA | 30 / 34 | TCA9546A, 4.7 kΩ to +3V3 | Mux address 0x70 with JP4..JP6 open |
+| XCLK | 88 | U15 buffer, TP13, then R35 / R33 / R32 (22 Ω) to DVP0 / DVP1 / DVP2 | |
+| PCLK0 / PCLK1 / PCLK2 | 77 / 66 / 1 | TP21 / TP22 / no test point | |
+
+Mux channels 0, 1 and 2 serve DVP0, DVP1 and DVP2 (FPC1). Downstream SCCB pull-ups
+are 4.7 kΩ to +2V8. The +2V8 regulator is U20 (ME6206A28); U19 is the TCA9546A.
+`hardware/FIRST_POWER_UP.md` still calls the regulator U19.
+
+The face IR string (six XL-3216HIRC-850 LEDs, U7..U13, driven by U23) is soldered
+on the main PCB, so it is connected whenever the board is powered. The eye IR LED
+supplies run through the camera connectors `DVP0_CONN1` and `DVP1_CONN1`, so
+plugging an eye camera also connects its IR LED. Do not plug in any camera until
+stage 1 step 4 has passed, and check the face string with a phone camera (see
+step 4) every time a new bitstream is flashed. Never look directly at the LEDs.
+
+## Findings during bring-up
+
+- The AG32 on this PCB was moved from the earlier breakout board. SWD worked on the
+  breakout (probe 3V3 powering it, probe RST probably unwired). On this PCB the probe
+  fails with `Error connecting DP: cannot read IDR` at 10 to 10000 kHz, with
+  connect-under-reset on or off, with J1 pin 9 (RST) disconnected, with the C5 held
+  in reset and with BOOT0 high. The probe's own SWCLK idles at about 0.6 V on a DC
+  meter, so that reading is not a board fault.
+- Root cause of the SWD failure: the AG32 pin 76 (SWCLK) lead was not soldered to
+  its pad after the chip was moved. A trace-to-pin continuity check passed because
+  the meter probe pressed the lead onto the pad. Reflowing pin 76 fixed SWD on
+  2026-10-23. To check a joint without that trap, use the internal pulls: with the
+  probe unplugged and the C5 in reset, 100 kΩ from TP14 to 3.3 V reads about 1 V
+  when the AG32 pull-down is connected and 3.3 V when the lead is open (likewise
+  100 kΩ from TP15 to GND reads about 2.3 V on a good SWDIO joint).
+- With JP1 (BOOT0) closed and JP2 (BOOT1) open the old program stops printing, so
+  the ROM boot path is active, but the ROM UART bootloader does not answer the
+  serial loader (`I......` then "Failed to init device"). The probe's UART passes a
+  TXD-RXD loopback and J1 pin 6 idles at 3.3 V. The ROM uses 8E1; whether the
+  probe's CDC port honours even parity is unverified, so `tools/s3-dbg-tool` provides
+  a parity-correct USB-UART bridge.
+- Root cause of the silent bootloader: BOOT1 (package pin 37, JP2) read HIGH with
+  JP2 open. Pin 37 is also a user IO with an internal pull-up (30 to 50 kΩ), which
+  overrides the 47 kΩ pull-down R16, so BOOT0 = 1 selected a non-UART boot mode.
+  Holding JP2 pin 1 to GND through 1 kΩ made the ROM answer at 460800 8E1 through
+  the S3 bridge (device 0x40200001, booter version 0x20). Fix: replace R16 with
+  4.7 kΩ (worst case 0.45 V against a 30 kΩ pull-up; 10 kΩ gives 0.83 V, too close
+  to the logic-low limit).
+- `upload_speed` is SWD kHz for `cmsis-dap-openocd` but the baud rate for `serial`.
+  An env-level value overrides the shared one, so a SWD speed left in `[env:hw-test]`
+  breaks serial upload with "Invalid baud rate".
+- Pins 77 (JTDI, DVP0 PCLK), 89 (JTDO) and 90 (NJTRST) are dedicated JTAG pins
+  until `SYS->SWJ_CNTL` releases them (reference manual §1.5). DVP0 PCLK is on JTDI,
+  so the firmware must set the JTDI bit before capture, or the FPGA may never see
+  PCLK0. SWD itself uses only pins 72 (JTMS/SWDIO) and 76 (JTCK/SWCLK).
+
+## Stage 0 — Electrical check, nothing plugged in
+
+1. With power off, measure resistance to GND on VBUS_RAW, +3V3, VDD_AG32 and +2V8.
+   None may read as a short.
+2. Power through a current-limited supply. Record the input current with the C5
+   running its hello world and the AG32 idle.
+3. Confirm the C5 hello world does not configure any pin from the table above as an
+   output. Check the ESP32-C5 datasheet for which of GPIO2, GPIO7, GPIO8, GPIO9 and
+   GPIO23..GPIO25 are boot strapping pins; stage 1 step 5 tests them under load.
+
+## Stage 1 — AG32 alone with the production bitstream
+
+Cameras and LED connectors stay unplugged.
+
+### Flash
+
+The production bitstream is `logic/board.bin` (SHA-256
+`ee49ede8…c136f1e0`, provenance in `logic/board.bin.source.json`). Flash the logic
+first, then the MCU program. Do not use `batch_upload`: the batch image includes
+option bytes and erases the whole flash.
+
+```bash
+pio run -e hw-test -t logic
+```
+
+```bash
+pio run -e hw-test -t upload
+```
+
+SWD works since the pin 76 reflow. The fallback is the ROM UART bootloader through
+the S3 bridge (`tools/s3-dbg-tool`): set `upload_protocol = serial`, close JP1 (BOOT0 high), hold BOOT1 low (JP2 pin 1 to GND through 1 kΩ
+until R16 is replaced), press SW4, and pass the bridge's COM port with
+`--upload-port`. Both targets verified at 460800 8E1 on 2026-10-23. Open JP1 and
+press SW4 afterwards to run the program.
+
+If the `logic` step prints "Generating LOGIC netlist" or "Compiling LOGIC netlist",
+stop it: it is regenerating the bitstream instead of flashing the promoted one.
+
+### Expected console output (UART0, 115200)
+
+```
+===== facial_v2 hw-test: stage 1 (AG32 + production bitstream) =====
+Reset cause (RST_CNTL 0x........): POR
+HSE: 12000000 Hz, PLL: 160000000 Hz, SYSCLK: 160000000 Hz, PCLK: ...
+===== XCLK Frequency Set =====
+    ...
+    Actual XCLK: 20.000MHz
+SYSCLK after XCLK setup: 160000000 Hz
+capture_ctrl held LOW. Expect every status line at 0 and no changes.
+[    0s] capture_status=0 ahb_ovf=0 cambuf=000 c5_ready=0 changes=0
+```
+
+### Steps and pass criteria
+
+1. The banner is readable at 115200. A readable console proves SYSCLK is within a
+   few percent of the reported value.
+2. SYSCLK reports 160 MHz before and after XCLK setup. The XCLK report shows
+   20.000 MHz.
+3. The heartbeat shows `capture_status=0`, `ahb_ovf=0`, `cambuf=000` and
+   `changes=0` for at least one minute. `c5_ready` shows whatever the C5 hello world
+   drives on GPIO8; it is 0 when the pin is not driven.
+4. Measure pins 16, 17 and 18 (`PWM_F`, `PWM_E0`, `PWM_E1`) with the multimeter.
+   Each must be below 0.3 V. Also point a phone camera (the front camera usually
+   has the weakest IR filter) at the face LEDs U7..U13: they must show no glow.
+   This is the go/no-go check for plugging in any camera. The AG32 reference manual documents unconfigured MCU IOs as
+   floating inputs after reset (§17.2), with internal pulls of about 40 kΩ when
+   enabled, but it does not state the level of a package pin missing from the FPGA
+   pin map. A reading near mid-rail therefore means a weak pull-up is fighting the
+   47 kΩ pull-down. The fix is to map the three pins in `board.ve` and drive them
+   LOW or give them a pull-down (`CFG_KEEP` 2'b01 in `board.asf`). That is a pin-map
+   change, so it needs the full prepare, map and fit flow before it can be flashed.
+5. Press the C5 reset button (SW2) while the AG32 runs and drives the QIO lines. The
+   C5 must still boot its hello world normally. `AG32_nRST` (TP7) must stay at
+   +3V3 while the C5 boots, and the AG32 console must not restart.
+6. Press the AG32 reset button (SW4) at least five times. Each restart prints the
+   banner with reset cause `PIN` or `EXT` and the same clock values.
+7. XCLK on the multimeter's DC range: TP13 reads about 1.65 V, and the camera side
+   of R35, R33 and R32 reads about 1.4 V. A reading of 0 V or the full rail means
+   the clock is stuck.
+8. XCLK with the S3 counter at TP13 and at the camera side of R35, R33 and R32:
+   each reads 20 MHz ±0.1 %.
+9. Record the input current increase over stage 0.
+
+| Step | Result | Notes |
+|---|---|---|
+| 1 Console | Pass | Banner readable at 115200 (2026-10-23) |
+| 2 Clocks | Pass | HSE 12 MHz, PLL and SYSCLK 160 MHz before and after XCLK setup; XCLK 20.000 MHz (divider 16 from 320 MHz) |
+| 3 Status lines | Pass | All 0, `changes=0` for over 100 s |
+| 4 Pins 16 / 17 / 18 | Pass | 0 V on all three; no glow on the phone camera |
+| 5 C5 reset | Pass | C5 restarts, AG32 keeps running |
+| 6 AG32 reset ×5 | Pass | Dozens of SW4 resets, each with reset cause `PIN` and identical clocks |
+| 7 XCLK DC level | Pass | TP13 1.42 V (43 % of 3.3 V), R35 / R33 / R32 camera side 1.31 V (47 % of 2.8 V): toggling, not stuck |
+| 8 XCLK frequency | | |
+| 9 Current | | |
+
+## Stage 2 — Cameras, one at a time, IR off
+
+Not implemented in the firmware yet. The plan:
+
+1. With power off, plug in DVP0 only and check +2V8 and the input current.
+2. SCCB at 100 kHz: the mux ACKs at 0x70, a written control byte reads back, mux
+   channel 0 reaches a GC0308 at 0x21 whose register 0x00 reads 0x9B (to be
+   confirmed against the module datasheet), and unpopulated channels NACK.
+3. Repeat for DVP1 on channel 1 and DVP2 on channel 2, confirming that each channel
+   reaches the camera on the matching DVP pins.
+4. Configure each GC0308 for what `logic/rtl/dvp.sv` expects: Y only, one byte per
+   PCLK sampled on the rising edge, VSYNC high during vertical blanking, HREF high
+   during active pixels, at least 224 pixels per row and 224 rows, and PCLK at most
+   14 MHz. Read the clock and timing registers back and print the derived PCLK and
+   frame rate.
+5. PCLK on TP21 and TP22: about 1.4 V DC, and the S3 counter matches the
+   register-derived PCLK. PCLK2 has no test point and is checked in stage 3 from
+   capture timing.
+6. Run all three cameras together and record the +2V8 current and U20 temperature.
+
+Stage 2 does not request capture; capture starts in stage 3.
