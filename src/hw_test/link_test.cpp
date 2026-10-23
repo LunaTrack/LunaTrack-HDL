@@ -75,9 +75,9 @@ std::uint32_t crc32_update(std::uint32_t crc, const std::uint8_t* data, std::siz
 }
 
 // The record stages, in order, with the time each one took summed over a run.
-enum Stage : std::uint8_t { FILL, CRC, READY, WRDMA, WRDONE, STAGE_COUNT };
+enum Stage : std::uint8_t { FILL, CRC, VERIFY, READY, WRDMA, WRDONE, STAGE_COUNT };
 
-constexpr const char* STAGE_NAMES[STAGE_COUNT] = { "fill", "CRC0", "READY", "WRDMA", "WR_DONE" };
+constexpr const char* STAGE_NAMES[STAGE_COUNT] = { "fill", "CRC0", "check", "READY", "WRDMA", "WR_DONE" };
 
 enum class Outcome : std::uint8_t { DONE, ERROR, TIMEOUT };
 
@@ -257,6 +257,9 @@ void LinkTest::send_records(std::uint32_t count, bool quiet) {
             break;
         }
 
+        // The software check below is hw-test only, so it is charged apart from CRC0.
+        charge(CRC);
+
         const std::uint32_t software
             = crc32_update(crc32_update(CRC32_INITIAL, header.data(), TRANSPORT_METADATA_BYTES), payload, TRANSPORT_CHUNK_BYTES)
               ^ CRC32_INITIAL;
@@ -274,7 +277,7 @@ void LinkTest::send_records(std::uint32_t count, bool quiet) {
 
         // CRC0's value goes on the wire, so the C5's CRC check covers CRC0 as well.
         ProtocolCodec::write_le32(header.data() + TRANSPORT_CRC_OFFSET, crc0);
-        charge(CRC);
+        charge(VERIFY);
 
         // WAIT_READY: the C5 has posted a receive buffer.
         if (!backend.c5_ready()) {
