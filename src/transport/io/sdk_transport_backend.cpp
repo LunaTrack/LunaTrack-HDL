@@ -361,18 +361,25 @@ private:
     // DMA helpers.
 
     void start_crc_dma(const std::uint8_t* data, std::size_t bytes) {
-        // Byte-wide DMA preserves the protocol's byte order for metadata and
-        // payload.  The destination is the CRC data register.
+        // Word-aligned whole words go in as 32-bit writes: each DMA beat costs
+        // about the same as a byte beat, so this is four times faster. CRC0's
+        // little-endian setting feeds a word's bytes in address order, so the
+        // result matches byte-wide feeding. Anything else, such as the 14
+        // metadata bytes, goes byte-wide. The destination is the CRC data register.
+        const bool aligned = reinterpret_cast<std::uintptr_t>(data) % sizeof(std::uint32_t) == 0U;
+        const bool words = aligned && bytes % sizeof(std::uint32_t) == 0U;
+        const DMAC_WidthTypeDef width = words ? DMAC_WIDTH_32_BIT : DMAC_WIDTH_8_BIT;
+
         DMAC_Config(CRC_DMA_CHANNEL,
                     address32(data),
                     address32(&CRC0->DR),
                     DMAC_ADDR_INCR_ON,
                     DMAC_ADDR_INCR_OFF,
-                    DMAC_WIDTH_8_BIT,
-                    DMAC_WIDTH_8_BIT,
+                    width,
+                    width,
                     DMAC_BURST_1,
                     DMAC_BURST_1,
-                    (std::uint32_t) bytes,
+                    (std::uint32_t) (words ? bytes / sizeof(std::uint32_t) : bytes),
                     DMAC_MEM_TO_MEM_DMA_CTRL,
                     0U,
                     0U);
