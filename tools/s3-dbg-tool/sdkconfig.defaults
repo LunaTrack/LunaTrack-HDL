@@ -1,0 +1,9 @@
+CONFIG_IDF_TARGET="esp32s3"
+
+# The native USB port runs two TinyUSB CDC-ACM ports (UART bridge, diagnostics),
+# so the IDF console stays on UART0.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_TINYUSB_CDC_COUNT=2
+CONFIG_TINYUSB_DESC_PRODUCT_STRING="s3-dbg-tool"
+CONFIG_TINYUSB_DESC_CDC_STRING="s3-dbg-tool UART bridge"
