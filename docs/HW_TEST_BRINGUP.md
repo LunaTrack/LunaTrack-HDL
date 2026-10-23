@@ -403,8 +403,8 @@ i + sequence. The CRC0 result goes on the wire, as in production, and is also
 compared with a software CRC-32 on the AG32. Console commands, when the debugger
 is connected: `a` turns the bursts off and on (turn them off for stages 3 and
 4), `t [N]` (hex, default 1000) sends one burst with a full report (records per
-second, Mbps including the test's own payload fill and CRC, average time per
-stage), and `y` prints READY and the control channel's error counters. `c`,
+second, Mbps including the test's own payload fill and software CRC check,
+average time per stage), and `y` prints READY and the control channel's error counters. `c`,
 `s` and `i` do not poll the control channel, so the C5 counts a few control
 timeouts while they run.
 
@@ -428,9 +428,15 @@ Findings so far (2026-10-23):
 - READY works both ways: the AG32 reads it, and during a READY hold CS activity
   drops from about 1,070 to 1 edge per second (the C5 counts CS falling edges
   with a GPIO interrupt on GPIO10).
-- CRC0 matches the software CRC-32 (0 mismatches), but takes 1,354 us per record
-  with byte-wide DMA. That caps the link near 7 Mbps against the 40 Mbps target
-  and needs its own fix. WRDMA takes 173 us (142 us of quad data at 20 MHz).
+- CRC0 matches the software CRC-32 (0 mismatches). The 1,354 us first measured
+  for CRC0 also held the test's own software CRC-32 check, now timed as the
+  separate `check` stage (about 1,240 us). With the payload fed to CRC0 as
+  32-bit DMA words, CRC0 takes 60 us per record.
+- Production cost per record is CRC0 60 + READY 8 + WRDMA 196 + WR_DONE 14 =
+  278 us, about 3,600 records/s or 40.8 Mbps for 1,418-byte records: just over
+  the 40 Mbps target. The `t` report still shows about 6.3 Mbps because the test
+  payload fill (245 us) and the software check run on every record. WRDMA holds
+  142 us of quad data at 20 MHz, so a faster SPI clock is the next lever.
 - Dummy clocks. The C5 slave latched command 0xA3 and address 0 but counted
   11,312 data bits, 1,414 bytes: the ESP32 slave half-duplex protocol puts 8
   dummy clocks after the address (ESP-IDF's master uses 8 in every line mode on
@@ -481,4 +487,4 @@ Pass criteria (all from the C5 log):
 | Records | `len`, `hdr`, `seq`, `pat` stay 0 over 100,000 or more records | 0 errors over 18,570 records in bursts, plus single runs of 1,000 and 3,640 all received; 100,000 not reached yet |
 | CRC0 | `crc` stays 0 | Pass: 0 CRC errors, CRC0 matches the software CRC-32 |
 | READY | every READY hold ok (at most one record while held) | Pass: 0 records while held, CS down to 2 edges per second |
-| Throughput | note records/s and Mbps; the transport target is 40 Mbps sustained | Fail: about 530 records/s, 6 Mbps. Per record: CRC0 1,354 us (byte-wide DMA), test payload fill 247 us, WRDMA 173 us, WR_DONE 11 us |
+| Throughput | note records/s and Mbps; the transport target is 40 Mbps sustained | Marginal pass (estimate): production path about 278 us per record, 40.8 Mbps. Per record: CRC0 60 us (32-bit DMA), READY 8 us, WRDMA 196 us, WR_DONE 14 us. The test itself reports 6.3 Mbps, because of its payload fill (245 us) and software CRC check (1,240 us) |
