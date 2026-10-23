@@ -11797,6 +11797,17 @@
 		)
 		(uuid "b9fedc97-4cd7-40f6-85c0-02da0f1a35a4")
 	)
+	(text "AG32's internal pullup (BOOT1) is about 30K.\nSo if this pulldown is weak, it might result in middle voltage.\nUse strong pull, 4.7k ohm"
+		(exclude_from_sim no)
+		(at 35.052 184.404 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "c86ecfd4-634c-4d2d-999e-9e1fcf903458")
+	)
 	(text "Not using RTC"
 		(exclude_from_sim no)
 		(at 161.036 204.47 0)
@@ -26306,7 +26317,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "47K"
+		(property "Value" "4K7"
 			(at 42.164 173.99 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -26350,7 +26361,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C163923"
+		(property "LCSC" "C54921051"
 			(at 40.64 172.72 0)
 			(hide yes)
 			(show_name no)
@@ -36532,7 +36543,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "47K"
+		(property "Value" "4K7"
 			(at 75.184 173.99 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -36576,7 +36587,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C163923"
+		(property "LCSC" "C54921051"
 			(at 73.66 172.72 0)
 			(hide yes)
 			(show_name no)
