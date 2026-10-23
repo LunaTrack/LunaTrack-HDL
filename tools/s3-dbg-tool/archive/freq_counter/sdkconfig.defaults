@@ -1,0 +1,4 @@
+CONFIG_IDF_TARGET="esp32s3"
+
+# Results print on the console, on the UART0 connector.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y

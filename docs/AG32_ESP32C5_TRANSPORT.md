@@ -68,11 +68,18 @@ from the in-band delimiter.
 For each completed 1,400-byte FPGA ring chunk, AG32 executes:
 
 1. single-line command phase: `0xA3` (`Wrdma` QIO write command);
-2. one-byte QIO address phase: `0x00` (required by the C5 slave protocol);
-3. five QIO register-TX phases containing the 18-byte transport header
-   (four 4-byte phases and a final 2-byte phase);
+2. one-byte QIO address `0x00`, then 8 dummy clocks (4 QIO bytes), both
+   required by the C5 slave protocol;
+3. the address, dummy bytes and 18-byte transport header go out in six QIO
+   register-TX phases (five 4-byte phases and a final 3-byte phase);
 4. one QIO DMA-TX phase containing the original 1,400-byte SRAM chunk;
-5. a separate single-line `0x07` (`WR_DONE`) transaction.
+5. a separate single-line `0x07` (`WR_DONE`) transaction, also followed by the
+   address byte and 8 dummy clocks (two single-line zero bytes).
+
+Both were found in stage 5 of the board bring-up (`docs/HW_TEST_BRINGUP.md`).
+Without the WRDMA dummy clocks the C5 counted 1,414 data bytes, having taken the
+first 4 header bytes as its dummy cycles. A bare `0x07` raised the slave's
+command error, so no receive buffer was ever closed.
 
 The payload is read directly from these existing FPGA-written SRAM regions:
 

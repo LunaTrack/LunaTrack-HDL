@@ -23,6 +23,7 @@ constexpr std::uint32_t SPI_PHASE_MODE_SINGLE = 0U;
 constexpr std::uint32_t SPI_PHASE_MODE_QUAD = 1U;
 constexpr std::uint32_t SPI_CTRL_SCLK_DIV8 = 0U;
 constexpr std::uint32_t SPI_CTRL_PHASE_CNT1 = 1U;
+constexpr std::uint32_t SPI_CTRL_PHASE_CNT2 = 2U;
 constexpr std::uint32_t SPI_CTRL_PHASE_CNT8 = 8U;
 constexpr std::uint32_t SPI_CTRL_DMA_OFF = 0U;
 constexpr std::uint32_t SPI_CTRL_DMA_ON = 1U;

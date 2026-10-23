@@ -21,6 +21,15 @@ constexpr std::size_t   TRANSPORT_CRC_OFFSET = TRANSPORT_METADATA_BYTES;
 constexpr std::uint8_t SPI_WRDMA_COMMAND = 0xA3U;
 constexpr std::uint8_t SPI_WRDONE_COMMAND = 0x07U;
 
+// WRDMA quad bytes between the command and the header: the 8-bit address (0) and
+// the slave's 8 dummy clocks, which are 4 bytes on four lines.
+constexpr std::uint8_t SPI_WRDMA_ADDRESS = 0x00U;
+constexpr std::size_t  SPI_WRDMA_DUMMY_BYTES = 4U;
+constexpr std::size_t  SPI_WRDMA_PREAMBLE_BYTES = 1U + SPI_WRDMA_DUMMY_BYTES;
+
+// WR_DONE single-line bytes after the opcode: the address (0) and the 8 dummy clocks.
+constexpr std::uint32_t SPI_WRDONE_TRAILING_BYTES = 2U;
+
 // Control protocol framing. Frames are COBS-encoded on the wire. A decoded frame is at
 // least CONTROL_MIN_DECODED_BYTES long and carries at most CONTROL_MAX_PAYLOAD bytes of payload.
 constexpr std::uint8_t CONTROL_VERSION = 1U;

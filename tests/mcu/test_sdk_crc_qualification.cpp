@@ -376,26 +376,40 @@ int main() {
     backend.set_capture_ctrl(false);
     assert((gpio_levels[GPIO9] & GPIO9_CAPTURE_CTRL) == 0U);
 
-    // SPI WRDMA: the header is sent over SPI1 phases 2 through 6. Phase 6 carries the
-    // remainder bytes that do not fill a 32-bit word, and phase 7 carries the payload.
-    // Every header byte must appear once, in order, in the phase data words.
+    // SPI WRDMA: phase 0 is the command; phases 1 through 6 carry the address byte,
+    // the 4 dummy bytes (8 quad clocks) and the header, four bytes per phase, with
+    // the last three in phase 6; phase 7 carries the payload. Every byte must
+    // appear once, in order, in the phase data words.
     std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> header {};
-    for (std::size_t index = 0U; index < header.size(); ++index) header[index] = (std::uint8_t) index;
+    for (std::size_t index = 0U; index < header.size(); ++index) header[index] = (std::uint8_t) (index + 1U);
+    std::array<std::uint8_t, SPI_WRDMA_PREAMBLE_BYTES + TRANSPORT_HEADER_BYTES> expected {};
+    expected[0] = SPI_WRDMA_ADDRESS;
+    for (std::size_t index = 0U; index < header.size(); ++index) expected[SPI_WRDMA_PREAMBLE_BYTES + index] = header[index];
     assert(backend.start_wrdma(header.data(), header.size(), payload.data(), payload.size()));
+    assert(spi_phase_bytes[SPI_PHASE_0] == 1U);
+    assert(sdk_test_spi1.PHASE_DATA[SPI_PHASE_0] == SPI_WRDMA_COMMAND);
     std::size_t transmitted = 0U;
-    for (std::uint32_t phase = SPI_PHASE_2; phase <= SPI_PHASE_6; ++phase) {
+    for (std::uint32_t phase = SPI_PHASE_1; phase <= SPI_PHASE_6; ++phase) {
         for (std::uint32_t byte = 0U; byte < spi_phase_bytes[phase]; ++byte) {
-            assert(transmitted < header.size());
-            assert((std::uint8_t) (sdk_test_spi1.PHASE_DATA[phase] >> (byte * 8U)) == header[transmitted]);
+            assert(transmitted < expected.size());
+            assert((std::uint8_t) (sdk_test_spi1.PHASE_DATA[phase] >> (byte * 8U)) == expected[transmitted]);
             ++transmitted;
         }
     }
-    assert(transmitted == header.size());
-    assert(spi_phase_bytes[SPI_PHASE_6] == header.size() % sizeof(std::uint32_t));
+    assert(transmitted == expected.size());
+    assert(spi_phase_bytes[SPI_PHASE_6] == expected.size() % sizeof(std::uint32_t));
     assert(spi_phase_bytes[SPI_PHASE_7] == payload.size());
     // Once DMA channel 0 reports idle, poll_wrdma completes.
     set_channel_active(DMAC_CHANNEL0, false);
     assert(backend.poll_wrdma() == BackendPoll::DONE);
+
+    // SPI WR_DONE: the single-line opcode, then the address and dummy bytes.
+    assert(backend.start_wrdone());
+    assert(spi_phase_bytes[SPI_PHASE_0] == 1U);
+    assert(sdk_test_spi1.PHASE_DATA[SPI_PHASE_0] == SPI_WRDONE_COMMAND);
+    assert(spi_phase_bytes[SPI_PHASE_1] == SPI_WRDONE_TRAILING_BYTES);
+    assert(sdk_test_spi1.PHASE_DATA[SPI_PHASE_1] == 0U);
+    assert(backend.poll_wrdone() == BackendPoll::DONE);
 
     std::puts("SDK CRC qualification host register-stub tests passed");
     return 0;
