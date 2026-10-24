@@ -39,10 +39,12 @@ int parse_args(const char* text, unsigned& first, unsigned& second) {
 } // namespace
 
 void Console::print_help() const {
-    std::printf("console: r RR | w RR VV | p VV (0xFE) | d (dump page) | m VV (mux) | c (capture) | s [N] (N captures)\n"
-                "         i [N] (print frame) | t [N] (send records) | a (auto bursts) | o VV [N] (WR_DONE opcode + N bytes) | y "
-                "(link) | q "
-                "(heartbeat on/off) | h\n");
+    std::printf(
+        "console: r RR | w RR VV | p VV (0xFE) | d (dump page) | m VV (mux) | c [S] (capture DVPS) | s [N] [S] (N captures)\n"
+        "         i [N] (print frame) | t [N] (send records) | f [N] (no software CRC) | k DD (SPI divider) | a (auto bursts) | "
+        "o VV [N] (WR_DONE opcode + N bytes) | y "
+        "(link) | q "
+        "(heartbeat on/off) | h\n");
 }
 
 void Console::poll() {
@@ -105,12 +107,18 @@ void Console::execute() {
         const SccbStatus status = this->bus.write_byte(MUX_ADDRESS, (std::uint8_t) first);
 
         std::printf("mux <- 0x%02X (%s)\n", first, to_string(status));
-    } else if (command == 'c' && args == 0) {
-        this->capture.run(true);
-    } else if (command == 's' && args <= 1) {
-        this->capture.soak(args == 1 ? (std::uint32_t) first : DEFAULT_SOAK_CAPTURES);
+    } else if (command == 'c' && args <= 1) {
+        if (args == 0 || this->capture.select_stream((std::uint8_t) first)) this->capture.run(true);
+    } else if (command == 's' && args <= 2) {
+        if (args < 2 || this->capture.select_stream((std::uint8_t) second)) {
+            this->capture.soak(args >= 1 ? (std::uint32_t) first : DEFAULT_SOAK_CAPTURES);
+        }
     } else if (command == 't' && args <= 1) {
-        this->link.send_records(args == 1 ? (std::uint32_t) first : DEFAULT_LINK_RECORDS, false);
+        this->link.send_records(args == 1 ? (std::uint32_t) first : DEFAULT_LINK_RECORDS, false, true);
+    } else if (command == 'f' && args <= 1) {
+        this->link.send_records(args == 1 ? (std::uint32_t) first : DEFAULT_LINK_RECORDS, false, false);
+    } else if (command == 'k' && args == 1) {
+        this->link.set_spi_divider((std::uint32_t) first);
     } else if (command == 'o' && args >= 1) {
         this->link.set_wrdone((std::uint8_t) first, args == 2 ? (std::uint8_t) second : 0U);
     } else if (command == 'a' && args == 0) {

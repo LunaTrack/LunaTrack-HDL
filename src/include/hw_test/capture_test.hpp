@@ -10,7 +10,15 @@ struct CaptureResult {
     bool          timed_out = false;
     bool          overflow = false;
     bool          capture_status_seen = false;
+
+    // LIFECYCLE acknowledges capture only when all three DVP inputs run, so
+    // capture_status must go HIGH exactly when all three cameras are configured.
+    bool capture_status_expected = false;
+
+    // Chunk toggles of streams without a camera (a fault), and of the other
+    // streams that have one (expected while they run).
     std::uint32_t other_toggles = 0U;
+    std::uint32_t camera_toggles = 0U;
 
     // Frames that ended with the delimiter. Only the last frame of a copy may be
     // truncated, because the copy ends at a chunk boundary.
@@ -26,7 +34,7 @@ struct CaptureResult {
     // True when nothing points to a capture, codec or bus fault.
     bool clean() const {
         return this->chunks > 0U && !this->timed_out && !this->overflow && this->other_toggles == 0U && this->complete_frames > 0U
-               && this->wrong_size_frames == 0U && !this->corrupt;
+               && this->wrong_size_frames == 0U && !this->corrupt && this->capture_status_seen == this->capture_status_expected;
     }
 };
 
@@ -39,6 +47,15 @@ struct CaptureResult {
 class CaptureTest {
 public:
     explicit CaptureTest(std::uint8_t stream) : stream(stream) {}
+
+    // Streams with a configured camera, bit n for DVPn. Every capture runs all of
+    // them; only the selected stream is copied and decoded.
+    void set_cameras(std::uint8_t mask) {
+        this->camera_mask = mask;
+    }
+
+    // Selects the stream later captures copy. Returns false for a stream without a camera.
+    bool select_stream(std::uint8_t stream);
 
     // Runs one capture. When verbose, prints the chunk timing, status lines and
     // the decoded statistics of every frame.
@@ -65,6 +82,7 @@ private:
     std::uint32_t time_at_byte(std::uint32_t byte) const;
 
     std::uint8_t  stream;
+    std::uint8_t  camera_mask = 0U;
     std::uint32_t chunk_count = 0U;
     std::uint32_t start_us = 0U;
 };

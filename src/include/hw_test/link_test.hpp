@@ -29,10 +29,16 @@ public:
     void toggle_auto();
 
     // Sends count records on stream 2 with payload byte i = i + sequence, in a
-    // new epoch. The CRC0 result goes on the wire, as in the record sender, and is
-    // also compared with a software CRC-32. When quiet, only failures and CRC0
-    // mismatches are printed.
-    void send_records(std::uint32_t count, bool quiet);
+    // new epoch. The CRC0 result goes on the wire, as in the record sender. With
+    // verify, it is also compared with a software CRC-32, which costs about 1.2 ms
+    // per record; without, the run measures the production rate and the C5's CRC
+    // check alone covers CRC0. When quiet, only failures and CRC0 mismatches are
+    // printed. The automatic bursts run without verify.
+    void send_records(std::uint32_t count, bool quiet, bool verify);
+
+    // Sets the SPI1 clock to SYSCLK / divider (even, 2..256) until the next reset, to
+    // find the fastest clock the C5 receives cleanly. Production uses 8 (20 MHz).
+    void set_spi_divider(std::uint32_t divider);
 
     // Sets how each record is closed, to find what the C5 slave accepts. Opcode
     // 0x07 with 2 trailing bytes (the default) is the production WR_DONE through

@@ -16,10 +16,14 @@ namespace ft::hw_test {
 //   p VV        write VV to 0xFE (page select in bit 0, CISCTL_restart_n in bit 4)
 //   d           dump registers 0x00..0xFF of the current page
 //   m VV        write the TCA9546A control byte (bit n enables channel n)
-//   c           run one FPGA capture and report its frames
-//   s [N]       run N captures (default 16) with a one-line summary each
+//   c [S]       run one FPGA capture and report the frames of stream S (default:
+//               the last selected, DVP2 at boot)
+//   s [N] [S]   run N captures (default 16) of stream S with a one-line summary each
 //   i [N]       print frame N (default 0) of the last capture as hex rows
-//   t [N]       send N synthetic records to the C5 (default 1000)
+//   t [N]       send N synthetic records to the C5 (default 1000), with a software
+//               CRC-32 check of CRC0 on each
+//   f [N]       the same without the software check: the production record rate
+//   k DD        set SPI1 SCLK to SYSCLK / DD (even; production: 8, 20 MHz) until reset
 //   a           turn the automatic record bursts to the C5 on or off (on at boot)
 //   o VV [N]    close each record with opcode VV and N zero bytes (address and
 //               dummy clocks); `o 7 2` is the production WR_DONE and the default

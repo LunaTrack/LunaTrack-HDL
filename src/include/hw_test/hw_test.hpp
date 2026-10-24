@@ -29,12 +29,13 @@ struct BoardSignals {
 
 // Board bring-up with the production bitstream loaded. Stage 1 reports the reset
 // cause and clock tree on UART0 and configures the camera XCLK. Stage 2 brings up
-// SCCB and the GC0308 on DVP2. Capture stays stopped except while the console's
-// stage 3 capture command runs, and a one-second heartbeat of the FPGA status
-// lines follows.
+// SCCB and every GC0308 found on DVP0..2. Capture stays stopped except while the
+// console's stage 3 capture command runs, and a one-second heartbeat of the FPGA
+// status lines follows.
 class HwTest {
 public:
-    // Only DVP2 (FPC1, TCA9546A channel 2) has a camera for now.
+    // Captures copy DVP2 (FPC1, TCA9546A channel 2) until the console selects
+    // another stream, and the mux is left on its channel.
     static constexpr std::uint8_t CAMERA_STREAM = 2U;
 
     // Never returns: the heartbeat loop runs until reset.
@@ -46,7 +47,7 @@ private:
     void configure_gpio();
 
     // Stage 2: releases JTDI, checks the TCA9546A mux, probes each mux channel for a
-    // GC0308 and configures the one on DVP2 with register read-back.
+    // GC0308 and configures every one found, with register read-back.
     void run_camera_stage();
 
     void report_reset_cause();

@@ -24,6 +24,9 @@ using transport::TRANSPORT_CHUNK_BYTES;
 
 constexpr std::uint32_t WORDS_PER_CHUNK = TRANSPORT_CHUNK_BYTES / sizeof(std::uint32_t);
 
+constexpr std::uint8_t CAMERA_STREAMS = 3U;
+constexpr std::uint8_t ALL_CAMERAS = 0x07U;
+
 // 28 chunks (39,200 bytes) of the 64 KiB MCU SRAM. A frame of the sensor at 2 to
 // 4 bits per pixel is 12.5 to 25 KB, so the copy holds at least one whole frame.
 constexpr std::uint32_t CAPTURE_CHUNKS = 28U;
@@ -66,6 +69,16 @@ const std::uint8_t* capture_bytes() {
 
 } // namespace
 
+bool CaptureTest::select_stream(std::uint8_t stream) {
+    if (stream >= CAMERA_STREAMS || (this->camera_mask & (1U << stream)) == 0U) {
+        std::printf("capture: no camera on DVP%u (cameras 0x%X)\n", (unsigned) stream, (unsigned) this->camera_mask);
+        return false;
+    }
+
+    this->stream = stream;
+    return true;
+}
+
 CaptureResult CaptureTest::run(bool verbose) {
     CaptureResult result;
 
@@ -90,11 +103,14 @@ CaptureResult CaptureTest::run(bool verbose) {
         }
 
         // LIFECYCLE reports capture_status only when all three DVP inputs are active.
-        std::printf("  capture_status %s (stays 0 unless all three cameras run)\n",
-                    result.capture_status_seen ? "went HIGH" : "stayed LOW");
-        std::printf("  ahb_ovf=%u, other stream toggles=%u (no camera there: expect 0)\n",
+        std::printf("  capture_status %s (expect %s: %s three cameras)\n",
+                    result.capture_status_seen ? "went HIGH" : "stayed LOW",
+                    result.capture_status_expected ? "HIGH" : "LOW",
+                    result.capture_status_expected ? "all" : "not all");
+        std::printf("  ahb_ovf=%u, toggles of streams without a camera=%u (expect 0), of other cameras=%u\n",
                     result.overflow ? 1U : 0U,
-                    (unsigned) result.other_toggles);
+                    (unsigned) result.other_toggles,
+                    (unsigned) result.camera_toggles);
     }
 
     this->decode(result, verbose, nullptr);
@@ -130,7 +146,7 @@ void CaptureTest::soak(std::uint32_t count) {
         frames += result.complete_frames;
         changed += result.hash_changes;
 
-        std::printf("soak %u: %u chunks, %u frames, hash %08X, %u differ%s%s%s%s%s%s\n",
+        std::printf("soak %u: %u chunks, %u frames, hash %08X, %u differ%s%s%s%s%s%s%s\n",
                     (unsigned) index,
                     (unsigned) result.chunks,
                     (unsigned) result.complete_frames,
@@ -139,6 +155,7 @@ void CaptureTest::soak(std::uint32_t count) {
                     result.timed_out ? ", TIMEOUT" : "",
                     result.overflow ? ", AHB_OVF" : "",
                     result.other_toggles != 0U ? ", OTHER STREAMS" : "",
+                    result.capture_status_seen != result.capture_status_expected ? ", CAPTURE_STATUS" : "",
                     result.wrong_size_frames != 0U ? ", WRONG SIZE" : "",
                     result.corrupt ? ", CORRUPT" : "",
                     clean ? "" : " -> FAIL");
@@ -153,7 +170,11 @@ void CaptureTest::soak(std::uint32_t count) {
 
 void CaptureTest::capture(CaptureResult& result) {
     const std::uint8_t chunk_bit = (std::uint8_t) (0x02U << this->stream);
-    const std::uint8_t other_chunk_bits = (std::uint8_t) ((unsigned) GPIO4_CHUNK_MASK & ~(unsigned) chunk_bit);
+    const std::uint8_t camera_chunk_bits = (std::uint8_t) (((unsigned) this->camera_mask << 1U) & ~(unsigned) chunk_bit);
+    const std::uint8_t other_chunk_bits
+        = (std::uint8_t) ((unsigned) GPIO4_CHUNK_MASK & ~(unsigned) chunk_bit & ~(unsigned) camera_chunk_bits);
+
+    result.capture_status_expected = this->camera_mask == ALL_CAMERAS;
 
     const std::uintptr_t ring_base = CAMERA_SRAM_BASE + (std::uintptr_t) this->stream * CAMERA_REGION_BYTES;
 
@@ -177,6 +198,7 @@ void CaptureTest::capture(CaptureResult& result) {
 
         if ((gpio4 & GPIO4_CAPTURE_STATUS) != 0U) result.capture_status_seen = true;
         if ((changed & other_chunk_bits) != 0U) result.other_toggles++;
+        if ((changed & camera_chunk_bits) != 0U) result.camera_toggles++;
 
         if ((changed & chunk_bit) != 0U) {
             // The toggle follows the last AHB write of the chunk, so the slot is complete.
