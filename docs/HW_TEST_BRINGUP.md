@@ -389,7 +389,8 @@ Pass criteria:
 
 Stage 5 checks the three AG32-to-C5 connections with the production AG32
 transport code: UART1 control, the READY line and SPI1 QIO records. The C5 runs
-the `feature/hw-test` firmware of the `facial_v2_c5` repository (ESP-IDF 6.0).
+the hw-test app of the `facial_v2_c5` repository (ESP-IDF 6.0), in
+`test_apps/hw_test` on `main`.
 
 The debugger and the C5's USB both supply the board, so they cannot be connected
 at once. Flash the AG32 with the debugger, then unplug it and run the board from
@@ -428,7 +429,8 @@ hw-test builds at `-Os` like the release build. At the debug default `-Og` the
 CPU-side stages took about five times longer (WRDMA setup 35 us instead of 5 us)
 and did not represent the production record sender.
 
-C5 side (`facial_v2_c5/main/`): SPI2 half-duplex QIO slave in segment mode on
+C5 side (`facial_v2_c5/test_apps/hw_test`, with the shared modules in
+`facial_v2_c5/components/`): SPI2 half-duplex QIO slave in segment mode on
 the IO_MUX pins (IO0..IO3 GPIO7, 2, 5, 4; SCK GPIO6; CSN GPIO10), eight 1,440-byte
 DMA buffers, READY (GPIO8) high while at least two are posted. Each record is
 checked for length 1,418, header fields, sequence continuity, the payload
@@ -504,7 +506,8 @@ points to byte or nibble order on the QIO lines.
 Procedure:
 
 1. Flash the AG32 hw-test with the debugger, then unplug the debugger.
-2. Flash the C5 over USB (`idf.py -p <port> flash monitor` in `facial_v2_c5`)
+2. Flash the C5 over USB (`idf.py -p <port> flash monitor` in
+   `facial_v2_c5/test_apps/hw_test`)
    and keep the monitor open. Expect the CRC-32 self-test `0xCBF43926` and
    `SPI2 slave HD QIO ready`. The AG32 starts its bursts as soon as READY rises.
 3. Read the first two record dumps for the framing, then let it run for a
@@ -524,14 +527,15 @@ Pass criteria (all from the C5 log):
 
 ## Stage 6 — C5 to PC over Wi-Fi
 
-The C5 hw-test firmware (`feature/hw-test` of `facial_v2_c5`) joins a 5 GHz
+The C5 hw-test app (`test_apps/hw_test` of `facial_v2_c5`) joins a 5 GHz
 access point and forwards every AG32 record to the PC as one UDP datagram; the
-PC checks them with `tools/stage6_receiver.py` in that repository. The AG32
+PC checks them with `test_apps/hw_test/tools/stage6_receiver.py` in that
+repository. The AG32
 side is the unchanged stage 5 hw-test, which sends records whenever READY is
 high. The runs below set SPI1 with `k`; the AG32 now boots at 26.7 MHz.
 
 - Wi-Fi: station, 5 GHz only, up to 802.11ax (HE20 on the C5), power save off.
-  The credentials live in the git-ignored `main/secrets.hpp`.
+  The credentials live in the git-ignored `components/wifi_link/secrets.hpp`.
 - Data path: each SPI receive buffer is the payload of a lwIP `netbuf_alloc()`
   buffer with room for the UDP, IP and link headers in front, so
   `netconn_sendto()` hands the record to the Wi-Fi driver by reference with no
@@ -550,11 +554,13 @@ high. The runs below set SPI1 with `k`; the AG32 now boots at 26.7 MHz.
 Procedure:
 
 1. Flash the AG32 hw-test as in stage 5 and power the board from the C5 USB.
-2. Copy `main/secrets.hpp.example` to `main/secrets.hpp` in `facial_v2_c5` and
-   fill in the SSID and password, then delete `sdkconfig` (it is generated from
+2. Copy `components/wifi_link/secrets.hpp.example` to `secrets.hpp` next to it
+   in `facial_v2_c5` and fill in the SSID and password, then, in
+   `test_apps/hw_test`, delete `sdkconfig` (it is generated from
    `sdkconfig.defaults`) and run `idf.py -p <port> flash monitor`. Expect
    `Wi-Fi: got address` and, every 10 s, the channel, PHY mode and RSSI.
-3. On the PC, on the same network: `python tools/stage6_receiver.py`. Allow
+3. On the PC, on the same network, from the `facial_v2_c5` root:
+   `python test_apps/hw_test/tools/stage6_receiver.py`. Allow
    Python through the Windows firewall for UDP; without the broadcast, pass the
    C5 address with `--c5`. The C5 prints `UDP: streaming records to`.
 4. Let it run for a few minutes, then repeat with `k 06` (26.7 MHz) and `k 04`
@@ -619,8 +625,7 @@ as PNG.
   reply showing the capture inactive while it should run (the service latched
   FAULT) gets a `RESTART_CAPTURE`, which starts a new epoch. The C5 report line
   shows `capture on/off`, the epoch and the start, restart and refused counts.
-- PC: `crates/hw-test-receiver` in `facial_v2_pc` (branch
-  `feature/hw-test-receiver`), a standalone tool next to the application. It
+- PC: `crates/hw-test-receiver` in `facial_v2_pc` (on `main`), a standalone tool next to the application. It
   checks every record like `stage6_receiver.py`, feeds each stream to the
   shared `codec::StreamDecoder` (missing records become `mark_loss`, so the
   decoder hunts for the next delimiter), and reports per camera the records
@@ -685,7 +690,7 @@ Procedure:
 
 1. Flash the AG32 hw-test and the C5 hw-test, then power the board from the
    C5 USB. All three cameras configured (`cameras configured: 0x7`).
-2. On the PC, in a `facial_v2_pc` checkout of `feature/hw-test-receiver`:
+2. On the PC, in a `facial_v2_pc` checkout of `main`:
    `cargo run --release -p hw-test-receiver`
    (add `--c5 <address>` without the broadcast). The C5 prints
    `streaming records to ..., with camera capture` and
