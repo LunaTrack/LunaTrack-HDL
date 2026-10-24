@@ -127,9 +127,10 @@ private:
 
     // Timing deadlines, as microsecond timestamps from TransportBackend::now_us().
     // Each is compared with deadline_expired() so that counter wrap is handled.
-    std::uint32_t start_deadline_us = 0U; // START acknowledgment, bounded by START_TIMEOUT_US
-    std::uint32_t stage_deadline_us = 0U; // current sender stage, bounded by WORKER_TIMEOUT_US
-    std::uint32_t stop_deadline_us = 0U;  // STOP drain and status drop, bounded by STOP_TIMEOUT_US
+    std::uint32_t start_deadline_us = 0U;   // START acknowledgment, bounded by START_TIMEOUT_US
+    std::uint32_t stage_deadline_us = 0U;   // current sender stage, bounded by WORKER_TIMEOUT_US
+    std::uint32_t stop_deadline_us = 0U;    // STOP drain and status drop, bounded by STOP_TIMEOUT_US
+    std::uint32_t last_sender_poll_us = 0U; // previous poll_sender() with a record in flight
 
     // State shared with GPIO4_isr.  The ISR reads and writes these freely; main-loop
     // code writes them only inside a CriticalSection.

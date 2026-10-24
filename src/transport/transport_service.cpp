@@ -350,6 +350,10 @@ void TransportService::poll_sender() {
     // when the hardware is still busy: after a main-loop stall longer than the
     // deadline (a blocking log line, for example), a stage that finished during
     // the stall must complete rather than count as a timeout and fault the epoch.
+    // A stage with several DMA steps can still be busy after such a stall, when
+    // this poll started its next step (the CRC payload after the metadata), so a
+    // poll gap longer than the deadline restarts the deadline instead. A real
+    // hang still times out once the loop polls regularly again.
     const std::uint32_t now = this->backend->now_us();
     bool                busy = false;
 
@@ -370,7 +374,12 @@ void TransportService::poll_sender() {
         break;
     }
 
-    if (busy) this->handle_stage_timeout(now);
+    if (busy) {
+        if (now - this->last_sender_poll_us > WORKER_TIMEOUT_US) this->stage_deadline_us = now + WORKER_TIMEOUT_US;
+        else this->handle_stage_timeout(now);
+    }
+
+    this->last_sender_poll_us = now;
 }
 
 void TransportService::start_next_chunk() {
