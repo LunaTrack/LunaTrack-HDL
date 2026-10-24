@@ -109,11 +109,20 @@ void HwTest::run() {
 
         const BoardSignals signals = this->read_signals();
 
-        if (signals != previous) this->signal_changes++;
+        // The status lines change constantly while the service captures (stage 7).
+        if (signals != previous && !this->link.capturing()) this->signal_changes++;
 
         previous = signals;
 
-        if (this->console.heartbeat_enabled()) this->report_signals(uptime_s, signals);
+        if (this->console.heartbeat_enabled()) {
+            // While the service captures (stage 7), its line replaces the signal line,
+            // whose chunk toggles and capture_status change constantly then.
+            if (this->link.capturing()) this->link.report_capture();
+            else {
+                this->link.report_capture();
+                this->report_signals(uptime_s, signals);
+            }
+        }
 
         uptime_s++;
     }

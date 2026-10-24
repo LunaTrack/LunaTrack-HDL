@@ -107,6 +107,9 @@ void Console::execute() {
         const SccbStatus status = this->bus.write_byte(MUX_ADDRESS, (std::uint8_t) first);
 
         std::printf("mux <- 0x%02X (%s)\n", first, to_string(status));
+    } else if ((command == 'c' || command == 's') && this->link.capturing()) {
+        // Both drive capture_ctrl themselves, which would break the service's epoch.
+        std::printf("the transport service is capturing (stage 7); stop it from the PC first\n");
     } else if (command == 'c' && args <= 1) {
         if (args == 0 || this->capture.select_stream((std::uint8_t) first)) this->capture.run(true);
     } else if (command == 's' && args <= 2) {

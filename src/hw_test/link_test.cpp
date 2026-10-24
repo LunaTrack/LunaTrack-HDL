@@ -192,7 +192,8 @@ void LinkTest::start() {
 void LinkTest::poll() {
     this->service.poll();
 
-    if (!this->auto_enabled) return;
+    // Stage 7: while the service captures, SPI1 carries its camera records only.
+    if (!this->auto_enabled || this->capturing()) return;
 
     TransportBackend&   backend = transport::internal::sdk_transport_backend();
     const std::uint32_t now = backend.now_us();
@@ -214,6 +215,45 @@ void LinkTest::report() const {
                 this->auto_enabled ? "on" : "off",
                 (unsigned) status.control_crc_errors,
                 (unsigned) status.control_format_errors);
+}
+
+bool LinkTest::capturing() const {
+    return this->service.status().capture_state != transport::CaptureState::STOPPED;
+}
+
+void LinkTest::report_capture() {
+    static constexpr const char* STATE_NAMES[] = { "STOPPED", "STARTING", "RUNNING", "STOPPING", "FAULT" };
+
+    const transport::TransportStatus& status = this->service.status();
+
+    if (!this->capturing() && !this->reported_capture) return;
+
+    // One last line after the capture ends shows its final counters.
+    this->reported_capture = this->capturing();
+
+    const std::uint32_t records = status.records_sent - this->previous_records;
+
+    this->previous_records = status.records_sent;
+
+    // Kept short: the logger blocks the main loop while it prints, about 9 ms
+    // for this line, and the chunk queues must not fill meanwhile.
+    std::printf("capture: %s epoch %u | %u rec/s sent %u | seq %u/%u/%u pend %u/%u/%u | ovr src %u q %u | err crc %u "
+                "dma %u spi %u\n",
+                STATE_NAMES[(unsigned) status.capture_state],
+                (unsigned) status.capture_epoch,
+                (unsigned) records,
+                (unsigned) status.records_sent,
+                (unsigned) status.next_sequence[0],
+                (unsigned) status.next_sequence[1],
+                (unsigned) status.next_sequence[2],
+                (unsigned) status.pending_chunks[0],
+                (unsigned) status.pending_chunks[1],
+                (unsigned) status.pending_chunks[2],
+                (unsigned) status.source_overruns,
+                (unsigned) status.queue_overruns,
+                (unsigned) status.crc_errors,
+                (unsigned) status.dma_errors,
+                (unsigned) status.spi_errors);
 }
 
 void LinkTest::set_wrdone(std::uint8_t opcode, std::uint8_t trailing_bytes) {
@@ -291,6 +331,11 @@ void LinkTest::toggle_auto() {
 }
 
 void LinkTest::send_records(std::uint32_t count, bool quiet, bool verify) {
+    if (this->capturing()) {
+        std::printf("link: the transport service is capturing (stage 7); stop it from the PC first\n");
+        return;
+    }
+
     TransportBackend& backend = transport::internal::sdk_transport_backend();
 
     // A new epoch per run restarts the C5's sequence check. The epoch is never 0.

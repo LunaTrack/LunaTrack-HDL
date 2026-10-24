@@ -598,3 +598,94 @@ Pass criteria:
 | Loss | `lost` and `order` stay 0, C5 `drop` stays 0 | Pass at all three speeds |
 | Throughput | PC Mbps; the transport target is 40 Mbps sustained | Pass: 43.4 Mbps at 20 MHz, 48 to 50 at 26.7 MHz, 56 to 57 at 40 MHz |
 | 40 MHz | as above with `k 04`; note C5 `retry`, `behind` and control timeouts | Pass, Wi-Fi limited (see above) |
+
+## Stage 7 — End to end: three cameras to decoded images on the PC
+
+Real camera data over the whole production path: GC0308 → DVP → FPGA codec →
+SRAM rings → AG32 `TransportService` (chunk interrupts, queues, CRC0, WRDMA,
+WR_DONE) → C5 → Wi-Fi → PC, where every stream is decoded and frames are saved
+as PNG.
+
+- AG32 hw-test: the production service, already running for stage 5, starts
+  the capture when the C5 sends `START_CAPTURE` over UART1 and sends the camera
+  chunks itself. While it captures, the synthetic bursts, `t`, `f`, `c` and
+  `s` are refused (they would share SPI1 or `capture_ctrl`), and the heartbeat
+  line becomes a `capture:` line: state, epoch, records per second, the next
+  sequence and pending chunks per stream, overruns (`ovr src` for `ahb_ovf` or
+  queue, `q` for the queue alone) and CRC0, DMA and SPI errors.
+- C5 hw-test: the hw-test `STREAM` request has a command 2, "stream and
+  capture". While a PC streams with it, the C5 sends `START_CAPTURE` and waits
+  for `EPOCH_STARTED`; when the stream ends it sends `STOP_CAPTURE`. A STATUS
+  reply showing the capture inactive while it should run (the service latched
+  FAULT) gets a `RESTART_CAPTURE`, which starts a new epoch. The C5 report line
+  shows `capture on/off`, the epoch and the start, restart and refused counts.
+- PC: `crates/hw-test-receiver` in `facial_v2_pc` (branch
+  `feature/hw-test-receiver`), a standalone tool next to the application. It
+  checks every record like `stage6_receiver.py`, feeds each stream to the
+  shared `codec::StreamDecoder` (missing records become `mark_loss`, so the
+  decoder hunts for the next delimiter), and reports per camera the records
+  and frames per second and the decoder's discards by reason. Every 5 s it
+  saves the latest frame of each stream and all three side by side
+  (`stage7_frames/all_<time>.png`). `cargo run --release --example fake_c5`
+  in that crate stands in for the C5 on loopback.
+
+First run (2026-10-25): streams 0 and 2 decoded at 24 to 25 fps with no loss
+or decode discard, about 7 Mbps for the three streams, but the epoch faulted
+every 10 to 13 s with a CRC0, WRDMA or WR_DONE "timeout" and the C5 restarted
+it. Cause: `TransportService::poll_sender()` checked the stage deadline before
+polling the hardware, and the AG32 `capture:` line blocks the main loop for
+about 9 ms, so a stage that had finished during the print was declared timed
+out. The sender now polls the stage first and applies the deadline only while
+the hardware is still busy (host test "main-loop stall"). Stream 1 arrived at
+about 170 records/s but never decoded a frame: no frame delimiter in its
+stream (see below).
+
+Second run, with the stall fix: one epoch for about 240 s with no fault. Streams
+0 and 2 ran at 24 to 25 fps (about 220 records/s each), and their saved frames
+look correct. The PC counted 0 `lost`, `order`, `len`, `hdr` and `crc` and no
+decode discard; the AG32 counted no overrun and no CRC0, DMA or SPI error; the
+C5 had no retry or drop, with the heap minimum at 124 KB. About 7.2 Mbps for
+the three streams.
+
+Camera 1 (DVP1) is a hardware fault, not a transport one. Its records arrive
+intact (165 to 215 records/s, following the scene), but its stream carries no
+frame delimiter: the AG32's own `c 1` decode, which reads SRAM without the
+transport, shows frame 0 still unterminated after 143,536 pixels (a frame is
+50,176). SCCB and configuration pass (`cameras configured: 0x7`) and
+`capture_status` goes HIGH, so PCLK and VSYNC run. Swapping the camera modules
+of DVP0 and DVP1 moved the fault to stream 0, so it travels with the camera
+module (its sensor or FPC, most likely HREF), not with the main PCB or the
+FPGA. Recheck with a replacement module.
+
+Expected rates at 24 fps and about 2 bits/pixel (stage 4): about 240 records/s
+and 2.7 Mbps per camera, 8 Mbps for three, well inside the 48 to 50 Mbps the
+link sustains. The worst case is a high-detail or noisy scene: at 16 bits per
+pixel three cameras would need about 58 Mbps, more than the link, and the AG32
+queues would overrun (FAULT, then RESTART from the C5).
+
+Procedure:
+
+1. Flash the AG32 hw-test and the C5 hw-test, then power the board from the
+   C5 USB. All three cameras configured (`cameras configured: 0x7`).
+2. On the PC, in a `facial_v2_pc` checkout of `feature/hw-test-receiver`:
+   `cargo run --release -p hw-test-receiver`
+   (add `--c5 <address>` without the broadcast). The C5 prints
+   `streaming records to ..., with camera capture` and
+   `START_CAPTURE done ..., epoch N`; the AG32 prints `capture: RUNNING`.
+3. Let it run for a few minutes, then open the PNG files.
+4. Stop with Ctrl+C: the C5 sends `STOP_CAPTURE` and the AG32 returns to
+   `STOPPED`. Start the receiver again: a new epoch, decoded from its first
+   frame.
+5. Worst case: point the cameras at a detailed, high-contrast scene and watch
+   the record rate, the AG32 `pend` and `ovr` counters and the C5 `retry`.
+
+Pass criteria:
+
+| Step | Pass | Result |
+|---|---|---|
+| Start | `EPOCH_STARTED` on the C5, `capture: RUNNING` on the AG32, records on all three streams | Pass (2026-10-25) |
+| Records | PC `lost`, `order`, `len`, `hdr`, `crc` stay 0; AG32 `ovr` and `err` stay 0 | Pass after the stall fix, about 240 s |
+| Decode | about 24 fps on each stream, no discards | Streams 0 and 2 pass; stream 1 has no delimiter (faulty camera module, moves with it) |
+| Images | the saved frames show the three camera views correctly | Streams 0 and 2 correct; stream 1 open |
+| Stop and restart | STOP returns the AG32 to STOPPED; a new run starts a new epoch and decodes cleanly | |
+| Worst case | note Mbps, `pend` and any overrun or RESTART with a detailed scene | |

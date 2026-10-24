@@ -6,11 +6,13 @@
 
 namespace ft::hw_test {
 
-// Stage 5: the AG32-to-C5 link with the production transport code. The
-// production TransportService owns SPI1, UART1, CRC0, DMA and the GPIO lines;
-// it stays STOPPED, so its control channel only answers the C5's HELLO and
-// STATUS requests. Synthetic records go through the same SdkTransportBackend
-// calls the record sender uses: CRC0 by DMA, WAIT_READY, WRDMA and WR_DONE.
+// Stages 5 to 7: the AG32-to-C5 link with the production transport code. The
+// production TransportService owns SPI1, UART1, CRC0, DMA and the GPIO lines,
+// and its control channel answers the C5's requests. Synthetic records (stage
+// 5) go through the same SdkTransportBackend calls the record sender uses:
+// CRC0 by DMA, WAIT_READY, WRDMA and WR_DONE. In stage 7 the C5 sends
+// START_CAPTURE and the service sends the real camera chunks itself; synthetic
+// records are then refused, since they would share SPI1 and break the epoch.
 class LinkTest {
 public:
     // Initializes the transport hardware. Call once, before poll().
@@ -22,6 +24,13 @@ public:
 
     // Prints the C5 READY level, the burst mode and the transport status counters.
     void report() const;
+
+    // True while the production service captures (any state but STOPPED).
+    bool capturing() const;
+
+    // Stage 7: one line of the service's capture state, epoch and counters.
+    // Prints nothing while STOPPED, except once after a capture ended.
+    void report_capture();
 
     // Automatic bursts (on at boot): while READY is high, a burst of 1000 records
     // follows the previous one after a short pause. The board cannot show the
@@ -58,6 +67,10 @@ private:
     std::uint16_t               epoch = 0U;
     bool                        auto_enabled = true;
     std::uint32_t               next_auto_us = 0U;
+
+    // Counters at the previous report_capture() line, for per-second rates.
+    std::uint32_t previous_records = 0U;
+    bool          reported_capture = false;
 };
 
 } // namespace ft::hw_test
