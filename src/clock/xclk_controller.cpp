@@ -4,6 +4,7 @@
 #include <fcb.h>
 #include <peripherals.h>
 #include <system.h>
+#include <uart.h>
 #include <util.h>
 
 #include "assertions/assertion_handler.hpp"
@@ -69,6 +70,13 @@ constexpr bool encode_divider(std::uint32_t divider, PllDivider& encoded) {
 class PllAccessGuard {
 public:
     PllAccessGuard() {
+#ifdef LOGGER_UART
+        // The logger baud rate derives from SYSCLK, so let queued output finish
+        // before the switch to HSI; otherwise it leaves the pin at the wrong rate.
+        while (UART_IsTxBusy(UARTx(LOGGER_UART))) {
+        }
+#endif
+
         // IMPORTANT: MUST switch to HSI clock before doing anything with FCB.
         // FCB deactivation will kill the PLL and it will make the debugger panic.
         SYS_SwitchHSIClock();
@@ -176,6 +184,8 @@ XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
 
     // Report the achieved frequency. It uses the rounded divider, so it can differ from the request.
     const std::uint64_t actual_hz = pll_source_hz / divider;
+
+    this->achieved_hz = (std::uint32_t) actual_hz;
     // Only dbg_printf reads this, and dbg_printf compiles to nothing without SDK_DEBUG.
     // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
     [[maybe_unused]] const float actual_xclk_mhz = (float) actual_hz / 1000000.0f;

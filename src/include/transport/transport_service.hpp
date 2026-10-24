@@ -78,10 +78,12 @@ private:
     void start_next_chunk();
     void try_start_wrdma(std::uint32_t now);
     bool handle_stage_timeout(std::uint32_t now);
-    void poll_crc_stage(std::uint32_t now);
-    void poll_wait_ready_stage(std::uint32_t now);
-    void poll_wrdma_stage(std::uint32_t now);
-    void poll_wrdone_stage(std::uint32_t now);
+    // Each stage poll returns true while its hardware is still busy, the only
+    // case in which the stage deadline applies.
+    bool poll_crc_stage(std::uint32_t now);
+    bool poll_wait_ready_stage(std::uint32_t now);
+    bool poll_wrdma_stage(std::uint32_t now);
+    bool poll_wrdone_stage(std::uint32_t now);
     void release_active_chunk();
     void finish_record();
     void fail_record();
@@ -125,9 +127,10 @@ private:
 
     // Timing deadlines, as microsecond timestamps from TransportBackend::now_us().
     // Each is compared with deadline_expired() so that counter wrap is handled.
-    std::uint32_t start_deadline_us = 0U; // START acknowledgment, bounded by START_TIMEOUT_US
-    std::uint32_t stage_deadline_us = 0U; // current sender stage, bounded by WORKER_TIMEOUT_US
-    std::uint32_t stop_deadline_us = 0U;  // STOP drain and status drop, bounded by STOP_TIMEOUT_US
+    std::uint32_t start_deadline_us = 0U;   // START acknowledgment, bounded by START_TIMEOUT_US
+    std::uint32_t stage_deadline_us = 0U;   // current sender stage, bounded by WORKER_TIMEOUT_US
+    std::uint32_t stop_deadline_us = 0U;    // STOP drain and status drop, bounded by STOP_TIMEOUT_US
+    std::uint32_t last_sender_poll_us = 0U; // previous poll_sender() with a record in flight
 
     // State shared with GPIO4_isr.  The ISR reads and writes these freely; main-loop
     // code writes them only inside a CriticalSection.

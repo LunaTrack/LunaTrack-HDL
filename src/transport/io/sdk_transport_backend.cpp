@@ -27,6 +27,14 @@ constexpr std::uint8_t GPIO9_INPUTS = GPIO9_AHB_OVF;
 constexpr DMAC_ChannelNumTypeDef SPI_DMA_CHANNEL = DMAC_CHANNEL0;
 // DMA channel 1 feeds bytes into CRC0.
 constexpr DMAC_ChannelNumTypeDef CRC_DMA_CHANNEL = DMAC_CHANNEL1;
+// WRDMA phases 1-6 carry the address, dummy bytes and header, at most four bytes each.
+static_assert(SPI_WRDMA_PREAMBLE_BYTES + TRANSPORT_HEADER_BYTES <= 6U * sizeof(std::uint32_t),
+              "WRDMA preamble and header exceed SPI1 phases 1-6");
+// SPI1 SCLK = SYSCLK (160 MHz) / 6 = 26.7 MHz. The SDK names only power-of-two
+// dividers, but the 8-bit field takes any even value (odd values act as the next
+// lower even one). In bring-up stage 6 this sustained 48-50 Mbps to the PC with
+// little Wi-Fi back-pressure; 40 MHz only added Wi-Fi-limited headroom.
+constexpr SPI_SclkDivTypeDef SPI1_SCLK_DIV6 = static_cast<SPI_SclkDivTypeDef>(6U << SPI_CTRL_SCLK_DIV_OFFSET);
 // Upper bound for the halt waits in halt_crc_dma_blocking(), so cancellation cannot hang.
 constexpr std::uint32_t CRC_HALT_TIMEOUT_US = 1000U;
 
@@ -74,7 +82,7 @@ public:
         PERIPHERAL_ENABLE(DMAC, 0);
         PERIPHERAL_ENABLE(CRC, 0);
         DMAC_Init();
-        SPI_Init(SPI1, SPI_CTRL_SCLK_DIV8);
+        SPI_Init(SPI1, SPI1_SCLK_DIV6);
         UART_Init(UART1, UART_BAUDRATE_921600, UART_LCR_DATABITS_8, UART_LCR_STOPBITS_1, UART_LCR_PARITY_NONE, UART_LCR_FIFO_16);
 
         // CRC0 configuration, then global interrupts last.
@@ -207,21 +215,30 @@ public:
                      const std::uint8_t* payload,
                      std::size_t         payload_bytes) override {
         if (this->wrdma_pending) return false;
+        if (header_bytes != TRANSPORT_HEADER_BYTES) return false;
 
-        // Phase 0: single-line WRDMA command. Phase 1: one dummy quad byte.
+        // Phase 0: single-line WRDMA command.
         SPI_SetPhaseCtrl(SPI1, SPI_PHASE_0, SPI_PHASE_ACTION_TX, SPI_PHASE_MODE_SINGLE, 1U);
         SPI_SetPhaseData(SPI1, SPI_PHASE_0, SPI_WRDMA_COMMAND);
-        SPI_SetPhaseCtrl(SPI1, SPI_PHASE_1, SPI_PHASE_ACTION_TX, SPI_PHASE_MODE_QUAD, 1U);
-        SPI_SetPhaseData(SPI1, SPI_PHASE_1, 0U);
 
-        // Phases 2-6: the 18-byte header, packed little-endian into up to four bytes per phase.
-        for (std::uint8_t phase = SPI_PHASE_2; phase <= SPI_PHASE_6; ++phase) {
-            const std::size_t offset = (phase - SPI_PHASE_2) * sizeof(std::uint32_t);
-            const std::size_t remaining = header_bytes - offset;
+        // The ESP32 slave half-duplex protocol follows the command with an 8-bit
+        // address and 8 dummy clocks (4 quad bytes) before the data. Without the
+        // dummy clocks the C5 dropped the first 4 header bytes (stage 5 bring-up).
+        std::array<std::uint8_t, SPI_WRDMA_PREAMBLE_BYTES + TRANSPORT_HEADER_BYTES> stream {};
+        stream[0] = SPI_WRDMA_ADDRESS;
+        for (std::size_t index = 0U; index < TRANSPORT_HEADER_BYTES; ++index) {
+            stream[SPI_WRDMA_PREAMBLE_BYTES + index] = header[index];
+        }
+
+        // Phases 1-6: address, dummy bytes and the 18-byte header, packed
+        // little-endian into four bytes per phase; phase 6 carries the last three.
+        for (std::uint8_t phase = SPI_PHASE_1; phase <= SPI_PHASE_6; ++phase) {
+            const std::size_t offset = (phase - SPI_PHASE_1) * sizeof(std::uint32_t);
+            const std::size_t remaining = stream.size() - offset;
             const std::size_t bytes = remaining < sizeof(std::uint32_t) ? remaining : sizeof(std::uint32_t);
             std::uint32_t     phase_data = 0U;
             for (std::size_t index = 0U; index < bytes; ++index) {
-                phase_data |= (std::uint32_t) header[offset + index] << (index * 8U);
+                phase_data |= (std::uint32_t) stream[offset + index] << (index * 8U);
             }
             SPI_SetPhaseCtrl(SPI1,
                              (SPI_PhaseNumberTypeDef) phase,
@@ -294,10 +311,14 @@ public:
     bool start_wrdone() override {
         if (this->wrdone_pending) return false;
 
-        // WRDONE is a single-line command with no DMA: the one phase carries opcode 0x07.
+        // WRDONE is single-line with no DMA: opcode 0x07, then the address byte and
+        // 8 dummy clocks the ESP32 slave expects after every command. With the
+        // opcode alone the C5 raised a command error and never closed the record.
         SPI_SetPhaseCtrl(SPI1, SPI_PHASE_0, SPI_PHASE_ACTION_TX, SPI_PHASE_MODE_SINGLE, 1U);
         SPI_SetPhaseData(SPI1, SPI_PHASE_0, SPI_WRDONE_COMMAND);
-        SPI_Start(SPI1, SPI_CTRL_PHASE_CNT1, SPI_CTRL_DMA_OFF, SPI_INTERRUPT_OFF);
+        SPI_SetPhaseCtrl(SPI1, SPI_PHASE_1, SPI_PHASE_ACTION_TX, SPI_PHASE_MODE_SINGLE, SPI_WRDONE_TRAILING_BYTES);
+        SPI_SetPhaseData(SPI1, SPI_PHASE_1, 0U);
+        SPI_Start(SPI1, SPI_CTRL_PHASE_CNT2, SPI_CTRL_DMA_OFF, SPI_INTERRUPT_OFF);
         this->wrdone_pending = true;
         return true;
     }
@@ -345,18 +366,25 @@ private:
     // DMA helpers.
 
     void start_crc_dma(const std::uint8_t* data, std::size_t bytes) {
-        // Byte-wide DMA preserves the protocol's byte order for metadata and
-        // payload.  The destination is the CRC data register.
+        // Word-aligned whole words go in as 32-bit writes: each DMA beat costs
+        // about the same as a byte beat, so this is four times faster. CRC0's
+        // little-endian setting feeds a word's bytes in address order, so the
+        // result matches byte-wide feeding. Anything else, such as the 14
+        // metadata bytes, goes byte-wide. The destination is the CRC data register.
+        const bool aligned = reinterpret_cast<std::uintptr_t>(data) % sizeof(std::uint32_t) == 0U;
+        const bool words = aligned && bytes % sizeof(std::uint32_t) == 0U;
+        const DMAC_WidthTypeDef width = words ? DMAC_WIDTH_32_BIT : DMAC_WIDTH_8_BIT;
+
         DMAC_Config(CRC_DMA_CHANNEL,
                     address32(data),
                     address32(&CRC0->DR),
                     DMAC_ADDR_INCR_ON,
                     DMAC_ADDR_INCR_OFF,
-                    DMAC_WIDTH_8_BIT,
-                    DMAC_WIDTH_8_BIT,
+                    width,
+                    width,
                     DMAC_BURST_1,
                     DMAC_BURST_1,
-                    (std::uint32_t) bytes,
+                    (std::uint32_t) (words ? bytes / sizeof(std::uint32_t) : bytes),
                     DMAC_MEM_TO_MEM_DMA_CTRL,
                     0U,
                     0U);

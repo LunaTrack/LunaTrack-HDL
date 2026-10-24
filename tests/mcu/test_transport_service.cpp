@@ -459,7 +459,62 @@ void test_worker_transitions() {
         rig.expect(0U, 0U, 1U, 0U, 1U, CaptureState::FAULT);
     }
 
-    // Stage timeouts: a stage held past the 1001 us deadline faults the epoch. The pending
+    // Main-loop stall: a stage whose hardware finished while the loop was away for
+    // longer than the deadline completes the record instead of timing out.
+    {
+        WorkerRig rig;
+        rig.backend.hold_crc(true);
+        rig.queue_chunk();
+        rig.poll(2U);
+        rig.backend.advance(5000U);
+        rig.backend.hold_crc(false);
+        rig.poll(1U);
+        rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
+        rig.poll(3U);
+        rig.expect(0U, 0U, 0U, 1U, 0U, CaptureState::RUNNING);
+    }
+    {
+        WorkerRig rig;
+        rig.backend.hold_wrdma(true);
+        rig.queue_chunk();
+        rig.poll(3U);
+        rig.backend.advance(5000U);
+        rig.backend.hold_wrdma(false);
+        rig.poll(3U);
+        rig.expect(0U, 0U, 0U, 1U, 0U, CaptureState::RUNNING);
+    }
+    {
+        WorkerRig rig;
+        rig.backend.hold_wrdone(true);
+        rig.queue_chunk();
+        rig.poll(4U);
+        rig.backend.advance(5000U);
+        rig.backend.hold_wrdone(false);
+        rig.poll(1U);
+        rig.expect(0U, 0U, 0U, 1U, 0U, CaptureState::RUNNING);
+    }
+
+    // Main-loop stall while a stage stays busy (the CRC chaining its payload DMA in
+    // the first poll after the stall): the deadline restarts, and only regular
+    // polling past the new deadline counts as a hang.
+    {
+        WorkerRig rig;
+        rig.backend.hold_crc(true);
+        rig.queue_chunk();
+        rig.poll(2U);
+        rig.backend.advance(5000U);
+        rig.poll(1U);
+        rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
+        rig.backend.advance(600U);
+        rig.poll(1U);
+        rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
+        rig.backend.advance(401U);
+        rig.poll(1U);
+        rig.expect(1U, 0U, 0U, 0U, 0U, CaptureState::FAULT);
+    }
+
+    // Stage timeouts: a stage held past the 1001 us deadline, with the loop polling
+    // regularly, faults the epoch. The pending
     // chunk is released only when the cancel is accepted (refuse == 0).
     for (unsigned int refuse = 0U; refuse < 2U; ++refuse) {
         const std::uint32_t pending = refuse != 0U ? 1U : 0U;
@@ -470,7 +525,9 @@ void test_worker_transitions() {
             rig.queue_chunk();
             rig.poll(2U);
             rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
-            rig.backend.advance(1001U);
+            rig.backend.advance(600U);
+            rig.poll(1U);
+            rig.backend.advance(401U);
             rig.poll(1U);
             rig.expect(1U, 0U, 0U, 0U, pending, CaptureState::FAULT);
         }
@@ -481,7 +538,9 @@ void test_worker_transitions() {
             rig.queue_chunk();
             rig.poll(3U);
             rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
-            rig.backend.advance(1001U);
+            rig.backend.advance(600U);
+            rig.poll(1U);
+            rig.backend.advance(401U);
             rig.poll(1U);
             rig.expect(0U, 1U, 0U, 0U, pending, CaptureState::FAULT);
         }
@@ -492,7 +551,9 @@ void test_worker_transitions() {
             rig.queue_chunk();
             rig.poll(4U);
             rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
-            rig.backend.advance(1001U);
+            rig.backend.advance(600U);
+            rig.poll(1U);
+            rig.backend.advance(401U);
             rig.poll(1U);
             rig.expect(0U, 0U, 1U, 0U, pending, CaptureState::FAULT);
         }
@@ -773,7 +834,9 @@ int main() {
     timeout_service.on_chunk_interrupt();
     timeout_service.poll();
     timeout_service.poll();
-    timeout_backend.advance(1001U);
+    timeout_backend.advance(600U);
+    timeout_service.poll();
+    timeout_backend.advance(401U);
     timeout_service.poll();
     assert(timeout_service.status().capture_state == CaptureState::FAULT);
     assert(timeout_service.status().dma_errors == 1U);

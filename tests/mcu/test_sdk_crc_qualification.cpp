@@ -34,7 +34,7 @@ enum class FakeDmaMode : std::uint8_t { COMPLETE, STUCK };
 //   dma_addresses, next_dma_address: fake DMA addresses mapped back to host pointers.
 //   dma_config_count, crc_*_count:  how many DMA and CRC register operations ran.
 //   halt_active_clear_with_enable_count: halts that cleared ACTIVE while the channel was still enabled.
-//   last_dma_*:                     the source, byte count and bytes consumed by the last DMAC1 transfer.
+//   last_dma_*:                     the source, width, byte count and bytes consumed by the last DMAC1 transfer.
 //   gpio_*, spi_phase_bytes:        GPIO direction and level registers, and the byte count per SPI phase.
 FakeDmaMode                                             dma_mode = FakeDmaMode::COMPLETE;
 bool                                                    halt_clears_active = false;
@@ -45,6 +45,7 @@ std::uint32_t                                           dma_config_count = 0U;
 std::uint32_t                                           halt_active_clear_with_enable_count = 0U;
 std::uint64_t                                           fake_cycles = 0U;
 const std::uint8_t*                                     last_dma_source = nullptr;
+DMAC_WidthTypeDef                                       last_dma_width = DMAC_WIDTH_8_BIT;
 std::uint32_t                                           last_dma_bytes = 0U;
 std::array<std::uint8_t, 4092U>                         last_dma_consumed {};
 std::array<std::uint32_t, GPIO9 + 1U>                   gpio_inputs {};
@@ -66,6 +67,8 @@ void set_channel_active(DMAC_ChannelNumTypeDef channel, bool active) {
 
 // Stands in for the DMA engine: copies the source bytes as the transfer reads them, then
 // feeds each byte into CRC0 with CRC_FeedData8, the way the hardware CRC path sees them.
+// A 32-bit transfer feeds each word's bytes in address order, which is what CRC0's
+// little-endian setting does with a word write.
 // With corrupt_dma_bytes set, the first byte is flipped before it reaches the CRC.
 void consume_dma_source() {
     assert(last_dma_source != nullptr);
@@ -183,7 +186,7 @@ void DMAC_Config(DMAC_ChannelNumTypeDef channel,
                  std::uint32_t          destination,
                  DMAC_AddrIncTypeDef,
                  DMAC_AddrIncTypeDef,
-                 DMAC_WidthTypeDef,
+                 DMAC_WidthTypeDef source_width,
                  DMAC_WidthTypeDef,
                  DMAC_BurstTypeDef,
                  DMAC_BurstTypeDef,
@@ -205,7 +208,8 @@ void DMAC_Config(DMAC_ChannelNumTypeDef channel,
     const auto source_address = dma_addresses.find(source);
     assert(source_address != dma_addresses.end());
     last_dma_source = const_cast<const std::uint8_t*>(reinterpret_cast<const volatile std::uint8_t*>(source_address->second));
-    last_dma_bytes = transfer_size;
+    last_dma_width = source_width;
+    last_dma_bytes = source_width == DMAC_WIDTH_32_BIT ? transfer_size * sizeof(std::uint32_t) : transfer_size;
     if (dma_mode == FakeDmaMode::COMPLETE) {
         consume_dma_source();
         sdk_test_dmac.EnabledChannels &= ~channel_bit(channel);
@@ -312,7 +316,7 @@ int main() {
     backend.initialize();
 
     std::array<std::uint8_t, ft::transport::TRANSPORT_METADATA_BYTES>                                        metadata {};
-    std::array<std::uint8_t, ft::transport::TRANSPORT_CHUNK_BYTES>                                           payload {};
+    alignas(4) std::array<std::uint8_t, ft::transport::TRANSPORT_CHUNK_BYTES>                                payload {};
     std::array<std::uint8_t, ft::transport::TRANSPORT_METADATA_BYTES + ft::transport::TRANSPORT_CHUNK_BYTES> wire_crc_input {};
     for (std::size_t index = 0U; index < metadata.size(); ++index) {
         metadata[index] = static_cast<std::uint8_t>(0x80U + index);
@@ -323,8 +327,9 @@ int main() {
     std::copy(metadata.begin(), metadata.end(), wire_crc_input.begin());
     std::copy(payload.begin(), payload.end(), wire_crc_input.begin() + metadata.size());
 
-    // A normal record CRC: the driver runs two DMA transfers (metadata, then payload),
-    // and the result equals the reference CRC-32 over the metadata followed by the payload.
+    // A normal record CRC: the driver runs two DMA transfers (metadata byte-wide, then the
+    // word-aligned payload in 32-bit words), and the result equals the reference CRC-32
+    // over the metadata followed by the payload.
     std::uint32_t       record_crc = 0U;
     const std::uint32_t before_record = dma_config_count;
     backend.start_crc(metadata.data(), metadata.size(), payload.data(), payload.size());
@@ -332,6 +337,17 @@ int main() {
     assert(backend.poll_crc(record_crc) == BackendPoll::DONE);
     assert(record_crc == crc32_ieee(wire_crc_input.data(), wire_crc_input.size()));
     assert(dma_config_count - before_record == 2U);
+    assert(last_dma_width == DMAC_WIDTH_32_BIT);
+    assert(sdk_test_dmac.Channels[DMAC_CHANNEL1].Control == payload.size() / sizeof(std::uint32_t));
+
+    // A payload that is not word aligned falls back to byte-wide DMA with the same result.
+    alignas(4) std::array<std::uint8_t, ft::transport::TRANSPORT_METADATA_BYTES + ft::transport::TRANSPORT_CHUNK_BYTES> unaligned {};
+    std::copy(payload.begin(), payload.end(), unaligned.begin() + 1U);
+    backend.start_crc(metadata.data(), metadata.size(), unaligned.data() + 1U, payload.size());
+    assert(backend.poll_crc(record_crc) == BackendPoll::PENDING);
+    assert(backend.poll_crc(record_crc) == BackendPoll::DONE);
+    assert(record_crc == crc32_ieee(wire_crc_input.data(), wire_crc_input.size()));
+    assert(last_dma_width == DMAC_WIDTH_8_BIT);
 
     // A stuck CRC DMA is halted by cancel_crc. The halt clears ACTIVE while the channel is
     // still enabled, and the cancel must leave the channel disabled with no source left.
@@ -376,26 +392,40 @@ int main() {
     backend.set_capture_ctrl(false);
     assert((gpio_levels[GPIO9] & GPIO9_CAPTURE_CTRL) == 0U);
 
-    // SPI WRDMA: the header is sent over SPI1 phases 2 through 6. Phase 6 carries the
-    // remainder bytes that do not fill a 32-bit word, and phase 7 carries the payload.
-    // Every header byte must appear once, in order, in the phase data words.
+    // SPI WRDMA: phase 0 is the command; phases 1 through 6 carry the address byte,
+    // the 4 dummy bytes (8 quad clocks) and the header, four bytes per phase, with
+    // the last three in phase 6; phase 7 carries the payload. Every byte must
+    // appear once, in order, in the phase data words.
     std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> header {};
-    for (std::size_t index = 0U; index < header.size(); ++index) header[index] = (std::uint8_t) index;
+    for (std::size_t index = 0U; index < header.size(); ++index) header[index] = (std::uint8_t) (index + 1U);
+    std::array<std::uint8_t, SPI_WRDMA_PREAMBLE_BYTES + TRANSPORT_HEADER_BYTES> expected {};
+    expected[0] = SPI_WRDMA_ADDRESS;
+    for (std::size_t index = 0U; index < header.size(); ++index) expected[SPI_WRDMA_PREAMBLE_BYTES + index] = header[index];
     assert(backend.start_wrdma(header.data(), header.size(), payload.data(), payload.size()));
+    assert(spi_phase_bytes[SPI_PHASE_0] == 1U);
+    assert(sdk_test_spi1.PHASE_DATA[SPI_PHASE_0] == SPI_WRDMA_COMMAND);
     std::size_t transmitted = 0U;
-    for (std::uint32_t phase = SPI_PHASE_2; phase <= SPI_PHASE_6; ++phase) {
+    for (std::uint32_t phase = SPI_PHASE_1; phase <= SPI_PHASE_6; ++phase) {
         for (std::uint32_t byte = 0U; byte < spi_phase_bytes[phase]; ++byte) {
-            assert(transmitted < header.size());
-            assert((std::uint8_t) (sdk_test_spi1.PHASE_DATA[phase] >> (byte * 8U)) == header[transmitted]);
+            assert(transmitted < expected.size());
+            assert((std::uint8_t) (sdk_test_spi1.PHASE_DATA[phase] >> (byte * 8U)) == expected[transmitted]);
             ++transmitted;
         }
     }
-    assert(transmitted == header.size());
-    assert(spi_phase_bytes[SPI_PHASE_6] == header.size() % sizeof(std::uint32_t));
+    assert(transmitted == expected.size());
+    assert(spi_phase_bytes[SPI_PHASE_6] == expected.size() % sizeof(std::uint32_t));
     assert(spi_phase_bytes[SPI_PHASE_7] == payload.size());
     // Once DMA channel 0 reports idle, poll_wrdma completes.
     set_channel_active(DMAC_CHANNEL0, false);
     assert(backend.poll_wrdma() == BackendPoll::DONE);
+
+    // SPI WR_DONE: the single-line opcode, then the address and dummy bytes.
+    assert(backend.start_wrdone());
+    assert(spi_phase_bytes[SPI_PHASE_0] == 1U);
+    assert(sdk_test_spi1.PHASE_DATA[SPI_PHASE_0] == SPI_WRDONE_COMMAND);
+    assert(spi_phase_bytes[SPI_PHASE_1] == SPI_WRDONE_TRAILING_BYTES);
+    assert(sdk_test_spi1.PHASE_DATA[SPI_PHASE_1] == 0U);
+    assert(backend.poll_wrdone() == BackendPoll::DONE);
 
     std::puts("SDK CRC qualification host register-stub tests passed");
     return 0;
