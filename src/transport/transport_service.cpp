@@ -346,26 +346,31 @@ void TransportService::poll_sender() {
         return;
     }
 
-    // A record is in flight. Enforce its stage deadline before advancing it.
+    // A record is in flight. Advance it first, and enforce the stage deadline only
+    // when the hardware is still busy: after a main-loop stall longer than the
+    // deadline (a blocking log line, for example), a stage that finished during
+    // the stall must complete rather than count as a timeout and fault the epoch.
     const std::uint32_t now = this->backend->now_us();
-    if (this->handle_stage_timeout(now)) return;
+    bool                busy = false;
 
     switch (this->send_stage) {
     case SendStage::CRC:
-        this->poll_crc_stage(now);
+        busy = this->poll_crc_stage(now);
         break;
     case SendStage::WAIT_READY:
-        this->poll_wait_ready_stage(now);
+        busy = this->poll_wait_ready_stage(now);
         break;
     case SendStage::WRDMA:
-        this->poll_wrdma_stage(now);
+        busy = this->poll_wrdma_stage(now);
         break;
     case SendStage::WRDONE:
-        this->poll_wrdone_stage(now);
+        busy = this->poll_wrdone_stage(now);
         break;
     case SendStage::IDLE:
         break;
     }
+
+    if (busy) this->handle_stage_timeout(now);
 }
 
 void TransportService::start_next_chunk() {
@@ -458,9 +463,10 @@ bool TransportService::handle_stage_timeout(std::uint32_t now) {
     return true;
 }
 
-void TransportService::poll_crc_stage(std::uint32_t now) {
+bool TransportService::poll_crc_stage(std::uint32_t now) {
     std::uint32_t     crc = 0U;
     const BackendPoll result = this->backend->poll_crc(crc);
+    if (result == BackendPoll::PENDING) return true;
     if (result == BackendPoll::ERROR) {
         ++this->status_report.crc_errors;
         this->fail_stage(this->backend->cancel_crc());
@@ -471,19 +477,23 @@ void TransportService::poll_crc_stage(std::uint32_t now) {
         this->send_stage = SendStage::WAIT_READY;
         if (this->backend->c5_ready()) this->try_start_wrdma(now);
     }
+    return false;
 }
 
-void TransportService::poll_wait_ready_stage(std::uint32_t now) {
+bool TransportService::poll_wait_ready_stage(std::uint32_t now) {
     // C5 is not ready to receive. Count the low poll and try again on the next one.
+    // The READY wait has no deadline.
     if (!this->backend->c5_ready()) {
         ++this->status_report.ready_low_polls;
-        return;
+        return false;
     }
     this->try_start_wrdma(now);
+    return false;
 }
 
-void TransportService::poll_wrdma_stage(std::uint32_t now) {
+bool TransportService::poll_wrdma_stage(std::uint32_t now) {
     const BackendPoll result = this->backend->poll_wrdma();
+    if (result == BackendPoll::PENDING) return true;
     if (result == BackendPoll::ERROR) {
         ++this->status_report.dma_errors;
         this->fail_stage(this->backend->cancel_wrdma());
@@ -497,16 +507,19 @@ void TransportService::poll_wrdma_stage(std::uint32_t now) {
             this->stage_deadline_us = now + WORKER_TIMEOUT_US;
         }
     }
+    return false;
 }
 
-void TransportService::poll_wrdone_stage(std::uint32_t) {
+bool TransportService::poll_wrdone_stage(std::uint32_t) {
     const BackendPoll result = this->backend->poll_wrdone();
+    if (result == BackendPoll::PENDING) return true;
     if (result == BackendPoll::ERROR) {
         ++this->status_report.spi_errors;
         this->fail_stage(this->backend->cancel_wrdone());
-    } else if (result == BackendPoll::DONE) {
+    } else {
         this->finish_record();
     }
+    return false;
 }
 
 void TransportService::release_active_chunk() {

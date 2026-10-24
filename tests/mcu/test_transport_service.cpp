@@ -459,6 +459,41 @@ void test_worker_transitions() {
         rig.expect(0U, 0U, 1U, 0U, 1U, CaptureState::FAULT);
     }
 
+    // Main-loop stall: a stage whose hardware finished while the loop was away for
+    // longer than the deadline completes the record instead of timing out.
+    {
+        WorkerRig rig;
+        rig.backend.hold_crc(true);
+        rig.queue_chunk();
+        rig.poll(2U);
+        rig.backend.advance(5000U);
+        rig.backend.hold_crc(false);
+        rig.poll(1U);
+        rig.expect(0U, 0U, 0U, 0U, 1U, CaptureState::RUNNING);
+        rig.poll(3U);
+        rig.expect(0U, 0U, 0U, 1U, 0U, CaptureState::RUNNING);
+    }
+    {
+        WorkerRig rig;
+        rig.backend.hold_wrdma(true);
+        rig.queue_chunk();
+        rig.poll(3U);
+        rig.backend.advance(5000U);
+        rig.backend.hold_wrdma(false);
+        rig.poll(3U);
+        rig.expect(0U, 0U, 0U, 1U, 0U, CaptureState::RUNNING);
+    }
+    {
+        WorkerRig rig;
+        rig.backend.hold_wrdone(true);
+        rig.queue_chunk();
+        rig.poll(4U);
+        rig.backend.advance(5000U);
+        rig.backend.hold_wrdone(false);
+        rig.poll(1U);
+        rig.expect(0U, 0U, 0U, 1U, 0U, CaptureState::RUNNING);
+    }
+
     // Stage timeouts: a stage held past the 1001 us deadline faults the epoch. The pending
     // chunk is released only when the cancel is accepted (refuse == 0).
     for (unsigned int refuse = 0U; refuse < 2U; ++refuse) {

@@ -78,10 +78,12 @@ private:
     void start_next_chunk();
     void try_start_wrdma(std::uint32_t now);
     bool handle_stage_timeout(std::uint32_t now);
-    void poll_crc_stage(std::uint32_t now);
-    void poll_wait_ready_stage(std::uint32_t now);
-    void poll_wrdma_stage(std::uint32_t now);
-    void poll_wrdone_stage(std::uint32_t now);
+    // Each stage poll returns true while its hardware is still busy, the only
+    // case in which the stage deadline applies.
+    bool poll_crc_stage(std::uint32_t now);
+    bool poll_wait_ready_stage(std::uint32_t now);
+    bool poll_wrdma_stage(std::uint32_t now);
+    bool poll_wrdone_stage(std::uint32_t now);
     void release_active_chunk();
     void finish_record();
     void fail_record();
