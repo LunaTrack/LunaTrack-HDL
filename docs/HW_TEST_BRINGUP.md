@@ -295,11 +295,17 @@ How to read the frame report:
   to turn it off), a pattern of identical rows keeps the row 0 deviation within
   6 (twice the codec error of 3); larger values point to pixel errors on the
   camera flex. Test the pattern before judging a live image.
-- `capture_status stayed LOW` is expected with one camera. Toggles on the other
-  streams mean the unconnected DVP0 or DVP1 PCLK inputs are picking up noise.
-  The `capture_status` line (GPIO4 bit 4) is therefore not yet tested on
-  hardware; an MCU poll after stop could not catch the roughly 300 ns pulse
-  LIFECYCLE gives while a gate closes. Check it once all three cameras run.
+- Stage 2 configures every GC0308 that answers and gives the capture test the
+  camera mask. `capture_status` must go HIGH exactly when all three cameras run,
+  and a capture with the wrong level fails. Chunk toggles on a stream without a
+  camera mean its PCLK input picks up noise and fail the capture; toggles of the
+  other cameras are expected and only counted. `c S` and `s N S` capture stream
+  S (DVP2 by default). An MCU poll after stop cannot catch the roughly 300 ns
+  pulse LIFECYCLE gives while a gate closes, so only the rising acknowledgment
+  is checked.
+- Three cameras (2026-10-24): stage 2 reported cameras 0x7, `c 0`, `c 1` and
+  `c 2` each saw `capture_status` go HIGH, and `s 10 0`, `s 10 1` and `s 10 2`
+  ran without errors or `ahb_ovf`.
 - If PCLK keeps running while the subsampler skips pixels (P1:0x53 bit 7 clear),
   each skipped pixel would also be clocked in. The row would then fill after 112
   output pixels, each followed by a skipped one, and the PNG would show the left
@@ -385,10 +391,11 @@ Stage 5 checks the three AG32-to-C5 connections with the production AG32
 transport code: UART1 control, the READY line and SPI1 QIO records. The C5 runs
 the `feature/hw-test` firmware of the `facial_v2_c5` repository (ESP-IDF 6.0).
 
-Only one log can be watched at a time: the AG32 console needs the debugger
-connector and the C5 log needs USB, and both supply the board. So the AG32 runs
-the link test by itself and the C5 log judges every part of it. Flash the AG32
-with the debugger, then unplug it and run the board from the C5's USB.
+The debugger and the C5's USB both supply the board, so they cannot be connected
+at once. Flash the AG32 with the debugger, then unplug it and run the board from
+the C5's USB. The AG32 console then goes through the ESP32-S3 UART bridge
+(`tools/s3-dbg-tool`) on J1 (TX, RX and GND only), so both logs can be watched.
+The AG32 also runs the link test by itself, so the C5 log alone can judge it.
 
 AG32 side (`src/hw_test/link_test.cpp`): hw-test initializes the production
 `TransportService` after stage 2. The service stays STOPPED, so it never raises
@@ -399,14 +406,27 @@ of 1000 records on stream 2, each burst a new epoch, with 50 ms between bursts.
 Each record goes through the record sender's backend calls: CRC0 by DMA,
 WAIT_READY, WRDMA (command 0xA3, one quad address byte, the 18-byte header in
 five quad phases, the payload by DMA) and WR_DONE (0x07). Payload byte i is
-i + sequence. The CRC0 result goes on the wire, as in production, and is also
-compared with a software CRC-32 on the AG32. Console commands, when the debugger
-is connected: `a` turns the bursts off and on (turn them off for stages 3 and
-4), `t [N]` (hex, default 1000) sends one burst with a full report (records per
-second, Mbps including the test's own payload fill and software CRC check,
-average time per stage), and `y` prints READY and the control channel's error counters. `c`,
-`s` and `i` do not poll the control channel, so the C5 counts a few control
-timeouts while they run.
+i + sequence, filled a word at a time. The CRC0 result goes on the wire, as in
+production. Console commands:
+
+- `a` turns the bursts off and on (turn them off for stages 3 and 4). The
+  bursts skip the software CRC check, since the C5 checks every CRC.
+- `t [N]` (hex, default 1000) sends one burst and also compares CRC0 with a
+  software CRC-32 on the AG32 (about 1.2 ms per record). `f [N]` sends without
+  that check, at the production rate.
+- Both print records per second and Mbps, the average time per stage (poll,
+  fill, CRC0, check, READY, WRDMA setup, wire, halt, WR_DONE, read from the
+  mcycle counter), the production stages alone and the theoretical wire time.
+- `k DD` sets the SPI1 clock to SYSCLK / DD until reset. Only even dividers
+  are accepted: `k 5` measured exactly like `k 4`, so odd dividers appear to
+  round down.
+- `y` prints READY and the control channel's error counters.
+- `c`, `s` and `i` do not poll the control channel, so the C5 counts a few
+  control timeouts while they run.
+
+hw-test builds at `-Os` like the release build. At the debug default `-Og` the
+CPU-side stages took about five times longer (WRDMA setup 35 us instead of 5 us)
+and did not represent the production record sender.
 
 C5 side (`facial_v2_c5/main/`): SPI2 half-duplex QIO slave in segment mode on
 the IO_MUX pins (IO0..IO3 GPIO7, 2, 5, 4; SCK GPIO6; CSN GPIO10), eight 1,440-byte
@@ -430,13 +450,26 @@ Findings so far (2026-10-23):
   with a GPIO interrupt on GPIO10).
 - CRC0 matches the software CRC-32 (0 mismatches). The 1,354 us first measured
   for CRC0 also held the test's own software CRC-32 check, now timed as the
-  separate `check` stage (about 1,240 us). With the payload fed to CRC0 as
-  32-bit DMA words, CRC0 takes 60 us per record.
-- Production cost per record is CRC0 60 + READY 8 + WRDMA 196 + WR_DONE 14 =
-  278 us, about 3,600 records/s or 40.8 Mbps for 1,418-byte records: just over
-  the 40 Mbps target. The `t` report still shows about 6.3 Mbps because the test
-  payload fill (245 us) and the software check run on every record. WRDMA holds
-  142 us of quad data at 20 MHz, so a faster SPI clock is the next lever.
+  separate `check` stage. With the payload fed to CRC0 as 32-bit DMA words,
+  CRC0 takes 34 us per record at `-Os`.
+- Throughput (2026-10-24, `-Os`, `f 3E8`). Average per record:
+
+  | SPI1 | poll | CRC0 | READY | WRDMA setup | wire (theory) | halt | WR_DONE | production stages | measured |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 20 MHz | 7.4 | 33.7 | 0.6 | 4.8 | 142.8 (142.7) | 1.4 | 3.0 | 194.1 us, 58.4 Mbps | 52.5 Mbps |
+  | 40 MHz | 7.5 | 33.7 | 30.1 | 4.8 | 71.5 (71.3) | 1.4 | 2.3 | 151.6 us, 74.8 Mbps | 65.3 Mbps |
+
+  The measured rate also includes the test's payload fill (about 22 us). The
+  wire time matches the SPI clock, so the payload DMA keeps SPI1 fed even at
+  40 MHz. A DMA burst cannot help anyway: SPI1 has no TX FIFO, only the one
+  32-bit PHASE_DATA register that the DMA refills after each word (manual
+  section 21.2.3).
+- At 40 MHz the C5 receives cleanly, about 104,000 records with no CRC, header,
+  pattern or sequence error, but the hw-test C5 firmware's checker cannot keep
+  up with 5,000 records/s: 971 of 1,000 records waited for READY, `behind`
+  grew by about 4,870 per second and the C5 counted control timeouts during the
+  bursts. Production keeps 20 MHz, which meets the target with margin; 40 MHz is
+  headroom to reconsider with the production C5 firmware (stage 6).
 - Dummy clocks. The C5 slave latched command 0xA3 and address 0 but counted
   11,312 data bits, 1,414 bytes: the ESP32 slave half-duplex protocol puts 8
   dummy clocks after the address (ESP-IDF's master uses 8 in every line mode on
@@ -484,7 +517,7 @@ Pass criteria (all from the C5 log):
 | C5 boot | CRC-32 self-test 0xCBF43926, SPI and UART started | Pass (2026-10-23) |
 | Control | HELLO and STATUS ACKs, control timeouts and bad frames stay 0 | Pass: round trip about 1 to 2 ms, 0 bad frames. The one timeout per READY hold is the AG32 waiting out its 100 ms READY timeout without polling the control channel |
 | Framing | first records 1,418 bytes, header and pattern correct | Pass after the WRDMA dummy clocks and the WR_DONE address and dummy clocks |
-| Records | `len`, `hdr`, `seq`, `pat` stay 0 over 100,000 or more records | 0 errors over 18,570 records in bursts, plus single runs of 1,000 and 3,640 all received; 100,000 not reached yet |
+| Records | `len`, `hdr`, `seq`, `pat` stay 0 over 100,000 or more records | Pass (2026-10-24): about 147,000 records at 20 MHz and 104,000 at 40 MHz with no new error. `len 1` dates from before these runs and did not grow |
 | CRC0 | `crc` stays 0 | Pass: 0 CRC errors, CRC0 matches the software CRC-32 |
 | READY | every READY hold ok (at most one record while held) | Pass: 0 records while held, CS down to 2 edges per second |
-| Throughput | note records/s and Mbps; the transport target is 40 Mbps sustained | Marginal pass (estimate): production path about 278 us per record, 40.8 Mbps. Per record: CRC0 60 us (32-bit DMA), READY 8 us, WRDMA 196 us, WR_DONE 14 us. The test itself reports 6.3 Mbps, because of its payload fill (245 us) and software CRC check (1,240 us) |
+| Throughput | note records/s and Mbps; the transport target is 40 Mbps sustained | Pass at 20 MHz: the C5 measured 42 to 44 Mbps sustained over the automatic bursts (including the 50 ms pauses), with READY never falling behind. A single burst runs at 52.5 Mbps, and the production stages alone take 194 us per record (58.4 Mbps) |
