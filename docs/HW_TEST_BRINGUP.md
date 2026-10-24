@@ -468,8 +468,8 @@ Findings so far (2026-10-23):
   pattern or sequence error, but the hw-test C5 firmware's checker cannot keep
   up with 5,000 records/s: 971 of 1,000 records waited for READY, `behind`
   grew by about 4,870 per second and the C5 counted control timeouts during the
-  bursts. Production keeps 20 MHz, which meets the target with margin; 40 MHz is
-  headroom to reconsider with the production C5 firmware (stage 6).
+  bursts. Production kept 20 MHz at this point; stage 6 showed the limit was
+  the C5 checker, and production moved to 26.7 MHz (see stage 6).
 - Dummy clocks. The C5 slave latched command 0xA3 and address 0 but counted
   11,312 data bits, 1,414 bytes: the ESP32 slave half-duplex protocol puts 8
   dummy clocks after the address (ESP-IDF's master uses 8 in every line mode on
@@ -521,3 +521,80 @@ Pass criteria (all from the C5 log):
 | CRC0 | `crc` stays 0 | Pass: 0 CRC errors, CRC0 matches the software CRC-32 |
 | READY | every READY hold ok (at most one record while held) | Pass: 0 records while held, CS down to 2 edges per second |
 | Throughput | note records/s and Mbps; the transport target is 40 Mbps sustained | Pass at 20 MHz: the C5 measured 42 to 44 Mbps sustained over the automatic bursts (including the 50 ms pauses), with READY never falling behind. A single burst runs at 52.5 Mbps, and the production stages alone take 194 us per record (58.4 Mbps) |
+
+## Stage 6 — C5 to PC over Wi-Fi
+
+The C5 hw-test firmware (`feature/hw-test` of `facial_v2_c5`) joins a 5 GHz
+access point and forwards every AG32 record to the PC as one UDP datagram; the
+PC checks them with `tools/stage6_receiver.py` in that repository. The AG32
+side is the unchanged stage 5 hw-test, which sends records whenever READY is
+high. The runs below set SPI1 with `k`; the AG32 now boots at 26.7 MHz.
+
+- Wi-Fi: station, 5 GHz only, up to 802.11ax (HE20 on the C5), power save off.
+  The credentials live in the git-ignored `main/secrets.hpp`.
+- Data path: each SPI receive buffer is the payload of a lwIP `netbuf_alloc()`
+  buffer with room for the UDP, IP and link headers in front, so
+  `netconn_sendto()` hands the record to the Wi-Fi driver by reference with no
+  copy. When the driver has no free TX buffer the send retries every 1 ms for
+  up to 100 ms; the receiver's buffers run out meanwhile and READY drops, so
+  the AG32 waits instead of losing records.
+- Discovery: the C5 broadcasts the control v2 `DISCOVERY` every second on UDP
+  port 47530 while no PC streams. The PC asks for the records with a hw-test
+  `STREAM` request to port 47531, repeated every second; the C5 stops after
+  5 s without one. The v2 handshake and session control are not part of this
+  stage.
+- While a PC streams, the C5 counts the records and checks only their length;
+  without a PC it checks each record as in stage 5. The C5 now builds with -O2
+  (`sdkconfig.defaults`); stage 5 ran at -Og.
+
+Procedure:
+
+1. Flash the AG32 hw-test as in stage 5 and power the board from the C5 USB.
+2. Copy `main/secrets.hpp.example` to `main/secrets.hpp` in `facial_v2_c5` and
+   fill in the SSID and password, then delete `sdkconfig` (it is generated from
+   `sdkconfig.defaults`) and run `idf.py -p <port> flash monitor`. Expect
+   `Wi-Fi: got address` and, every 10 s, the channel, PHY mode and RSSI.
+3. On the PC, on the same network: `python tools/stage6_receiver.py`. Allow
+   Python through the Windows firewall for UDP; without the broadcast, pass the
+   C5 address with `--c5`. The C5 prints `UDP: streaming records to`.
+4. Let it run for a few minutes, then repeat with `k 06` (26.7 MHz) and `k 04`
+   (40 MHz) on the AG32.
+
+Results (2026-10-25), end to end at the PC, over the AG32 automatic bursts:
+
+| SPI1 | PC Mbps | rec/s | C5 `retry` / `drop` | C5 `behind` | Control timeouts | C5 heap free / minimum / largest |
+|---|---|---|---|---|---|---|
+| 20 MHz (`k 08`) | 43.4 | 3,822 | 0 / 0 | 77 | 0 | 121 / 31.6 / 111 KB |
+| 26.7 MHz (`k 06`) | 48 to 50 | 4,200 to 4,500 | 232 / 0 | about 530 | 0 | 138 / 34.9 / 102 KB, fresh boot |
+| 40 MHz (`k 04`) | 56 to 57 | 4,900 to 5,000 | 1,147 / 0 | 746,820 | 1 of 1,011, at the start | 63 / 29.7 / 22.5 KB |
+
+- No record was lost, reordered or corrupted at any speed: 676,000 records at
+  20 MHz, 2.39 million at 40 MHz and 390,000 at 26.7 MHz, all with 0 `lost`,
+  `order`, `len`, `hdr`, `crc` and `pat` on the PC. `epochs` counts the AG32
+  bursts, each of which starts a new epoch.
+- The link stayed clean with deliberate interference near the antenna at
+  -62 dBm.
+- At 40 MHz Wi-Fi is the limit: the SPI link outruns the radio, the Wi-Fi
+  driver keeps most of its 64 TX buffers queued, `retry` and `behind` count the
+  resulting READY back-pressure (no loss), and the heap's largest free block
+  shrinks to 22.5 KB. At 26.7 MHz the radio keeps up with only occasional
+  retries.
+- The many control timeouts of stage 5 at 40 MHz came from the C5 checker at
+  -Og; with the forwarding firmware at -O2 there is at most one, at startup.
+- Decision (2026-10-25): production SPI1 moves from 20 MHz (SYSCLK / 8) to
+  26.7 MHz (SYSCLK / 6), about 25 % above the 40 Mbps target without saturating
+  Wi-Fi. 40 MHz adds only about 7 Mbps and keeps the radio and the C5 heap at
+  their limit.
+- For production, `CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM` of about 32 would
+  halve the worst-case heap held by queued frames.
+
+Pass criteria:
+
+| Step | Pass | Result |
+|---|---|---|
+| Wi-Fi | associates on 5 GHz (HE20 or VHT20), RSSI noted | Pass: channel 36, HE20, RSSI -32 to -47 dBm, 0 disconnects |
+| Discovery | the PC tool prints the `DISCOVERY` and starts streaming | Pass |
+| Records | `len`, `hdr`, `crc`, `pat` stay 0 on the PC over 100,000 or more records | Pass at all three speeds |
+| Loss | `lost` and `order` stay 0, C5 `drop` stays 0 | Pass at all three speeds |
+| Throughput | PC Mbps; the transport target is 40 Mbps sustained | Pass: 43.4 Mbps at 20 MHz, 48 to 50 at 26.7 MHz, 56 to 57 at 40 MHz |
+| 40 MHz | as above with `k 04`; note C5 `retry`, `behind` and control timeouts | Pass, Wi-Fi limited (see above) |
