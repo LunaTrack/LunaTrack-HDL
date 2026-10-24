@@ -636,7 +636,10 @@ it. Cause: `TransportService::poll_sender()` checked the stage deadline before
 polling the hardware, and the AG32 `capture:` line blocks the main loop for
 about 9 ms, so a stage that had finished during the print was declared timed
 out. The sender now polls the stage first and applies the deadline only while
-the hardware is still busy (host test "main-loop stall"). Stream 1 arrived at
+the hardware is still busy (host test "main-loop stall"). That left CRC errors
+about once a minute: the CRC stage chains its payload DMA in the first poll
+after the stall and is still busy then. A poll gap longer than the deadline now
+restarts the deadline; a real hang still times out once polling is regular. Stream 1 arrived at
 about 170 records/s but never decoded a frame: no frame delimiter in its
 stream (see below).
 
@@ -645,7 +648,9 @@ Second run, with the stall fix: one epoch for about 240 s with no fault. Streams
 look correct. The PC counted 0 `lost`, `order`, `len`, `hdr` and `crc` and no
 decode discard; the AG32 counted no overrun and no CRC0, DMA or SPI error; the
 C5 had no retry or drop, with the heap minimum at 124 KB. About 7.2 Mbps for
-the three streams.
+the three streams. With the second fix, a 660 s run stayed in epoch 1 with no
+restart and no CRC0, DMA or SPI error: about 436,000 records, 0 lost, and
+16,230 frames on each of streams 0 and 2 (24.6 fps), 7.5 Mbps average.
 
 Camera 1 (DVP1) is a hardware fault, not a transport one. Its records arrive
 intact (165 to 215 records/s, following the scene), but its stream carries no
@@ -656,6 +661,19 @@ transport, shows frame 0 still unterminated after 143,536 pixels (a frame is
 of DVP0 and DVP1 moved the fault to stream 0, so it travels with the camera
 module (its sensor or FPC, most likely HREF), not with the main PCB or the
 FPGA. Recheck with a replacement module.
+
+Known hw-test limitation, won't fix (2026-10-25): when the PC stops the
+receiver, the C5 hw-test returns to its stage 5 checker before its
+`STOP_CAPTURE` (sent up to 100 ms later) has stopped the AG32. The checker then
+reports the last camera records as `bad pattern` and dumps them on the 115200
+baud console, which blocks the C5 receiver task long enough to hold READY low;
+the AG32 queues overrun, the service latches FAULT and answers the STOP with
+NACK. The records themselves are intact, so the test result is unaffected.
+The service stays in FAULT, which refuses `START_CAPTURE` (only
+`RESTART_CAPTURE` leaves it), and the C5 hw-test sends RESTART only while it
+tracks a running capture: reset the AG32 before the next receiver run, or the
+C5 keeps getting NACK for its START. Production firmware has no stage 5 checker;
+the production C5 must still answer a refused START with RESTART.
 
 Expected rates at 24 fps and about 2 bits/pixel (stage 4): about 240 records/s
 and 2.7 Mbps per camera, 8 Mbps for three, well inside the 48 to 50 Mbps the
@@ -684,8 +702,8 @@ Pass criteria:
 | Step | Pass | Result |
 |---|---|---|
 | Start | `EPOCH_STARTED` on the C5, `capture: RUNNING` on the AG32, records on all three streams | Pass (2026-10-25) |
-| Records | PC `lost`, `order`, `len`, `hdr`, `crc` stay 0; AG32 `ovr` and `err` stay 0 | Pass after the stall fix, about 240 s |
+| Records | PC `lost`, `order`, `len`, `hdr`, `crc` stay 0; AG32 `ovr` and `err` stay 0 | Pass after both stall fixes, 660 s |
 | Decode | about 24 fps on each stream, no discards | Streams 0 and 2 pass; stream 1 has no delimiter (faulty camera module, moves with it) |
 | Images | the saved frames show the three camera views correctly | Streams 0 and 2 correct; stream 1 open |
-| Stop and restart | STOP returns the AG32 to STOPPED; a new run starts a new epoch and decodes cleanly | |
+| Stop and restart | STOP returns the AG32 to STOPPED; a new run starts a new epoch and decodes cleanly | hw-test limitation: the stop faults the AG32 (see the won't-fix note); reset it before the next run |
 | Worst case | note Mbps, `pend` and any overrun or RESTART with a detailed scene | |
