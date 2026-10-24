@@ -80,7 +80,7 @@ void fill_payload(std::uint32_t sequence) {
 }
 
 // SPI1 SCLK is SYSCLK divided by the 8-bit SCLK_DIV field, where 0 means 256.
-// Production uses 8 (20 MHz). Dividers below 2 are out of the SDK's range, and
+// Production uses 6 (26.7 MHz). Dividers below 2 are out of the SDK's range, and
 // odd dividers are refused: on the board, 5 gave the same WRDMA wire time as 4
 // (stage 5 bring-up), so SCLK appears to run at SYSCLK / (divider rounded down
 // to even) and the reported clock would be wrong.
@@ -183,7 +183,7 @@ void print_us(std::uint64_t total_cycles, std::uint32_t per_us) {
 void LinkTest::start() {
     std::printf("\n===== stage 5: AG32 to C5 link =====\n");
 
-    // Configures SPI1 (20 MHz QIO), UART1 (921600), CRC0, DMA and the GPIO lines,
+    // Configures SPI1 (26.7 MHz QIO), UART1 (921600), CRC0, DMA and the GPIO lines,
     // and enables interrupts. The service stays STOPPED.
     this->service.initialize();
     this->report();

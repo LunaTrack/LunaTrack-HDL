@@ -16,8 +16,12 @@ receivers must migrate to the [v2 data record](../protocol/v2/DATA_RECORD.md).
 
 ## Electrical and peripheral contract
 
-- AG32 FlashSPI1 is the master at 20 MHz (`SYSCLK / 8`) and uses QIO data
-  phases.  SPI0 is not part of this transport.
+- AG32 FlashSPI1 is the master at 26.7 MHz (`SYSCLK / 6`) and uses QIO data
+  phases.  SPI0 is not part of this transport. The SDK enum names only
+  power-of-two dividers; the backend writes 6 into the 8-bit SCLK_DIV field.
+  Bring-up stage 6 measured 43.4 Mbps sustained to the PC at 20 MHz, 48 to 50 at
+  26.7 MHz and 56 to 57 at 40 MHz, where Wi-Fi is the limit; all three were
+  free of loss and corruption (`docs/HW_TEST_BRINGUP.md`).
 - ESP32-C5 SPI2 is an ESP-IDF SPI Slave Half Duplex QIO slave.
 - The data transfer is unidirectional, AG32 to C5.  C5 must post a DMA receive
   descriptor before asserting its active-high `READY` output to AG32.
@@ -30,7 +34,7 @@ receivers must migrate to the [v2 data record](../protocol/v2/DATA_RECORD.md).
   the bus and does not need a separate long route to pin 38.
 - PCB routing recommendation: route PIN_51..PIN_56 as one short, solid-ground-
   referenced single-ended bus, with SCK and IO0..IO3 length-matched closely
-  enough for the 20 MHz edge rate. Place optional 22--33 ohm source-series
+  enough for the 26.7 MHz edge rate (40 MHz was clean on the bring-up board). Place optional 22--33 ohm source-series
   damping footprints at the AG32 end of SCK and the four QIO outputs, and a
   22--47 ohm option on CSN. Keep the bus away from camera PCLK and the XCLK
   buffer outputs; do not route it across a split reference plane. UART1 and
@@ -202,8 +206,9 @@ a frame-snapshot source. The main loop owns the nonblocking CRC -> WRDMA ->
 WR_DONE worker and checks `ahb_ovf`. Neither the ISR nor overflow handling can
 derive frame metadata from the removed GPIO signals.
 
-The existing worker uses SPI DMA channel 0 and CRC0 DMA channel 1. Software
-CRC remains the independent reference; control CRC-16 uses software. Its
+The existing worker uses SPI DMA channel 0 and CRC0 DMA channel 1. CRC0 takes
+the 14 metadata bytes as byte DMA and a word-aligned payload as 32-bit DMA.
+Software CRC remains the independent reference; control CRC-16 uses software. Its
 CRC/DMA and SPI phase deadlines are 1 ms, and its STOP deadline is 10 ms.
 These are firmware limits, not FPGA timing guarantees; START includes camera
 VSYNC waiting. Timeout or peripheral error enters FAULT without unbounded
@@ -212,8 +217,9 @@ on STOP, discards CRC-only and queued jobs, and finishes old worker ownership
 before SRAM slots are reused for the next epoch. This SPI policy does not
 imply that FPGA AHB writes are drained. Old-epoch records remain discardable.
 
-CRC-32 hardware settings and DMA byte order must be qualified against the
-software/golden reference on the actual AG32 before hardware acceptance.
+CRC-32 hardware settings and DMA byte order were qualified on the board in
+bring-up stage 5: CRC0 matched the software CRC-32 on every record, and the C5
+and the PC found no CRC error over millions of records in stages 5 and 6.
 No fallback result counts as hardware CRC or throughput qualification.
 
 ## UDP record format
@@ -244,13 +250,26 @@ resets decoder state; sequence wrap within an epoch does not. There is no
 capture-start chunk flag. Version 1 receivers must reject version 2 rather
 than interpret the shifted fields as old metadata.
 
-The C5 buffer policy remains eight buffers with word-aligned storage, at least
-four posted to SPI, and READY asserted only with at least two usable receive
-descriptors. The received and forwarded record length is 1,418 bytes, even if
-its storage allocation is rounded for alignment. Forward records through custom
-LwIP pbufs that reference the DMA buffer; the Wi-Fi driver's one internal TX
-copy is accepted. The C5 implementation still requires this layout migration.
-Return a buffer to the SPI pool only from the custom pbuf free callback.
+The C5 buffer policy is eight buffers with word-aligned storage, at least
+four posted to SPI, and READY asserted only with at least two posted receive
+descriptors. READY follows the SPI driver's receive callback in the SPI
+interrupt, so a blocked task can never leave it high without buffers. The
+received and forwarded record length is 1,418 bytes, even if its storage
+allocation is rounded for alignment (1,440 bytes in the hw-test firmware).
+
+Forward records without a copy: each receive buffer is the payload of a lwIP
+`netbuf_alloc()` buffer, which reserves room in front for the UDP, IP and link
+headers, and is sent with `netconn_sendto()` after trimming it to the received
+length. lwIP writes the headers in place and the Wi-Fi netif hands the single
+pbuf to the driver by reference (`esp_wifi_internal_tx_by_ref`). A `PBUF_REF`
+pbuf or `netbuf_ref()` would make lwIP chain a separate header pbuf, which the
+Wi-Fi netif copies. The sent netbuf is deleted at once and a fresh one posted;
+the driver's reference frees the record after transmission. When the driver
+has no free TX buffer the send waits and retries, so the receive buffers run
+out and READY back-pressures the AG32 instead of dropping records. LP RAM must
+stay out of the heap (`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n`): lwIP
+allocates with plain `malloc`, and the SPI DMA cannot reach LP RAM. The C5
+hw-test firmware (`facial_v2_c5`, `feature/hw-test`) implements this path.
 
 ## COBS UART control messages
 
@@ -301,12 +320,20 @@ removed; the protocol codec builds and validates v2 data records.
 The MCU host tests cover lifecycle acknowledgment delays, reset baselines,
 overflow/recovery, worker faults and ownership, v2 framing/CRC, and exact SPI
 header phase lengths through fake SDK peripherals. Production debug/release
-builds do not execute the peripherals. C5/PC data
-receivers remain migration work; their old tests do not qualify v2 integration.
+builds do not execute the peripherals.
+
+Board bring-up (`docs/HW_TEST_BRINGUP.md`) has qualified the physical transport
+with the hw-test firmware: CRC0 and its DMA, the WRDMA and WR_DONE framing,
+READY flow control and the UART1 control link (stage 5), and the C5 forwarding
+v2 records over 5 GHz Wi-Fi to a PC checker without loss (stage 6). The
+production C5 firmware (PC control v2 handshake and session control, AG32
+control forwarding) and the PC application's v2 data receiver remain migration
+work.
 
 The current FPGA functional verification covers the real lifecycle/DVP path,
 continuous entropy streams, halfword pairing, AHB stalls/reset, and the SDK
 SRAM model; see [pipeline functional verification](verification/pipeline_redesign_functional_20261012.md)
 and [registered FIFO verification](verification/registered_fifo_20261013.md).
 Neither FPGA simulation nor a passing fit proves
-AG32 CRC0/DMA execution, C5 reception, or sustained physical transport.
+AG32 CRC0/DMA execution, C5 reception, or sustained physical transport; those
+come from the bring-up stages above.

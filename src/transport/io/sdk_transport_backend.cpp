@@ -30,6 +30,11 @@ constexpr DMAC_ChannelNumTypeDef CRC_DMA_CHANNEL = DMAC_CHANNEL1;
 // WRDMA phases 1-6 carry the address, dummy bytes and header, at most four bytes each.
 static_assert(SPI_WRDMA_PREAMBLE_BYTES + TRANSPORT_HEADER_BYTES <= 6U * sizeof(std::uint32_t),
               "WRDMA preamble and header exceed SPI1 phases 1-6");
+// SPI1 SCLK = SYSCLK (160 MHz) / 6 = 26.7 MHz. The SDK names only power-of-two
+// dividers, but the 8-bit field takes any even value (odd values act as the next
+// lower even one). In bring-up stage 6 this sustained 48-50 Mbps to the PC with
+// little Wi-Fi back-pressure; 40 MHz only added Wi-Fi-limited headroom.
+constexpr SPI_SclkDivTypeDef SPI1_SCLK_DIV6 = static_cast<SPI_SclkDivTypeDef>(6U << SPI_CTRL_SCLK_DIV_OFFSET);
 // Upper bound for the halt waits in halt_crc_dma_blocking(), so cancellation cannot hang.
 constexpr std::uint32_t CRC_HALT_TIMEOUT_US = 1000U;
 
@@ -77,7 +82,7 @@ public:
         PERIPHERAL_ENABLE(DMAC, 0);
         PERIPHERAL_ENABLE(CRC, 0);
         DMAC_Init();
-        SPI_Init(SPI1, SPI_CTRL_SCLK_DIV8);
+        SPI_Init(SPI1, SPI1_SCLK_DIV6);
         UART_Init(UART1, UART_BAUDRATE_921600, UART_LCR_DATABITS_8, UART_LCR_STOPBITS_1, UART_LCR_PARITY_NONE, UART_LCR_FIFO_16);
 
         // CRC0 configuration, then global interrupts last.

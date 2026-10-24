@@ -23,7 +23,7 @@ namespace ft::hw_test {
 //   t [N]       send N synthetic records to the C5 (default 1000), with a software
 //               CRC-32 check of CRC0 on each
 //   f [N]       the same without the software check: the production record rate
-//   k DD        set SPI1 SCLK to SYSCLK / DD (even; production: 8, 20 MHz) until reset
+//   k DD        set SPI1 SCLK to SYSCLK / DD (even; production: 6, 26.7 MHz) until reset
 //   a           turn the automatic record bursts to the C5 on or off (on at boot)
 //   o VV [N]    close each record with opcode VV and N zero bytes (address and
 //               dummy clocks); `o 7 2` is the production WR_DONE and the default

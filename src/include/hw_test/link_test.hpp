@@ -37,7 +37,7 @@ public:
     void send_records(std::uint32_t count, bool quiet, bool verify);
 
     // Sets the SPI1 clock to SYSCLK / divider (even, 2..256) until the next reset, to
-    // find the fastest clock the C5 receives cleanly. Production uses 8 (20 MHz).
+    // find the fastest clock the C5 receives cleanly. Production uses 6 (26.7 MHz).
     void set_spi_divider(std::uint32_t divider);
 
     // Sets how each record is closed, to find what the C5 slave accepts. Opcode
