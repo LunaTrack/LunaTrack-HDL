@@ -92,7 +92,7 @@ The C5 handles device parameters alone. All are global except the string.
 
 | Param | Name | Target | Range | Default | Meaning |
 | ---: | --- | --- | --- | --- | --- |
-| `0x01` | `DATA_ENCRYPTION` | global | 0–2 | 1 | Data record encryption policy: 0 off, 1 the PC may ask for it, 2 always. See [Data encryption](CONTROL_UDP.md#data-encryption). Lowering it needs `CONFIRM` and affects only later connections. |
+| `0x01` | `DATA_ENCRYPTION` | global | 0–2 | 1 | Data record encryption policy: 0 off, 1 the PC may ask for it, 2 always. See [Data encryption](CONTROL_UDP.md#data-encryption). Lowering it with `SET` needs `CONFIRM` and affects only later connections. `RESET` never lowers it: it keeps the current value when the default is lower. |
 | `0x02` | `LOG_FORWARD` | global | bitmask 0–3 | 0 | Sources sent to the PC as `LOG`: bit 0 C5, bit 1 AG32. |
 | `0x03` | `LOG_LEVEL_C5` | global | 0–3 | 2 | Lowest C5 level kept: 0 error, 1 warning, 2 info, 3 debug. Applies to the console, the log ring and `LOG`. |
 | `0x04` | `LOG_LEVEL_AG32` | global | 0–3 | 2 | Lowest AG32 level kept; the C5 sends it to the AG32 with `SET_LOG_LEVEL`. |
@@ -103,7 +103,7 @@ The C5 handles device parameters alone. All are global except the string.
 | `0x09` | `STATUS_LED_CAPTURE_OFF` | global | 0–1 | 0 | 1 = the status LED is dark while capture is `RUNNING`, so it does not light the scene. Booting, connecting, update, setup mode and failsafe indications ignore this setting and the brightness. |
 | `0x0A` | `DEBUG_ENABLE` | global | 0–1 | 0 | Allows `RAW_REG`. |
 | `0x20` | `DEVICE_NAME` | string | 1–32 UTF-8 bytes | `facial-v2-XXXX` | Name in `DISCOVERY`; `XXXX` is the last two `device_id` bytes in hexadecimal. |
-| `0x7F` | `CONFIRM` | global | `0x4D524643` | — | Confirmation entry, not a setting. It must appear in a `SET` that lowers `DATA_ENCRYPTION`; it is ignored otherwise and is not echoed. |
+| `0x7F` | `CONFIRM` | global | `0x4D524643` | — | Confirmation entry, not a setting. It must appear in a `SET` that lowers `DATA_ENCRYPTION`; it is ignored otherwise, also with another value, and is not echoed. |
 
 Wi-Fi credentials and the device key are deliberately absent: control is not
 encrypted, so they are changed only on the setup page or with the
