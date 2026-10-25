@@ -631,8 +631,10 @@ are answered while a state change is pending.
 
 A sequence gap, duplicate, reordering or CRC failure in the data stream makes
 the PC send `RESTART_CAPTURE` and discard old-epoch decoder state, as in
-version 1. The C5 deasserts READY while forwarding it and resumes forwarding
-after `EPOCH_STARTED`.
+version 1. The C5 keeps READY under normal flow control and keeps forwarding
+while the restart runs: holding READY low would make the AG32 overrun its
+queues. Records of the old epoch may still arrive after `EPOCH_STARTED`; the
+PC drops them by their epoch field.
 
 ## Implementation status
 

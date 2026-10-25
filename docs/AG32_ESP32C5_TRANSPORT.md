@@ -311,9 +311,9 @@ for the appropriate FPGA acknowledgment.
 
 The PC must request `RESTART_CAPTURE` via reliable UDP control when it detects
 a missing, duplicate, or reordered data sequence.  C5 forwards the command
-to UART1, deasserts READY while recovering, and does not resume forwarding
-until it receives `EPOCH_STARTED`.  The PC discards all old-epoch decoder
-state. Firmware update is specified in
+to UART1 and keeps forwarding meanwhile; READY stays under normal flow
+control. The PC drops records of the old epoch and discards all old-epoch
+decoder state. Firmware update is specified in
 [`FIRMWARE_UPDATE.md`](FIRMWARE_UPDATE.md): the C5 updates itself and then
 programs the AG32 over SWD; it needs no UART message.
 
