@@ -1,27 +1,39 @@
 'use strict';
 
 // Rebuilds every control v2 golden vector from its inputs (protocol/v2/CONTROL_UDP.md)
-// and checks verification, tamper rejection and the txid replay window.
+// and checks verification, tamper rejection, the txid replay window and the
+// encrypted data record (protocol/v2/DATA_RECORD.md). With --write it rewrites
+// the derived keys, messages and encrypted record of the vector file instead.
 
 const assert = require('assert');
 const crypto = require('crypto');
-const vectors = require('../../protocol/v2/control_golden_vectors.json');
+const fs = require('fs');
+const path = require('path');
+
+const vectorPath = path.join(__dirname, '../../protocol/v2/control_golden_vectors.json');
+const vectors = require(vectorPath);
+const recordVectors = require('../../protocol/v2/golden_vectors.json');
 
 const MAGIC = 0xc543;
 const VERSION = 2;
 const HEADER_BYTES = 12;
 const TRAILER_BYTES = 16;
-const MAX_BODY_BYTES = 96;
+const MAX_BODY_BYTES = 256;
 const RESPONSE = 0x01;
 const NACK = 0x02;
 const MODE = 0x04;
+const ENCRYPT_DATA = 0x08;
 const TYPE = {
   STATUS: 0x02, CONFIGURE_CAPTURE: 0x03, START_CAPTURE: 0x04, STOP_CAPTURE: 0x05,
-  RESTART_CAPTURE: 0x06, DISCOVERY: 0x20, HANDSHAKE: 0x21, PING: 0x22, PROBE: 0x23,
-  ACK: 0x80, NACK: 0x81, EPOCH_STARTED: 0x82
+  RESTART_CAPTURE: 0x06, CONFIGURE_DEVICE: 0x07, DEVICE_INFO: 0x08, DEVICE_ACTION: 0x09,
+  UPDATE_BEGIN: 0x0a, UPDATE_STATUS: 0x0b, DISCOVERY: 0x20, HANDSHAKE: 0x21, PING: 0x22,
+  PROBE: 0x23, ACK: 0x80, NACK: 0x81, EPOCH_STARTED: 0x82, LOG: 0x83, EVENT: 0x84
 };
+const REASON = { DENIED: 11 };
+const OP = { GET: 0, SET: 1 };
 const LABEL_HANDSHAKE = Buffer.from('FV2HS');
 const LABEL_MESSAGE = Buffer.from('FV2MS');
+const LABEL_DATA = Buffer.from('FV2DK');
 
 function hmac(key, ...parts) {
   return crypto.createHmac('sha256', key).update(Buffer.concat(parts)).digest();
@@ -42,6 +54,19 @@ function u32(value) {
   const out = Buffer.alloc(4);
   out.writeUInt32LE(value);
   return out;
+}
+
+// One numeric configure entry: param, target, value (i32).
+function entry(param, target, value) {
+  const out = Buffer.alloc(6);
+  out[0] = param;
+  out[1] = target;
+  out.writeInt32LE(value, 2);
+  return out;
+}
+
+function configureBody(conn, op, entries) {
+  return Buffer.concat([conn, Buffer.from([op, entries.length]), ...entries]);
 }
 
 function header(type, flags, attempt, txid, body) {
@@ -68,7 +93,7 @@ function packet(type, flags, attempt, txid, body, trailer) {
 // Splits a trailer-carrying datagram and checks the framing rules.
 function split(datagram) {
   if (datagram.length < HEADER_BYTES || datagram.readUInt16LE(0) !== MAGIC || datagram[2] !== VERSION ||
-      datagram[5] === 0 || (datagram[4] & ~0x07) !== 0) return null;
+      datagram[5] === 0 || (datagram[4] & ~0x0f) !== 0) return null;
   const bodyBytes = datagram.readUInt16LE(10);
   if (bodyBytes > MAX_BODY_BYTES || datagram.length !== HEADER_BYTES + bodyBytes + TRAILER_BYTES) return null;
   return {
@@ -109,6 +134,29 @@ class ReplayWindow {
   }
 }
 
+function crc32Ieee(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+// Initial AES-CTR counter block of a data record: stream, epoch, sequence, zero, block index 0.
+function counterBlock(stream, epoch, sequence) {
+  const block = Buffer.alloc(16);
+  block[0] = stream;
+  block.writeUInt16LE(epoch, 1);
+  block.writeUInt32LE(sequence, 3);
+  return block;
+}
+
+function aesCtr(dataKey, stream, epoch, sequence, bytes) {
+  const cipher = crypto.createCipheriv('aes-128-ctr', dataKey, counterBlock(stream, epoch, sequence));
+  return Buffer.concat([cipher.update(bytes), cipher.final()]);
+}
+
 const input = vectors.inputs;
 const hex = name => Buffer.from(input[name], 'hex');
 const key = Buffer.from(input.key_utf8, 'utf8');
@@ -124,9 +172,7 @@ const conn2 = u32(input.conn_id_2);
 const sessionKey = hmac(key, Buffer.from('FV2SK'), deviceId, sessionId);
 const connKey1 = hmac(sessionKey, Buffer.from('FV2CK'), c5Nonce1, pcNonce1);
 const connKey2 = hmac(sessionKey, Buffer.from('FV2CK'), c5Nonce2, pcNonce2);
-assert.equal(sessionKey.toString('hex'), vectors.derived.session_key_hex);
-assert.equal(connKey1.toString('hex'), vectors.derived.conn_key_1_hex);
-assert.equal(connKey2.toString('hex'), vectors.derived.conn_key_2_hex);
+const dataKey2 = hmac(connKey2, LABEL_DATA).subarray(0, 16);
 
 const m1 = { key: connKey1, label: LABEL_MESSAGE };
 const m2 = { key: connKey2, label: LABEL_MESSAGE };
@@ -134,39 +180,123 @@ const handshakeBody = (c5Nonce, pcNonce, session) => Buffer.concat([
   deviceId, c5Nonce, pcNonce, session, u16(input.data_port), str(input.pc_name)
 ]);
 const discoveryBody = c5Nonce => Buffer.concat([deviceId, c5Nonce, Buffer.from([0]), str(input.c5_name)]);
-const acceptBody = conn => Buffer.concat([Buffer.from([1, 0]), sessionId, conn, str('')]);
+const acceptBody = (conn, dataFlags) => Buffer.concat([
+  Buffer.from([1, 0]), sessionId, conn, Buffer.from([dataFlags]), str('')
+]);
+const nackBody = (conn, requestType, reason, detail, text) => Buffer.concat([
+  conn, Buffer.from([requestType, reason, detail]), str(text)
+]);
 
-const expected = {
-  discovery_1: packet(TYPE.DISCOVERY, 0, 1, 7, discoveryBody(c5Nonce1)),
-  probe_any: packet(TYPE.PROBE, 0, 1, 1, Buffer.alloc(8)),
-  handshake_key_request: packet(TYPE.HANDSHAKE, 0, 1, 1, handshakeBody(c5Nonce1, pcNonce1, Buffer.alloc(8)),
-    { key, label: LABEL_HANDSHAKE }),
-  handshake_key_accept: packet(TYPE.HANDSHAKE, RESPONSE, 1, 1, acceptBody(conn1), m1),
-  handshake_reject_bad_proof: packet(TYPE.HANDSHAKE, RESPONSE | NACK, 1, 1,
-    Buffer.concat([Buffer.from([0, 1]), Buffer.alloc(8), u32(0), str('bad proof')]), 'zero'),
-  ping_1: packet(TYPE.PING, 0, 1, 2, conn1, m1),
-  pong_1: packet(TYPE.PING, RESPONSE, 1, 2, Buffer.concat([conn1, Buffer.from([0]), u16(0)]), m1),
-  start_1: packet(TYPE.START_CAPTURE, 0, 1, 3, conn1, m1),
-  start_1_retransmit: packet(TYPE.START_CAPTURE, 0, 2, 3, conn1, m1),
-  epoch_started_1: packet(TYPE.EPOCH_STARTED, RESPONSE, 1, 3,
-    Buffer.concat([conn1, Buffer.from([TYPE.START_CAPTURE]), u16(0x1234)]), m1),
-  configure_1: packet(TYPE.CONFIGURE_CAPTURE, 0, 1, 4, conn1, m1),
-  nack_configure_1: packet(TYPE.NACK, RESPONSE | NACK, 1, 4,
-    Buffer.concat([conn1, Buffer.from([TYPE.CONFIGURE_CAPTURE, 5]), str('not implemented')]), m1),
-  stop_1: packet(TYPE.STOP_CAPTURE, 0, 1, 5, conn1, m1),
-  ack_stop_1: packet(TYPE.ACK, RESPONSE, 1, 5, Buffer.concat([conn1, Buffer.from([TYPE.STOP_CAPTURE])]), m1),
-  discovery_2: packet(TYPE.DISCOVERY, 0, 1, 9, discoveryBody(c5Nonce2)),
-  handshake_session_request: packet(TYPE.HANDSHAKE, MODE, 1, 1, handshakeBody(c5Nonce2, pcNonce2, sessionId),
-    { key: sessionKey, label: LABEL_HANDSHAKE }),
-  handshake_session_accept: packet(TYPE.HANDSHAKE, RESPONSE, 1, 1, acceptBody(conn2), m2),
-  ping_2: packet(TYPE.PING, 0, 1, 2, conn2, m2)
+// Camera 2: manual exposure of 8 ms at gain 2x; the sensor rounds the exposure to whole rows.
+const configureEntries = [entry(0x16, 2, 0), entry(0x18, 2, 8000), entry(0x19, 2, 32)];
+const appliedEntries = [entry(0x16, 2, 0), entry(0x18, 2, 7980), entry(0x19, 2, 32)];
+
+// [name, bytes, description], in file order.
+const messageList = [
+  ['discovery_1', packet(TYPE.DISCOVERY, 0, 1, 7, discoveryBody(c5Nonce1)),
+    'DISCOVERY txid 7, active 0, name facial-c5, c5_nonce_1'],
+  ['probe_any', packet(TYPE.PROBE, 0, 1, 1, Buffer.alloc(8)),
+    'PROBE txid 1 with an all-zero device filter'],
+  ['handshake_key_request',
+    packet(TYPE.HANDSHAKE, 0, 1, 1, handshakeBody(c5Nonce1, pcNonce1, Buffer.alloc(8)),
+      { key, label: LABEL_HANDSHAKE }),
+    'key-mode HANDSHAKE, txid 1, attempt 1, no ENCRYPT_DATA; trailer keyed by the device key'],
+  ['handshake_key_accept', packet(TYPE.HANDSHAKE, RESPONSE, 1, 1, acceptBody(conn1, 0), m1),
+    'accepted HANDSHAKE response issuing session_id and conn_id_1, data_flags 0; trailer keyed by conn_key_1'],
+  ['handshake_reject_bad_proof',
+    packet(TYPE.HANDSHAKE, RESPONSE | NACK, 1, 1,
+      Buffer.concat([Buffer.from([0, 1]), Buffer.alloc(8), u32(0), Buffer.from([0]), str('bad proof')]), 'zero'),
+    'rejected HANDSHAKE response, reason BAD_PROOF, zero trailer'],
+  ['ping_1', packet(TYPE.PING, 0, 1, 2, conn1, m1), 'PING txid 2 on connection 1'],
+  ['pong_1', packet(TYPE.PING, RESPONSE, 1, 2, Buffer.concat([conn1, Buffer.from([0]), u16(0)]), m1),
+    'PONG txid 2, capture STOPPED, epoch 0'],
+  ['start_1', packet(TYPE.START_CAPTURE, 0, 1, 3, conn1, m1), 'START_CAPTURE txid 3, attempt 1'],
+  ['start_1_retransmit', packet(TYPE.START_CAPTURE, 0, 2, 3, conn1, m1),
+    'START_CAPTURE txid 3, attempt 2 (same txid, new trailer)'],
+  ['epoch_started_1',
+    packet(TYPE.EPOCH_STARTED, RESPONSE, 1, 3, Buffer.concat([conn1, Buffer.from([TYPE.START_CAPTURE]), u16(0x1234)]),
+      m1),
+    'EPOCH_STARTED txid 3 for START_CAPTURE, epoch 0x1234'],
+  ['configure_1', packet(TYPE.CONFIGURE_CAPTURE, 0, 1, 4, configureBody(conn1, OP.SET, configureEntries), m1),
+    'CONFIGURE_CAPTURE txid 4, SET camera 2: AEC_ENABLE 0, EXPOSURE_US 8000, GAIN 32'],
+  ['ack_configure_1',
+    packet(TYPE.ACK, RESPONSE, 1, 4,
+      Buffer.concat([conn1, Buffer.from([TYPE.CONFIGURE_CAPTURE, OP.SET, appliedEntries.length]), ...appliedEntries]),
+      m1),
+    'ACK txid 4 for CONFIGURE_CAPTURE with the applied values (exposure rounded to 7980 us)'],
+  ['stop_1', packet(TYPE.STOP_CAPTURE, 0, 1, 5, conn1, m1), 'STOP_CAPTURE txid 5'],
+  ['ack_stop_1', packet(TYPE.ACK, RESPONSE, 1, 5, Buffer.concat([conn1, Buffer.from([TYPE.STOP_CAPTURE])]), m1),
+    'ACK txid 5 for STOP_CAPTURE'],
+  ['configure_device_1',
+    packet(TYPE.CONFIGURE_DEVICE, 0, 1, 6, configureBody(conn1, OP.SET, [entry(0x01, 0xff, 0)]), m1),
+    'CONFIGURE_DEVICE txid 6, SET DATA_ENCRYPTION 0 without the CONFIRM entry'],
+  ['nack_configure_device_1',
+    packet(TYPE.NACK, RESPONSE | NACK, 1, 6,
+      nackBody(conn1, TYPE.CONFIGURE_DEVICE, REASON.DENIED, 0, 'confirmation required'), m1),
+    'NACK txid 6 for CONFIGURE_DEVICE, reason DENIED, detail entry 0'],
+  ['log_1',
+    packet(TYPE.LOG, 0, 1, 1,
+      Buffer.concat([conn1, Buffer.from([1, 2]), u16(0), u32(123456), str('camera 2 configured')]), m1),
+    'LOG, C5 txid 1 on connection 1: AG32 info line at 123456 ms, none dropped'],
+  ['event_1',
+    packet(TYPE.EVENT, 0, 1, 2, Buffer.concat([conn1, Buffer.from([1]), u32(0xdeadbeef), Buffer.from([1])]), m1),
+    'EVENT, C5 txid 2 on connection 1: AG32_REBOOTED, boot_id 0xdeadbeef, reset cause pin'],
+  ['discovery_2', packet(TYPE.DISCOVERY, 0, 1, 9, discoveryBody(c5Nonce2)),
+    'DISCOVERY txid 9, active 0, c5_nonce_2'],
+  ['handshake_session_request',
+    packet(TYPE.HANDSHAKE, MODE | ENCRYPT_DATA, 1, 1, handshakeBody(c5Nonce2, pcNonce2, sessionId),
+      { key: sessionKey, label: LABEL_HANDSHAKE }),
+    'session-mode HANDSHAKE (MODE and ENCRYPT_DATA flags), txid 1; trailer keyed by session_key'],
+  ['handshake_session_accept', packet(TYPE.HANDSHAKE, RESPONSE, 1, 1, acceptBody(conn2, 1), m2),
+    'accepted session-mode response, same session_id, conn_id_2, data_flags 1; trailer keyed by conn_key_2'],
+  ['ping_2', packet(TYPE.PING, 0, 1, 2, conn2, m2), 'PING txid 2 on connection 2']
+];
+const expected = Object.fromEntries(messageList.map(([name, bytes]) => [name, bytes]));
+
+// The record of golden_vectors.json (payload byte i = i mod 256) encrypted for connection 2:
+// flag bit 0 set, bytes 14..1417 under AES-128-CTR with data_key_2.
+const rec = recordVectors.record;
+const plainRecord = Buffer.concat([
+  Buffer.from(rec.header_hex, 'hex'),
+  Buffer.from(Array.from({ length: recordVectors.payload_bytes }, (_, index) => index & 0xff))
+]);
+const encryptedRecord = Buffer.from(plainRecord);
+encryptedRecord.writeUInt16LE(0x0001, 6);
+aesCtr(dataKey2, rec.stream_id, rec.capture_epoch, rec.sequence, plainRecord.subarray(14)).copy(encryptedRecord, 14);
+const encrypted = {
+  description: 'golden_vectors.json record encrypted for connection 2 (protocol/v2/DATA_RECORD.md)',
+  header_hex: encryptedRecord.subarray(0, 18).toString('hex'),
+  first_payload_bytes_hex: encryptedRecord.subarray(18, 50).toString('hex'),
+  record_sha256_hex: crypto.createHash('sha256').update(encryptedRecord).digest('hex')
 };
+
+if (process.argv.includes('--write')) {
+  vectors.derived = {
+    session_key_hex: sessionKey.toString('hex'),
+    conn_key_1_hex: connKey1.toString('hex'),
+    conn_key_2_hex: connKey2.toString('hex'),
+    data_key_2_hex: dataKey2.toString('hex')
+  };
+  vectors.messages = messageList.map(([name, bytes, description]) => ({ name, description, hex: bytes.toString('hex') }));
+  vectors.encrypted_record = encrypted;
+  fs.writeFileSync(vectorPath, `${JSON.stringify(vectors, null, 2)}\n`);
+  console.log(`wrote ${vectorPath}`);
+  process.exit(0);
+}
+
+assert.equal(sessionKey.toString('hex'), vectors.derived.session_key_hex);
+assert.equal(connKey1.toString('hex'), vectors.derived.conn_key_1_hex);
+assert.equal(connKey2.toString('hex'), vectors.derived.conn_key_2_hex);
+assert.equal(dataKey2.toString('hex'), vectors.derived.data_key_2_hex);
 
 const golden = {};
 for (const message of vectors.messages) golden[message.name] = Buffer.from(message.hex, 'hex');
 assert.deepEqual(Object.keys(golden).sort(), Object.keys(expected).sort());
 for (const [name, bytes] of Object.entries(expected)) {
   assert.equal(golden[name].toString('hex'), bytes.toString('hex'), name);
+}
+for (const field of ['header_hex', 'first_payload_bytes_hex', 'record_sha256_hex']) {
+  assert.equal(vectors.encrypted_record[field], encrypted[field], `encrypted_record.${field}`);
 }
 
 // Trailers verify only under the right key and label.
@@ -175,8 +305,9 @@ assert(!verify(golden.handshake_key_request, Buffer.from('FV2TESTKEYABCDEFGHJKMN
   'a wrong device key must fail');
 assert(verify(golden.handshake_session_request, sessionKey, LABEL_HANDSHAKE));
 assert(!verify(golden.handshake_session_request, key, LABEL_HANDSHAKE), 'session mode is not signed by the key');
-for (const name of ['handshake_key_accept', 'ping_1', 'pong_1', 'start_1', 'start_1_retransmit',
-  'epoch_started_1', 'configure_1', 'nack_configure_1', 'stop_1', 'ack_stop_1']) {
+for (const name of ['handshake_key_accept', 'ping_1', 'pong_1', 'start_1', 'start_1_retransmit', 'epoch_started_1',
+  'configure_1', 'ack_configure_1', 'stop_1', 'ack_stop_1', 'configure_device_1', 'nack_configure_device_1',
+  'log_1', 'event_1']) {
   assert(verify(golden[name], connKey1, LABEL_MESSAGE), name);
   assert(!verify(golden[name], connKey2, LABEL_MESSAGE), `${name} must not verify on connection 2`);
   assert(!verify(golden[name], connKey1, LABEL_HANDSHAKE), `${name} must not verify as a handshake`);
@@ -193,18 +324,41 @@ for (let offset = 0; offset < golden.ping_1.length - TRAILER_BYTES; offset += 1)
   assert(!verify(tampered, connKey1, LABEL_MESSAGE), `tamper at ${offset}`);
 }
 
+// The data_flags byte of an accepted handshake is authenticated: stripping it fails.
+const stripped = Buffer.from(golden.handshake_session_accept);
+stripped[HEADER_BYTES + 14] = 0;
+assert(!verify(stripped, connKey2, LABEL_MESSAGE), 'data_flags must be covered by the trailer');
+
 // Framing: truncated trailer, wrong version and nonzero reserved flags are rejected.
 assert.equal(split(golden.ping_1.subarray(0, golden.ping_1.length - 1)), null);
 const wrongVersion = Buffer.from(golden.ping_1);
 wrongVersion[2] = 1;
 assert.equal(split(wrongVersion), null);
 const reservedFlag = Buffer.from(golden.ping_1);
-reservedFlag[4] = 0x08;
+reservedFlag[4] = 0x10;
 assert.equal(split(reservedFlag), null);
+
+// The largest body fits; one byte more is rejected.
+assert.doesNotThrow(() => packet(TYPE.LOG, 0, 1, 3, Buffer.alloc(MAX_BODY_BYTES), m1));
+assert.throws(() => packet(TYPE.LOG, 0, 1, 3, Buffer.alloc(MAX_BODY_BYTES + 1), m1));
 
 // Discovery and probe carry no trailer: length is exactly header plus body.
 assert.equal(golden.discovery_1.length, HEADER_BYTES + golden.discovery_1.readUInt16LE(10));
 assert.equal(golden.probe_any.length, HEADER_BYTES + 8);
+
+// Encrypted record: decrypting bytes 14..1417 and clearing flag bit 0 restores the record
+// and its CRC; connection 1's data key does not decrypt it.
+const decrypted = Buffer.from(encryptedRecord);
+assert.equal(decrypted.readUInt16LE(6), 0x0001);
+aesCtr(dataKey2, rec.stream_id, rec.capture_epoch, rec.sequence, encryptedRecord.subarray(14)).copy(decrypted, 14);
+decrypted.writeUInt16LE(0, 6);
+assert.deepEqual(decrypted, plainRecord);
+assert.equal(decrypted.readUInt32LE(14), crc32Ieee(Buffer.concat([decrypted.subarray(0, 14), decrypted.subarray(18)])));
+const wrongKey = hmac(connKey1, LABEL_DATA).subarray(0, 16);
+const wrong = aesCtr(wrongKey, rec.stream_id, rec.capture_epoch, rec.sequence, encryptedRecord.subarray(14));
+assert.notDeepEqual(wrong, plainRecord.subarray(14));
+// The 1,404 encrypted bytes use keystream blocks 0 to 87.
+assert.equal(Math.ceil((plainRecord.length - 14) / 16) - 1, 87);
 
 // Replay window.
 const window = new ReplayWindow();

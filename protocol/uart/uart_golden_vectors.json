@@ -1,0 +1,61 @@
+{
+  "uart_control_version": 2,
+  "description": "Byte-exact frames for protocol/uart/CONTROL_UART.md. hex is the wire form: COBS plus the 0x00 terminator.",
+  "frames": [
+    {
+      "name": "hello",
+      "description": "HELLO txid 1",
+      "hex": "04020101010103b55900"
+    },
+    {
+      "name": "ack_hello",
+      "description": "ACK txid 1 for HELLO: version 2, boot_id 0x1a2b3c4d, power-on, STOPPED, epoch 0, XCLK 24615384 Hz, three GC0308 present and configured, firmware 1.0.0+g1a2b3c4",
+      "hex": "04028001022b0701024d3c2b1a0101010fd8997701039b039b039bee49ede81511aabb0e312e302e302b6731613262336334752100"
+    },
+    {
+      "name": "configure",
+      "description": "CONFIGURE_CAPTURE txid 2, SET camera 2: AEC_ENABLE 0, EXPOSURE_US 8000, GAIN 32",
+      "hex": "0402030202140501031602010101051802401f01041902200101034c4200"
+    },
+    {
+      "name": "ack_configure",
+      "description": "ACK txid 2 for CONFIGURE_CAPTURE with the applied values",
+      "hex": "0402800202150603010316020101010518022c1f01041902200101035a4000"
+    },
+    {
+      "name": "start",
+      "description": "START_CAPTURE txid 3",
+      "hex": "040204030101038a9700"
+    },
+    {
+      "name": "epoch_started",
+      "description": "EPOCH_STARTED txid 3, epoch 1",
+      "hex": "04028203020303040103937500"
+    },
+    {
+      "name": "nack_start_fault",
+      "description": "NACK txid 4 for START_CAPTURE in FAULT: INVALID_STATE, detail fault AHB_OVERFLOW",
+      "hex": "04028104020306040903681d00"
+    },
+    {
+      "name": "set_log_level",
+      "description": "SET_LOG_LEVEL txid 5: debug, no UART0 mirror",
+      "hex": "040210050202020303d97200"
+    },
+    {
+      "name": "log",
+      "description": "unsolicited LOG: info, none dropped, 123456 ms",
+      "hex": "03028301021a0202010440e2011663616d657261203220636f6e66696775726564bbe700"
+    },
+    {
+      "name": "event_booted",
+      "description": "unsolicited EVENT BOOTED: boot_id 0x1a2b3c4d, power-on",
+      "hex": "03028401020606014d3c2b1a03d35600"
+    },
+    {
+      "name": "log_max",
+      "description": "unsolicited LOG with the largest payload (240 bytes, 233 text bytes \"A\"), 7 lines dropped",
+      "hex": "0302830102f003010702010101ec4141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141e44600"
+    }
+  ]
+}

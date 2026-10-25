@@ -273,6 +273,13 @@ hw-test firmware (`facial_v2_c5`, `feature/hw-test`) implements this path.
 
 ## COBS UART control messages
 
+This section describes UART control version 1, which the current AG32
+firmware and the C5 bring-up firmware implement. The production firmware
+moves to version 2, specified in
+[`../protocol/uart/CONTROL_UART.md`](../protocol/uart/CONTROL_UART.md): same
+framing, larger payloads, a richer `HELLO`, `CONFIGURE_CAPTURE`, and
+unsolicited `LOG` and `EVENT` frames.
+
 Each message is COBS-encoded and terminated with a `0x00` byte.  The decoded
 message is:
 
@@ -305,7 +312,9 @@ The PC must request `RESTART_CAPTURE` via reliable UDP control when it detects
 a missing, duplicate, or reordered data sequence.  C5 forwards the command
 to UART1, deasserts READY while recovering, and does not resume forwarding
 until it receives `EPOCH_STARTED`.  The PC discards all old-epoch decoder
-state.  OTA control IDs are reserved but intentionally unimplemented.
+state. Firmware update is specified in
+[`FIRMWARE_UPDATE.md`](FIRMWARE_UPDATE.md): the C5 updates itself and then
+programs the AG32 over SWD; it needs no UART message.
 
 ## Firmware migration and verification status
 

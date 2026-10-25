@@ -18,7 +18,8 @@
   "derived": {
     "session_key_hex": "3a757bf9bfcfc67d03a6a3081126f330bbc2664d9ae87b0500bef86bc42676b3",
     "conn_key_1_hex": "6585887a9fe60098f865bb6ccfc94e40bacc95e66b64dce783e98db14e2d223c",
-    "conn_key_2_hex": "57e31d56e739d92f2260380023e39f6928585125d305cc04fd9a954b3cdba91d"
+    "conn_key_2_hex": "57e31d56e739d92f2260380023e39f6928585125d305cc04fd9a954b3cdba91d",
+    "data_key_2_hex": "0fd6b8ce99e9cc7aa6094cfd6e908da8"
   },
   "messages": [
     {
@@ -33,18 +34,18 @@
     },
     {
       "name": "handshake_key_request",
-      "description": "key-mode HANDSHAKE, txid 1, attempt 1; trailer keyed by the device key",
+      "description": "key-mode HANDSHAKE, txid 1, attempt 1, no ENCRYPT_DATA; trailer keyed by the device key",
       "hex": "43c502210001010000003a000102030405060708000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0000000000000000acb907746573742d7063e640e72cf8af6a1592dae4381c796f7b"
     },
     {
       "name": "handshake_key_accept",
-      "description": "accepted HANDSHAKE response issuing session_id and conn_id_1; trailer keyed by conn_key_1",
-      "hex": "43c502210101010000000f000100a1a2a3a4a5a6a7a84433221100277ceb6bd32c4e4ed8cc691d30a745da"
+      "description": "accepted HANDSHAKE response issuing session_id and conn_id_1, data_flags 0; trailer keyed by conn_key_1",
+      "hex": "43c5022101010100000010000100a1a2a3a4a5a6a7a8443322110000ba9b710df3cbb7952364a06e59394f34"
     },
     {
       "name": "handshake_reject_bad_proof",
       "description": "rejected HANDSHAKE response, reason BAD_PROOF, zero trailer",
-      "hex": "43c5022103010100000018000001000000000000000000000000096261642070726f6f6600000000000000000000000000000000"
+      "hex": "43c502210301010000001900000100000000000000000000000000096261642070726f6f6600000000000000000000000000000000"
     },
     {
       "name": "ping_1",
@@ -73,13 +74,13 @@
     },
     {
       "name": "configure_1",
-      "description": "CONFIGURE_CAPTURE txid 4 with an empty configuration body",
-      "hex": "43c50203000104000000040044332211f03d747c3ab8c4afafafb3649a95766c"
+      "description": "CONFIGURE_CAPTURE txid 4, SET camera 2: AEC_ENABLE 0, EXPOSURE_US 8000, GAIN 32",
+      "hex": "43c5020300010400000018004433221101031602000000001802401f0000190220000000a21e0e0e5137612aa0bbd6dc5b71f2ea"
     },
     {
-      "name": "nack_configure_1",
-      "description": "NACK txid 4 for CONFIGURE_CAPTURE, reason UNSUPPORTED",
-      "hex": "43c5028103010400000016004433221103050f6e6f7420696d706c656d656e7465647fd2943d2d431149d243a3fc7c92a48e"
+      "name": "ack_configure_1",
+      "description": "ACK txid 4 for CONFIGURE_CAPTURE with the applied values (exposure rounded to 7980 us)",
+      "hex": "43c5028001010400000019004433221103010316020000000018022c1f0000190220000000b50ce5bbe7f44cb6c82d7649ce2c83cf"
     },
     {
       "name": "stop_1",
@@ -92,24 +93,50 @@
       "hex": "43c50280010105000000050044332211053936dd459531d5421ad814efb1a35cfc"
     },
     {
+      "name": "configure_device_1",
+      "description": "CONFIGURE_DEVICE txid 6, SET DATA_ENCRYPTION 0 without the CONFIRM entry",
+      "hex": "43c502070001060000000c0044332211010101ff000000000a033f43912fa72214f60d59110ae44b"
+    },
+    {
+      "name": "nack_configure_device_1",
+      "description": "NACK txid 6 for CONFIGURE_DEVICE, reason DENIED, detail entry 0",
+      "hex": "43c502810301060000001d0044332211070b0015636f6e6669726d6174696f6e2072657175697265647722f20d3c589ee72b25103b33e9ca49"
+    },
+    {
+      "name": "log_1",
+      "description": "LOG, C5 txid 1 on connection 1: AG32 info line at 123456 ms, none dropped",
+      "hex": "43c502830001010000002000443322110102000040e201001363616d657261203220636f6e666967757265649f94dac02b1b16cd1425e667473951ae"
+    },
+    {
+      "name": "event_1",
+      "description": "EVENT, C5 txid 2 on connection 1: AG32_REBOOTED, boot_id 0xdeadbeef, reset cause pin",
+      "hex": "43c502840001020000000a004433221101efbeadde01ea432dad52a3b8c6d9bae7a4564342cd"
+    },
+    {
       "name": "discovery_2",
       "description": "DISCOVERY txid 9, active 0, c5_nonce_2",
       "hex": "43c5022000010900000023000102030405060708202122232425262728292a2b2c2d2e2f000966616369616c2d6335"
     },
     {
       "name": "handshake_session_request",
-      "description": "session-mode HANDSHAKE (MODE flag), txid 1; trailer keyed by session_key",
-      "hex": "43c502210401010000003a000102030405060708202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fa1a2a3a4a5a6a7a8acb907746573742d70635b7628ebac0544b203958087797578c6"
+      "description": "session-mode HANDSHAKE (MODE and ENCRYPT_DATA flags), txid 1; trailer keyed by session_key",
+      "hex": "43c502210c01010000003a000102030405060708202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fa1a2a3a4a5a6a7a8acb907746573742d706317c01155e090e5bf522b5e4d505561bd"
     },
     {
       "name": "handshake_session_accept",
-      "description": "accepted session-mode response, same session_id, conn_id_2; trailer keyed by conn_key_2",
-      "hex": "43c502210101010000000f000100a1a2a3a4a5a6a7a88877665500c456a4e2ae5f2332494c84ef5ade2e8f"
+      "description": "accepted session-mode response, same session_id, conn_id_2, data_flags 1; trailer keyed by conn_key_2",
+      "hex": "43c5022101010100000010000100a1a2a3a4a5a6a7a888776655010020e5c49065cf3fc56f578eef6aeb8eb2"
     },
     {
       "name": "ping_2",
       "description": "PING txid 2 on connection 2",
       "hex": "43c5022200010200000004008877665547f6144f599268415079050609ec33d5"
     }
-  ]
+  ],
+  "encrypted_record": {
+    "description": "golden_vectors.json record encrypted for connection 2 (protocol/v2/DATA_RECORD.md)",
+    "header_hex": "32c5020234120100efcdab8978051807238d",
+    "first_payload_bytes_hex": "e69d3d0ebcc96ae02ea11c78e3d903625ad1ec0b6441de0b52747fd38236d5e6",
+    "record_sha256_hex": "c86473f801fa482c5403971876d807a1bc6d5e8db18eb4e1a02f33b351ac93c6"
+  }
 }
