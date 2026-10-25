@@ -224,8 +224,13 @@ rare; at 921,600 baud a full 240-byte frame takes about 2.7 ms on the wire.
 | 3 | `CAPTURE_FAULT` | fault code u8, `capture_epoch` u16 |
 | 4 | `CAMERA_FAULT` | camera u8, camera fault code u8 |
 
-`BOOTED` lets the C5 notice an AG32 restart without waiting for its next
-`HELLO`; the C5 still sends `HELLO` and the saved profile.
+`BOOTED` is the first frame after start-up, once the cameras are brought up
+and requests are served. It lets the C5 notice an AG32 restart without waiting
+for its next `HELLO`; the C5 still sends `HELLO` and the saved profile.
+
+`START_TIMEOUT` and `STOP_TIMEOUT` are reserved: the current firmware halts on
+an unacknowledged capture handshake (a panic), and the C5 sees the AG32 stop
+answering and resets it.
 
 ## Fault codes
 
@@ -252,6 +257,10 @@ Camera fault codes:
 
 ## C5 behaviour
 
+- After releasing the AG32 reset the C5 waits for `EVENT` `BOOTED`, which the
+  AG32 sends once its cameras are brought up (about 2 s), and only then sends
+  `HELLO`. Bytes the C5 sends earlier are not served; after 5 s without
+  `BOOTED` it sends `HELLO` anyway.
 - The C5 reader task decodes every frame and routes replies by txid, `LOG`
   lines to the log ring and `EVENT`s to the supervisor. It does not flush the
   UART input before a request.

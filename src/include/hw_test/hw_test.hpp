@@ -2,11 +2,11 @@
 
 #include <cstdint>
 
+#include "camera/sccb_bus.hpp"
 #include "clock/xclk_controller.hpp"
 #include "hw_test/capture_test.hpp"
 #include "hw_test/console.hpp"
 #include "hw_test/link_test.hpp"
-#include "hw_test/sccb_bus.hpp"
 
 namespace ft::hw_test {
 

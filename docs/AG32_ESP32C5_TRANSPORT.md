@@ -6,8 +6,9 @@ transport. ESP32-C5 firmware belongs in its separate repository.
 As of 2026-10-13, the FPGA uses `LIFECYCLE`, `RICE3_PIPELINE`,
 `BITPACKER3_PIPELINE`, `PACKER16_32`, and `AHB_PIPELINE`. The production AG32
 C++ transport now uses this GPIO handshake and FIFO overflow indication.
-The default application in `src/app/application.cpp` still keeps transport
-disabled; enabling it and hardware bring-up are separate work.
+The default application in `src/app/application.cpp` runs the transport with
+UART control v2 (`protocol/uart/CONTROL_UART.md`) since milestone M2 of
+`docs/PRODUCTION_FIRMWARE_PLAN.md`.
 
 Data records use version 2: an 18-byte header and a 1,400-byte payload, with
 frame ID and frame flags removed. SPI commands, UART control version 1, CRC

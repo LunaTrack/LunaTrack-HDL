@@ -20,7 +20,7 @@
     {
       "name": "ack_configure",
       "description": "ACK txid 2 for CONFIGURE_CAPTURE with the applied values",
-      "hex": "0402800202150603010316020101010518022c1f01041902200101035a4000"
+      "hex": "0402800202150603010316020101010518021b1f01041902200101033bf100"
     },
     {
       "name": "start",

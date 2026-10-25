@@ -1,10 +1,10 @@
-#include "hw_test/sccb_bus.hpp"
+#include "camera/sccb_bus.hpp"
 
 #include <i2c.h>
 #include <peripherals.h>
 #include <system.h>
 
-namespace ft::hw_test {
+namespace ft::camera {
 
 namespace {
 
@@ -117,4 +117,4 @@ SccbStatus SccbBus::read_reg(std::uint8_t address, std::uint8_t reg, std::uint8_
     return this->read_byte(address, value);
 }
 
-} // namespace ft::hw_test
+} // namespace ft::camera

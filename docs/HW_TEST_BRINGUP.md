@@ -78,6 +78,33 @@ step 4) every time a new bitstream is flashed. Never look directly at the LEDs.
   so the firmware must set the JTDI bit before capture, or the FPGA may never see
   PCLK0. SWD itself uses only pins 72 (JTMS/SWDIO) and 76 (JTCK/SWCLK).
 
+Found during the production firmware bench test (2026-10-25, see the last
+section):
+
+- DVP0 camera never configured: a solder ball shorted RST and VSYNC on the DVP0
+  FPC connector. Removing it fixed the camera. The firmware also had a mux
+  bookkeeping bug that hid channel 0, and it now waits 200 ms after XCLK starts
+  and retries each camera up to three times.
+- Any face IR duty above 10 ‰ reset both chips and dropped the C5 USB link,
+  and the face string voltage read negative: the diode on the face LED supply
+  was soldered in reverse. Reversed, it now works.
+- IR dimming cut out below about 300 ‰ and stayed off until the duty went to
+  0. Cause: `PWM_F`/`PWM_E*` drives both the MT9284 EN and the BSS138 in the LED
+  return, whose source is the FB node. At 20 kHz to 1 MHz the MT9284 treats EN
+  as a dimming signal and keeps running (datasheet, EN pin), so every PWM-low
+  phase disconnects the string while the boost converter raises its output
+  until the 28 V over-voltage protection latches. Each reconnection also dumps
+  the over-charged output capacitor into the LEDs. Rework on this board: Q2
+  (face) removed and drain bridged to source; Q3 and Q4 (eyes) replaced by a
+  510 Ω 1206 resistor from drain pad to source pad. The resistor keeps the
+  passive VBUS path through four eye LEDs at about 1 mA even at 5.5 V, adds
+  about 5 V at 10 mA (well below the over-voltage limit) and dissipates about
+  55 mW. The six-LED face string cannot conduct from VBUS, so it needs no
+  resistor. Next revision: drop the three BSS138s and fit 0 Ω (face) and
+  510 Ω (eyes) in their place.
+- The camera module on DVP1 answers SCCB but produces no frame data; it is the
+  module that failed stage 7 and needs replacing.
+
 ## Stage 0 — Electrical check, nothing plugged in
 
 1. With power off, measure resistance to GND on VBUS_RAW, +3V3, VDD_AG32 and +2V8.
@@ -712,3 +739,21 @@ Pass criteria:
 | Images | the saved frames show the three camera views correctly | Streams 0 and 2 correct; stream 1 open |
 | Stop and restart | STOP returns the AG32 to STOPPED; a new run starts a new epoch and decodes cleanly | hw-test limitation: the stop faults the AG32 (see the won't-fix note); reset it before the next run |
 | Worst case | note Mbps, `pend` and any overrun or RESTART with a detailed scene | |
+
+## Production firmware bench (milestone M2)
+
+The production firmware (`pio run -e debug`, with the bitstream promoted from
+`timing_batch_ir_pwm`, which maps the IR PWM pins) against the C5 hw-test, which
+speaks UART control v2 and forwards camera parameters from
+`test_apps/hw_test/tools/configure.py` (`protocol/v2/CONFIG_PARAMS.md`). Run on
+2026-10-25 after the board fixes listed under the findings.
+
+| Check | Result |
+|---|---|
+| HELLO, STATUS, AG32 log lines and events on the C5 console | Pass: UART control v2, bitstream hash and firmware version reported |
+| Camera bring-up | Pass on DVP0 and DVP2 after the fixes; DVP1 module dead |
+| Streaming to `hw-test-receiver` (stage 7) | Pass |
+| `FLIP_X` | Pass; the sensor mirrors its whole image before the 224 × 224 crop |
+| Manual exposure (`aec_enable=0`, `exposure_us`) | Pass on DVP2: P0:0xD2 bit 7 cleared, 0x03/0x04 hold the row count, image darker at 2 ms |
+| Face IR dimming at 20 kHz | Pass after the rework: 0.8, 4.9 and 10 mA at 50, 250 and 500 ‰, 0 mA at 0 ‰ |
+| Eye IR dimming | Not tested; no eye LEDs attached |

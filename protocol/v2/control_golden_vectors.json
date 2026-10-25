@@ -79,8 +79,8 @@
     },
     {
       "name": "ack_configure_1",
-      "description": "ACK txid 4 for CONFIGURE_CAPTURE with the applied values (exposure rounded to 7980 us)",
-      "hex": "43c5028001010400000019004433221103010316020000000018022c1f0000190220000000b50ce5bbe7f44cb6c82d7649ce2c83cf"
+      "description": "ACK txid 4 for CONFIGURE_CAPTURE with the applied values (exposure rounded to 98 rows, 7963 us)",
+      "hex": "43c5028001010400000019004433221103010316020000000018021b1f00001902200000002ebec60920767ddd9cf2fe1a8a45ae81"
     },
     {
       "name": "stop_1",

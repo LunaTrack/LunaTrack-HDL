@@ -33,8 +33,7 @@ encoding and parameter numbers.
 - Values are i32. The reply carries the value in effect; when the hardware
   rounds, the reply shows the rounded value.
 - A parameter marked *provisional* keeps its number and meaning, but its range
-  or default is fixed during AG32 firmware milestone M2 from the GC0308
-  datasheet and bench tests; this file is updated then.
+  or default may still change after bench tests.
 
 Cameras 0, 1 and 2 are DVP0, DVP1 and DVP2. DVP0 and DVP1 are the eye
 cameras; DVP2 is the face camera.
@@ -48,35 +47,35 @@ with `DENIED` unless `DEBUG_ENABLE` is 1, and handles `SAVE` itself.
 
 | Param | Name | When | Range | Default | Meaning |
 | ---: | --- | --- | --- | --- | --- |
-| `0x01` | `XCLK_KHZ` | stopped | 10,000–28,000 | 24,000 | Camera clock request. The AG32 programs the PLL CLKOUT4 divider (320 MHz / N, rounded to the nearest N), so the reply gives the achieved clock, for example 24,615 for 24,000. PCLK is XCLK / 2 and must stay at or below the 14 MHz FPGA constraint. One clock feeds all three cameras. Changing it reprograms the PLL, which runs SYSCLK from HSI for a moment. |
-| `0x02` | `LED_PWM_HZ` | live | 200–50,000, provisional | 1,000 | Frequency of the three IR LED PWM channels. The final range follows the MT9284 enable-pin dimming limits. |
+| `0x01` | `XCLK_KHZ` | stopped | 10,000–28,000 | 24,000 | Camera clock request. The AG32 programs the PLL CLKOUT4 divider (320 MHz / N, rounded to the nearest N), so the reply gives the achieved clock, for example 24,615 for 24,000. PCLK is XCLK / 2 and must stay at or below the 14 MHz FPGA constraint, so a divider that would give more than 28 MHz is raised by one. One clock feeds all three cameras. Changing it reprograms the PLL, which runs SYSCLK from HSI for a moment. |
+| `0x02` | `LED_PWM_HZ` | live | 20,000–100,000 | 20,000 | Frequency of the three IR LED PWM channels. The MT9284 datasheet allows 20 kHz to 1 MHz of PWM on its EN pin; the firmware caps it at 100 kHz to keep a fine duty resolution. |
 | `0x03` | `LED_POLICY` | live | 0–2 | 1 | 0 = IR LEDs always off, 1 = on only while capture is `STARTING` or `RUNNING`, 2 = always on at their duty. |
 
 ### Per camera
 
 | Param | Name | When | Range | Default | Meaning |
 | ---: | --- | --- | --- | --- | --- |
-| `0x10` | `LED_DUTY` | live | 0–1,000 ‰ | 0 | Duty of this camera's IR channel: camera 0 → `PWM_E0`, camera 1 → `PWM_E1`, camera 2 → `PWM_F` (face string). The AG32 clamps it to a compile-time eye-safety limit and replies with the clamped value. |
+| `0x10` | `LED_DUTY` | live | 0–1,000 ‰ | 0 | Duty of this camera's IR channel: camera 0 → `PWM_E0`, camera 1 → `PWM_E1`, camera 2 → `PWM_F` (face string). The AG32 clamps it to a compile-time eye-safety limit, currently 500 ‰, and replies with the clamped value. |
 | `0x11` | `FLIP_X` | live | 0–1 | 0 | Horizontal mirror. |
 | `0x12` | `FLIP_Y` | live | 0–1 | 0 | Vertical flip. |
 | `0x13` | `ROI_SCALE` | stopped | 0–1 | 0 | 0 = the sensor subsamples by 2 and the 224 × 224 output is cropped from 320 × 240 (wide view). 1 = no subsampling; the crop comes from 640 × 480 (about 2× zoom). |
 | `0x14` | `ROI_X` | live | 0–96 at scale 0, 0–416 at scale 1 | centred: 48 or 208 | Left column of the crop window. Changing `ROI_SCALE` re-centres the window unless the same request also sets `ROI_X` and `ROI_Y`; the range check uses the scale in effect after the request. |
 | `0x15` | `ROI_Y` | live | 0–16 at scale 0, 0–256 at scale 1 | centred: 8 or 128 | Top row of the crop window. |
 | `0x16` | `AEC_ENABLE` | live | 0–1 | 1 | Automatic exposure and gain control. |
-| `0x17` | `AEC_TARGET` | live | 0–255 | default table, provisional | Target mean luma of the automatic exposure. |
-| `0x18` | `EXPOSURE_US` | live | 1–1,000,000 | 10,000, provisional | Manual exposure time, used while `AEC_ENABLE` is 0. The reply gives the time rounded to whole rows and limited by the frame time. |
-| `0x19` | `GAIN` | live | 16–128 (1/16 steps: 16 = 1×), provisional | 16 | Manual gain while `AEC_ENABLE` is 0; the gain ceiling of the automatic control while it is 1. |
-| `0x1A` | `BRIGHTNESS` | live | −64 to 64 | 0 | Offset added to the output luma. |
-| `0x1B` | `CONTRAST` | live | 0–200 % | 100 | Luma contrast around mid grey. |
-| `0x1C` | `SHARPNESS` | live | 0–7 | default table, provisional | Edge enhancement level; 0 is off. |
-| `0x1D` | `DENOISE` | live | 0–7 | default table, provisional | Noise filter level; 0 is off. |
-| `0x1E` | `ANTI_BANDING` | live | 0, 50, 60 | 0 | Exposure steps that avoid flicker under 50 Hz or 60 Hz mains lighting; 0 is off. Takes effect only with `AEC_ENABLE` 1. |
-| `0x1F` | `VBLANK_ROWS` | stopped | 0–4,095 | default table | Vertical blanking in rows. Raising it lowers the frame rate, for example to save bandwidth. |
-| `0x20` | `HBLANK_PIXELS` | stopped | 0–4,095, provisional minimum | default table | Horizontal blanking in pixel clocks. It sets the row time, and with it the frame rate and the exposure step. Values that would break the `logic/rtl/dvp.sv` timing get `INVALID_PARAM`. |
-| `0x21` | `TEST_PATTERN` | live | 0–1 | 0 | 1 = the sensor outputs its built-in test image instead of the scene. |
+| `0x17` | `AEC_TARGET` | live | 0–255 | 72 | Target mean luma of the automatic exposure (`AEC_target_Y`, P0 `0xD3`). |
+| `0x18` | `EXPOSURE_US` | live | 1–1,000,000 | 10,000 | Manual exposure time, used while `AEC_ENABLE` is 0. The reply and `GET` give the time rounded to whole rows (81 µs each at the default timing) and limited to the frame length. |
+| `0x19` | `GAIN` | live | 16–63 (1/16 steps: 16 = 1×) | 20 | Global gain (P0 `0x50`, 2.4 fixed point). The automatic control adds its own pre and post gains on top while `AEC_ENABLE` is 1. |
+| `0x1A` | `BRIGHTNESS` | live | −64 to 64 | 0 | Offset added to the output luma (`Luma_offset`, P0 `0xB5`). |
+| `0x1B` | `CONTRAST` | live | 0–200 % | 100 | Luma contrast around mid grey (`luma_contrast`, P0 `0xB3`, 0x40 = 100 %). |
+| `0x1C` | `SHARPNESS` | live | 0–15 | 3 | Edge enhancement level (`Edge1 effect`, P0 `0x77` bits 7–4); 0 is off. |
+| `0x1D` | `DENOISE` | live | 0–7 | 1 | Noise filter strength (`DN_bilat_b_base`, P0 `0x62` = 8 × level); 0 is off. The effect of each level is still to be judged on images. |
+| `0x1E` | `ANTI_BANDING` | live | 0, 50, 60 | 0 | Exposure steps of half a mains period that avoid flicker under 50 Hz or 60 Hz lighting; 0 restores the table's steps. Takes effect only with `AEC_ENABLE` 1. |
+| `0x1F` | `VBLANK_ROWS` | stopped | 0–4,095 | 12 | Vertical blanking in rows. Raising it lowers the frame rate, for example to save bandwidth. The default gives 500-row frames, 24.6 fps at the default XCLK. |
+| `0x20` | `HBLANK_PIXELS` | stopped | 64–4,095 | 306 | Horizontal blanking in pixel clocks. It sets the row time (blanking + 694 PCLKs, 1,000 by default), and with it the frame rate and the exposure step. The minimum of 64 is provisional, pending a bench check of `logic/rtl/dvp.sv` at short blanking. |
+| `0x21` | `TEST_PATTERN` | live | 0–1 | 0 | 1 = the sensor outputs its built-in test image instead of the scene (`Debug_mode2`, P0 `0x2E` bit 0). |
 | `0x30` | `RAW_REG` | live | see below | — | Debug access to one sensor register. |
 | `0x40` | `ACTUAL_EXPOSURE_US` | R/O | — | — | Exposure time in effect, including the automatic control's choice. |
-| `0x41` | `ACTUAL_GAIN` | R/O | — | — | Gain in effect, in 1/16 steps. |
+| `0x41` | `ACTUAL_GAIN` | R/O | — | — | Gain in effect, in 1/16 steps: global gain × AEC pre gain × AEC post gain. |
 | `0x42` | `CHIP_ID` | R/O | — | — | Sensor chip ID read at the last probe (`0x9B` for the GC0308), −1 if the sensor did not answer. |
 
 `RAW_REG` packs a register access into the value: bit 16 is the register

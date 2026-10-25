@@ -189,7 +189,7 @@ const nackBody = (conn, requestType, reason, detail, text) => Buffer.concat([
 
 // Camera 2: manual exposure of 8 ms at gain 2x; the sensor rounds the exposure to whole rows.
 const configureEntries = [entry(0x16, 2, 0), entry(0x18, 2, 8000), entry(0x19, 2, 32)];
-const appliedEntries = [entry(0x16, 2, 0), entry(0x18, 2, 7980), entry(0x19, 2, 32)];
+const appliedEntries = [entry(0x16, 2, 0), entry(0x18, 2, 7963), entry(0x19, 2, 32)];
 
 // [name, bytes, description], in file order.
 const messageList = [
@@ -223,7 +223,7 @@ const messageList = [
     packet(TYPE.ACK, RESPONSE, 1, 4,
       Buffer.concat([conn1, Buffer.from([TYPE.CONFIGURE_CAPTURE, OP.SET, appliedEntries.length]), ...appliedEntries]),
       m1),
-    'ACK txid 4 for CONFIGURE_CAPTURE with the applied values (exposure rounded to 7980 us)'],
+    'ACK txid 4 for CONFIGURE_CAPTURE with the applied values (exposure rounded to 98 rows, 7963 us)'],
   ['stop_1', packet(TYPE.STOP_CAPTURE, 0, 1, 5, conn1, m1), 'STOP_CAPTURE txid 5'],
   ['ack_stop_1', packet(TYPE.ACK, RESPONSE, 1, 5, Buffer.concat([conn1, Buffer.from([TYPE.STOP_CAPTURE])]), m1),
     'ACK txid 5 for STOP_CAPTURE'],

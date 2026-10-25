@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace ft::hw_test {
+namespace ft::camera {
 
 // Result of one SCCB/I2C transaction. OK is the only success value.
 enum class SccbStatus : std::uint8_t {
@@ -39,4 +39,4 @@ private:
     void abort();
 };
 
-} // namespace ft::hw_test
+} // namespace ft::camera

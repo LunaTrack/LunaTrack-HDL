@@ -3,11 +3,18 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "camera/gc0308.hpp"
 #include "hw_test/capture_test.hpp"
 #include "hw_test/link_test.hpp"
-#include "hw_test/sccb_bus.hpp"
 
 namespace ft::hw_test {
+
+// The camera driver is shared with the production firmware.
+using camera::Gc0308;
+using camera::Gc0308Result;
+using camera::SccbBus;
+using camera::SccbStatus;
+using camera::to_string;
 
 // Line-based UART0 console for poking camera registers and running captures.
 // Arguments are hex. Commands:

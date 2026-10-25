@@ -7,7 +7,8 @@
 #include <cstdio>
 
 #include "assertions/assertion_handler.hpp"
-#include "hw_test/gc0308.hpp"
+#include "camera/gc0308.hpp"
+#include "log/log_ring.hpp"
 #include "transport/internal/transport_backend.hpp"
 #include "transport/transport_types.hpp"
 
@@ -61,6 +62,10 @@ void HwTest::run() {
     // board_init() loads nothing new: the logic is already configured by the boot ROM.
     // It sets the SYSCLK PLL, the interrupt controller and the UART0 logger.
     board_init();
+
+    // The shared camera driver logs through the ring; the test reads it on UART0.
+    log::ring().set_level(log::Level::DEBUG);
+    log::ring().set_uart0_mirror(true);
 
     // board_init() turns GPIO4 bits 1-4 into outputs for the SDK demo board LEDs.
     // On this board they are FPGA-to-MCU status lines, so return them to inputs first.
@@ -181,7 +186,7 @@ void HwTest::run_camera_stage() {
 
         std::printf("configuring GC0308 on ch%u\n", (unsigned) channel);
 
-        if (!camera.configure()) {
+        if (camera.configure() != Gc0308Result::OK) {
             std::printf("ch%u: GC0308 configuration FAILED\n", (unsigned) channel);
             continue;
         }

@@ -28,6 +28,13 @@ I2C0_SDA PIN_34
 UART0_UARTRXD PIN_69
 UART0_UARTTXD PIN_68
 
+# IR LED PWM: one timer, one channel per camera (CH0 eye DVP0 PWM_E0, CH1 eye
+# DVP1 PWM_E1, CH2 face DVP2 PWM_F). Each pin enables an MT9284 driver and has a
+# 47 kOhm pull-down, so the LEDs stay off until the firmware starts the timer.
+GPTIMER1_CH0 PIN_17
+GPTIMER1_CH1 PIN_18
+GPTIMER1_CH2 PIN_16
+
 UART1_UARTTXD  PIN_40
 UART1_UARTRXD  PIN_42
 GPIO3_0        PIN_44:INPUT

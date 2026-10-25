@@ -35,11 +35,12 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
   keeps the upper 64 KiB of SRAM (`0x20010000`) exclusive to the FPGA writer.
   It was previously named `bench_flash_rodata.ld` and used only by the bench.
 - The local `logic/board.bin` (untracked, provenance in
-  `logic/board.bin.source.json`) was promoted on 2026-10-17 from batch
-  candidate `seed256_base` of the redesigned pipeline. Its mapping manifest
-  matches the current `logic/rtl/*.sv`. Its `fmax.rpt` reports SYSCLK at
-  169.578 MHz and camera PCLKs at 166.251, 185.736 and 114.051 MHz. Recheck
-  the source record before flashing after any later RTL change.
+  `logic/board.bin.source.json`) was promoted on 2026-10-25 from batch
+  `timing_batch_ir_pwm`, candidate `seed777_basic_aggressive_timing_more_highest`
+  (15 of 36 profiles passed). It adds the IR LED PWM pins of `board.ve`
+  (`GPTIMER1_CH0..2` on package pins 17, 18 and 16). Its `fmax.rpt` reports
+  SYSCLK at 173.853 MHz and camera PCLKs at 149.566, 151.195 and 155.618 MHz.
+  Recheck the source record before flashing after any later RTL or pin change.
 - `.vscode/launch.json` is a local, untracked debugger configuration. It holds
   developer-specific absolute paths and must not be committed.
 - The 2026-10-18 pre-merge audit passed the functional regression with
@@ -48,9 +49,14 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
   AG32 SDK-model bench was not run because the SDK model was not installed.
 - Deliberately removed tests (negative-control runner, fit/promote unit tests,
   verilator benchmark) are not to be restored.
-- The default `ft::app::Application` leaves `TransportService` disabled on
-  purpose. The C5 and PC data code, now in its own repository, still uses
-  record v1 and needs the v2 migration.
+- Since milestone M2 (`feature/production-firmware`, 2026-10-25) the default
+  `ft::app::Application` runs the production path: XCLK, IR LED PWM
+  (`src/led`), camera bring-up and parameters (`src/camera`, moved from
+  `src/hw_test`), `TransportService` with UART control v2, and the nonblocking
+  log ring (`src/log`) drained to the C5. `CaptureControl` (`src/app`) handles
+  HELLO, `CONFIGURE_CAPTURE`, `SET_LOG_LEVEL` and the unsolicited frames. The
+  hw-test env shares the camera driver and logs through the ring with the
+  UART0 mirror on.
 - PC-to-C5 UDP control version 2 (`protocol/v2/CONTROL_UDP.md`, vectors in
   `protocol/v2/control_golden_vectors.json`, checked by
   `tests/proto/test_control_v2.js`) replaces control v1 with discovery, key

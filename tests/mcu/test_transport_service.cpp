@@ -314,6 +314,243 @@ std::vector<std::uint8_t> make_control_frame(ft::transport::ControlType type, st
     return result;
 }
 
+// Builds a request frame with a payload (UART control v2 framing).
+std::vector<std::uint8_t> make_control_frame(ft::transport::ControlType       type,
+                                             std::uint16_t                    transaction,
+                                             const std::vector<std::uint8_t>& payload) {
+    std::array<std::uint8_t, ft::transport::CONTROL_DECODED_MAX> decoded {};
+    decoded[0] = ft::transport::CONTROL_VERSION;
+    decoded[1] = static_cast<std::uint8_t>(type);
+    ft::transport::protocol::ProtocolCodec::write_le16(decoded.data() + 2U, transaction);
+    ft::transport::protocol::ProtocolCodec::write_le16(decoded.data() + 4U, static_cast<std::uint16_t>(payload.size()));
+    for (std::size_t index = 0U; index < payload.size(); ++index) decoded[6U + index] = payload[index];
+    const std::uint16_t crc = ft::transport::protocol::ProtocolCodec::crc16_ccitt(decoded.data(), 6U + payload.size());
+    ft::transport::protocol::ProtocolCodec::write_le16(decoded.data() + 6U + payload.size(), crc);
+
+    std::array<std::uint8_t, ft::transport::CONTROL_ENCODED_MAX> encoded {};
+    std::size_t                                                  encoded_bytes = 0U;
+    const bool encoded_ok = ft::transport::protocol::CobsCodec::encode(decoded.data(),
+                                                                       8U + payload.size(),
+                                                                       encoded.data(),
+                                                                       encoded.size(),
+                                                                       encoded_bytes);
+    assert(encoded_ok);
+    std::vector<std::uint8_t> result(encoded.begin(), encoded.begin() + encoded_bytes);
+    result.push_back(0U);
+    return result;
+}
+
+// Splits a TX capture into its decoded frames.
+std::vector<std::vector<std::uint8_t>> decode_frames(const std::vector<std::uint8_t>& tx) {
+    std::vector<std::vector<std::uint8_t>> frames;
+    std::size_t                            start = 0U;
+    for (std::size_t index = 0U; index < tx.size(); ++index) {
+        if (tx[index] != 0U) continue;
+        std::array<std::uint8_t, ft::transport::CONTROL_DECODED_MAX> decoded {};
+        std::size_t                                                  decoded_bytes = 0U;
+        const bool ok = ft::transport::protocol::CobsCodec::decode(tx.data() + start,
+                                                                   index - start,
+                                                                   decoded.data(),
+                                                                   decoded.size(),
+                                                                   decoded_bytes);
+        assert(ok);
+        frames.emplace_back(decoded.begin(), decoded.begin() + decoded_bytes);
+        start = index + 1U;
+    }
+    return frames;
+}
+
+// Application handler model: a fixed identity, a configure request that stays
+// pending for configure_polls calls, and a queue of unsolicited LOG lines.
+class FakeHandler final : public ft::transport::ControlHandler {
+public:
+    void identity(ft::transport::ControlIdentity& identity) override {
+        identity.boot_id = 0x1A2B3C4DU;
+        identity.reset_cause = 1U;
+        identity.xclk_hz = 24615384U;
+        identity.camera_status = { 3U, 3U, 3U };
+        identity.chip_id = { 0x9BU, 0x9BU, 0x9BU };
+        identity.firmware_version = "1.0.0+gtest";
+    }
+    std::array<std::uint8_t, ft::transport::TRANSPORT_STREAM_COUNT> camera_status() override {
+        return { 3U, 3U, 7U };
+    }
+    std::uint32_t log_lines_dropped() override {
+        return 5U;
+    }
+    ft::transport::ConfigureProgress configure(const std::uint8_t*,
+                                               std::size_t payload_bytes,
+                                               CaptureState,
+                                               ft::transport::ControlReply& reply) override {
+        this->configure_calls++;
+        this->last_payload_bytes = payload_bytes;
+        this->remaining_polls = this->configure_polls;
+        if (this->remaining_polls != 0U) return ft::transport::ConfigureProgress::PENDING;
+        reply.ack(static_cast<std::uint8_t>(ft::transport::ControlType::CONFIGURE_CAPTURE));
+        return ft::transport::ConfigureProgress::DONE;
+    }
+    ft::transport::ConfigureProgress poll_configure(ft::transport::ControlReply& reply) override {
+        if (this->remaining_polls != 0U) --this->remaining_polls;
+        if (this->remaining_polls != 0U) return ft::transport::ConfigureProgress::PENDING;
+        reply.ack(static_cast<std::uint8_t>(ft::transport::ControlType::CONFIGURE_CAPTURE));
+        reply.append_u8(0x55U);
+        return ft::transport::ConfigureProgress::DONE;
+    }
+    bool set_log_level(std::uint8_t level, bool) override {
+        return level <= 3U;
+    }
+    bool next_unsolicited(ft::transport::ControlType& type, std::uint8_t* payload, std::uint16_t& payload_bytes) override {
+        if (this->logs == 0U) return false;
+        --this->logs;
+        type = ft::transport::ControlType::LOG;
+        payload[0] = 2U;
+        payload_bytes = 1U;
+        return true;
+    }
+
+    unsigned int configure_polls = 0U;
+    unsigned int remaining_polls = 0U;
+    unsigned int configure_calls = 0U;
+    std::size_t  last_payload_bytes = 0U;
+    unsigned int logs = 0U;
+};
+
+// UART control v2: HELLO identity, deferred CONFIGURE with BUSY, unsolicited
+// frames after replies, fault events and codes, and the reserved transaction id 0.
+void test_control_v2() {
+    using ft::transport::ControlType;
+
+    FakeBackend      backend;
+    FakeHandler      handler;
+    TransportService service(backend);
+    service.initialize();
+    service.set_control_handler(handler);
+
+    // HELLO: version 2, the identity fields and the version string.
+    backend.push_uart(make_control_frame(ControlType::HELLO, 1U));
+    service.poll();
+    std::vector<std::vector<std::uint8_t>> frames = decode_frames(backend.take_uart_tx());
+    assert(frames.size() == 1U);
+    const std::vector<std::uint8_t>& hello = frames[0];
+    assert(hello[1] == static_cast<std::uint8_t>(ControlType::ACK));
+    assert(hello[6] == static_cast<std::uint8_t>(ControlType::HELLO));
+    assert(hello[7] == 2U);
+    assert(ft::transport::protocol::ProtocolCodec::read_le32(hello.data() + 8U) == 0x1A2B3C4DU);
+    assert(hello[7 + 27] == 11U); // version string length (result offset 27)
+    assert(hello.size() == 8U + 1U + 28U + 11U);
+
+    // CONFIGURE pending for two polls; a START meanwhile is BUSY; then the reply.
+    handler.configure_polls = 2U;
+    backend.push_uart(make_control_frame(ControlType::CONFIGURE_CAPTURE, 2U, { 1U, 0U }));
+    service.poll();
+    assert(handler.configure_calls == 1U && handler.last_payload_bytes == 2U);
+    backend.push_uart(make_control_frame(ControlType::START_CAPTURE, 3U));
+    service.poll();
+    frames = decode_frames(backend.take_uart_tx());
+    assert(frames.size() == 2U); // BUSY first, then the finished CONFIGURE reply
+    assert(frames[0][1] == static_cast<std::uint8_t>(ControlType::NACK));
+    assert(frames[0][7] == static_cast<std::uint8_t>(ft::transport::ControlReason::BUSY));
+    assert(frames[1][1] == static_cast<std::uint8_t>(ControlType::ACK) && frames[1][7] == 0x55U);
+    assert(ft::transport::protocol::ProtocolCodec::read_le16(frames[1].data() + 2U) == 2U);
+
+    // A retransmitted CONFIGURE replays the cached reply without running again.
+    backend.push_uart(make_control_frame(ControlType::CONFIGURE_CAPTURE, 2U, { 1U, 0U }));
+    service.poll();
+    frames = decode_frames(backend.take_uart_tx());
+    assert(frames.size() == 1U && frames[0][7] == 0x55U && handler.configure_calls == 1U);
+
+    // Unsolicited LOG frames use transaction id 0 and follow the reply.
+    handler.logs = 2U;
+    backend.push_uart(make_control_frame(ControlType::STATUS, 4U));
+    service.poll();
+    service.poll();
+    frames = decode_frames(backend.take_uart_tx());
+    assert(frames.size() == 3U);
+    assert(frames[0][1] == static_cast<std::uint8_t>(ControlType::ACK));
+    assert(frames[0][7 + 39] == 3U && frames[0][7 + 41] == 7U); // camera status from the handler
+    assert(frames[1][1] == static_cast<std::uint8_t>(ControlType::LOG));
+    assert(ft::transport::protocol::ProtocolCodec::read_le16(frames[1].data() + 2U) == 0U);
+
+    // SET_LOG_LEVEL validates the level.
+    backend.push_uart(make_control_frame(ControlType::SET_LOG_LEVEL, 5U, { 4U, 0U }));
+    service.poll();
+    frames = decode_frames(backend.take_uart_tx());
+    assert(frames[0][1] == static_cast<std::uint8_t>(ControlType::NACK));
+    assert(frames[0][7] == static_cast<std::uint8_t>(ft::transport::ControlReason::INVALID_PARAM));
+
+    // Transaction id 0 is reserved: the request is dropped and counted.
+    const std::uint32_t format_errors = service.status().control_format_errors;
+    backend.push_uart(make_control_frame(ControlType::STATUS, 0U));
+    service.poll();
+    assert(backend.take_uart_tx().empty());
+    assert(service.status().control_format_errors == format_errors + 1U);
+
+    // A DMA fault: EVENT CAPTURE_FAULT with the cause, then CAPTURE_STATE FAULT; a
+    // later START names the latched fault.
+    backend.push_uart(make_control_frame(ControlType::START_CAPTURE, 6U));
+    service.poll();
+    static_cast<void>(backend.take_uart_tx());
+    backend.fail_wrdma(true);
+    backend.chunk_event(0U);
+    service.on_chunk_interrupt();
+    for (unsigned int index = 0U; index < 6U; ++index) service.poll();
+    assert(service.status().capture_state == CaptureState::FAULT);
+    assert(service.status().fault == ft::transport::CaptureFault::DMA_ERROR);
+    frames = decode_frames(backend.take_uart_tx());
+    assert(frames.size() == 2U);
+    assert(frames[0][1] == static_cast<std::uint8_t>(ControlType::EVENT));
+    assert(frames[0][6] == static_cast<std::uint8_t>(ft::transport::ControlEvent::CAPTURE_FAULT));
+    assert(frames[0][7] == static_cast<std::uint8_t>(ft::transport::CaptureFault::DMA_ERROR));
+    assert(frames[1][6] == static_cast<std::uint8_t>(ft::transport::ControlEvent::CAPTURE_STATE));
+    assert(frames[1][7] == static_cast<std::uint8_t>(CaptureState::FAULT));
+    backend.push_uart(make_control_frame(ControlType::START_CAPTURE, 7U));
+    service.poll();
+    frames = decode_frames(backend.take_uart_tx());
+    assert(frames[0][1] == static_cast<std::uint8_t>(ControlType::NACK));
+    assert(frames[0][7] == static_cast<std::uint8_t>(ft::transport::ControlReason::INVALID_STATE));
+    assert(frames[0][8] == static_cast<std::uint8_t>(ft::transport::CaptureFault::DMA_ERROR));
+
+    // A RESTART accepted in FAULT waits for the stop instead of answering FAILED:
+    // with the FPGA acknowledgment still high, the epoch is not restarted yet.
+    backend.set_auto_acknowledge(false);
+    backend.set_capture_status(true);
+    backend.push_uart(make_control_frame(ControlType::RESTART_CAPTURE, 8U));
+    service.poll();
+    service.poll();
+    assert(service.status().capture_state == CaptureState::FAULT);
+    assert(decode_frames(backend.take_uart_tx()).empty());
+    backend.set_capture_status(false);
+    backend.set_auto_acknowledge(true);
+    service.poll();
+    backend.set_capture_status(true);
+
+    // RESTART clears the fault cause.
+    for (unsigned int index = 0U; index < 4U; ++index) service.poll();
+    assert(service.status().capture_state == CaptureState::RUNNING);
+    assert(service.status().fault == ft::transport::CaptureFault::NONE);
+    frames = decode_frames(backend.take_uart_tx());
+    assert(frames.back()[1] == static_cast<std::uint8_t>(ControlType::EPOCH_STARTED));
+
+    // A request that arrives while a LOG frame is still going out is read at once
+    // (the UART FIFO would overflow otherwise) and answered after the frame.
+    FakeBackend      slow_backend;
+    FakeHandler      slow_handler;
+    TransportService slow_service(slow_backend);
+    slow_service.initialize();
+    slow_service.set_control_handler(slow_handler);
+    slow_backend.set_uart_tx_limit(1U);
+    slow_handler.logs = 1U;
+    slow_service.poll(); // the LOG frame starts, one byte per poll
+    slow_backend.push_uart(make_control_frame(ControlType::STATUS, 9U));
+    slow_service.poll();
+    for (unsigned int index = 0U; index < 200U; ++index) slow_service.poll();
+    frames = decode_frames(slow_backend.take_uart_tx());
+    assert(frames.size() == 2U);
+    assert(frames[0][1] == static_cast<std::uint8_t>(ControlType::LOG));
+    assert(frames[1][1] == static_cast<std::uint8_t>(ControlType::ACK));
+    assert(ft::transport::protocol::ProtocolCodec::read_le16(frames[1].data() + 2U) == 9U);
+}
+
 // Test rig: a service that is started and RUNNING with no chunks queued. Each test
 // queues chunks with queue_chunk(), runs the worker with poll(), and checks the
 // counters and lifecycle state with expect().
@@ -640,6 +877,7 @@ TransportBackend& sdk_transport_backend() {
 int main() {
     // Worker transitions: each failure and timeout path, one per block above.
     test_worker_transitions();
+    test_control_v2();
 
     // Happy path: START, then one chunk on stream 0 is sent.
     FakeBackend      backend;
@@ -750,8 +988,9 @@ int main() {
     pending_service.poll();
     const std::vector<std::uint8_t> status_reply = decode_reply(pending_backend.take_uart_tx());
     assert(status_reply[1] == static_cast<std::uint8_t>(ft::transport::ControlType::ACK));
-    assert(status_reply[6 + 6] == 1U); // capture active while STARTING
-    assert(status_reply[6 + 7] == 1U); // pinmap ready
+    assert(status_reply[6] == static_cast<std::uint8_t>(ft::transport::ControlType::STATUS));
+    assert(status_reply[7] == static_cast<std::uint8_t>(CaptureState::STARTING));
+    assert(status_reply.size() == 8U + 1U + 46U); // request type and the UART v2 STATUS result
     pending_backend.push_uart(make_control_frame(ft::transport::ControlType::HELLO, 32U));
     pending_service.poll();
     const std::vector<std::uint8_t> hello_reply = decode_reply(pending_backend.take_uart_tx());
@@ -760,6 +999,8 @@ int main() {
     pending_service.poll();
     const std::vector<std::uint8_t> nack_reply = decode_reply(pending_backend.take_uart_tx());
     assert(nack_reply[1] == static_cast<std::uint8_t>(ft::transport::ControlType::NACK));
+    assert(nack_reply[6] == static_cast<std::uint8_t>(ft::transport::ControlType::STOP_CAPTURE));
+    assert(nack_reply[7] == static_cast<std::uint8_t>(ft::transport::ControlReason::BUSY));
     // Once the capture-status acknowledgment is HIGH, the START reply is sent and the
     // service reaches RUNNING.
     pending_backend.set_capture_status(true);

@@ -121,7 +121,7 @@ const helloResult = Buffer.concat([
   Buffer.from([0x03, 0x9b, 0x03, 0x9b, 0x03, 0x9b]), bitstreamPrefix, str('1.0.0+g1a2b3c4')
 ]);
 const configureEntries = [entry(0x16, 2, 0), entry(0x18, 2, 8000), entry(0x19, 2, 32)];
-const appliedEntries = [entry(0x16, 2, 0), entry(0x18, 2, 7980), entry(0x19, 2, 32)];
+const appliedEntries = [entry(0x16, 2, 0), entry(0x18, 2, 7963), entry(0x19, 2, 32)];
 
 // [name, wire bytes, description], in file order.
 const frameList = [

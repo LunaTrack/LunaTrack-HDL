@@ -1,12 +1,12 @@
-#include "hw_test/gc0308.hpp"
+#include "camera/gc0308.hpp"
 
 #include <util.h>
 
-#include <cstdio>
+#include "log/log_ring.hpp"
 
-#include "hw_test/gc0308_default_regs.hpp"
+#include "camera/gc0308_default_regs.hpp"
 
-namespace ft::hw_test {
+namespace ft::camera {
 
 namespace {
 
@@ -116,10 +116,10 @@ bool Gc0308::write_table(const RegValue* table, std::size_t count) {
             = table[i].reg == REG_PAGE ? this->select_page(table[i].value) : this->write(table[i].reg, table[i].value);
 
         if (status != SccbStatus::OK) {
-            std::printf("  write 0x%02X=0x%02X failed: %s\n",
-                        (unsigned) table[i].reg,
-                        (unsigned) table[i].value,
-                        to_string(status));
+            LOG_ERROR("  write 0x%02X=0x%02X failed: %s\n",
+                      (unsigned) table[i].reg,
+                      (unsigned) table[i].value,
+                      to_string(status));
             return false;
         }
     }
@@ -146,11 +146,11 @@ std::uint32_t Gc0308::verify_table(const RegValue* table, std::size_t count, std
 
         if (this->read(table[i].reg, value) != SccbStatus::OK || value != table[i].value) {
             if (mismatches < 12U) {
-                std::printf("  P%u:0x%02X wrote 0x%02X read 0x%02X\n",
-                            (unsigned) page,
-                            (unsigned) table[i].reg,
-                            (unsigned) table[i].value,
-                            (unsigned) value);
+                LOG_INFO("  P%u:0x%02X wrote 0x%02X read 0x%02X\n",
+                         (unsigned) page,
+                         (unsigned) table[i].reg,
+                         (unsigned) table[i].value,
+                         (unsigned) value);
             }
             mismatches++;
         }
@@ -161,48 +161,56 @@ std::uint32_t Gc0308::verify_table(const RegValue* table, std::size_t count, std
     return mismatches;
 }
 
-bool Gc0308::configure() {
+Gc0308Result Gc0308::configure() {
     // Soft reset returns every register to its power-on default.
     if (this->write(REG_PAGE, SOFT_RESET) != SccbStatus::OK) {
-        std::printf("  soft reset failed\n");
-        return false;
+        LOG_ERROR("  soft reset failed");
+        return Gc0308Result::SCCB_FAILED;
     }
 
     UTIL_IdleMs(SETTLE_MS);
 
-    std::printf("  writing %u default registers (esp32-camera table)\n", (unsigned) GC0308_DEFAULT_REG_COUNT);
-    if (!this->write_table(GC0308_DEFAULT_REGS, GC0308_DEFAULT_REG_COUNT)) return false;
+    LOG_INFO("  writing %u default registers (esp32-camera table)\n", (unsigned) GC0308_DEFAULT_REG_COUNT);
+    if (!this->write_table(GC0308_DEFAULT_REGS, GC0308_DEFAULT_REG_COUNT)) return Gc0308Result::SCCB_FAILED;
 
     UTIL_IdleMs(SETTLE_MS);
 
     const std::uint32_t table_mismatches = this->verify_table(GC0308_DEFAULT_REGS, GC0308_DEFAULT_REG_COUNT, 0U);
 
-    std::printf("  default table read-back: %u of %u differ (AEC/AWB registers update themselves)\n",
-                (unsigned) table_mismatches,
-                (unsigned) GC0308_DEFAULT_REG_COUNT);
+    LOG_INFO("  default table read-back: %u of %u differ (AEC/AWB registers update themselves)\n",
+             (unsigned) table_mismatches,
+             (unsigned) GC0308_DEFAULT_REG_COUNT);
 
-    std::printf("  applying Y-only, sync, PCLK, subsample and 224x224 crop settings\n");
+    LOG_INFO("  applying Y-only, sync, PCLK, subsample and 224x224 crop settings\n");
 
-    if (this->select_page(0U) != SccbStatus::OK || !this->write_table(PAGE0_OVERRIDES, PAGE0_OVERRIDE_COUNT)) return false;
-    if (this->select_page(1U) != SccbStatus::OK || !this->write_table(PAGE1_OVERRIDES, PAGE1_OVERRIDE_COUNT)) return false;
+    if (this->select_page(0U) != SccbStatus::OK || !this->write_table(PAGE0_OVERRIDES, PAGE0_OVERRIDE_COUNT))
+        return Gc0308Result::SCCB_FAILED;
+    if (this->select_page(1U) != SccbStatus::OK || !this->write_table(PAGE1_OVERRIDES, PAGE1_OVERRIDE_COUNT))
+        return Gc0308Result::SCCB_FAILED;
 
     // Check immediately and again after a delay: earlier, P1:0x54 read back correctly
-    // and then reverted.
+    // and then reverted. A mismatch at the last check fails the configuration.
+    std::uint32_t last_mismatches = 0U;
+
     for (const std::uint32_t delay_ms : CHECK_DELAYS_MS) {
         UTIL_IdleMs(delay_ms);
 
         const std::uint32_t page0 = this->verify_table(PAGE0_OVERRIDES, PAGE0_OVERRIDE_COUNT, 0U);
         const std::uint32_t page1 = this->verify_table(PAGE1_OVERRIDES, PAGE1_OVERRIDE_COUNT, 1U);
 
-        std::printf("  settings read-back after %u ms: page 0 %u of %u differ, page 1 %u of %u differ\n",
-                    (unsigned) delay_ms,
-                    (unsigned) page0,
-                    (unsigned) PAGE0_OVERRIDE_COUNT,
-                    (unsigned) page1,
-                    (unsigned) PAGE1_OVERRIDE_COUNT);
+        LOG_INFO("  settings read-back after %u ms: page 0 %u of %u differ, page 1 %u of %u differ\n",
+                 (unsigned) delay_ms,
+                 (unsigned) page0,
+                 (unsigned) PAGE0_OVERRIDE_COUNT,
+                 (unsigned) page1,
+                 (unsigned) PAGE1_OVERRIDE_COUNT);
+
+        last_mismatches = page0 + page1;
     }
 
-    return this->select_page(0U) == SccbStatus::OK;
+    if (this->select_page(0U) != SccbStatus::OK) return Gc0308Result::SCCB_FAILED;
+
+    return last_mismatches == 0U ? Gc0308Result::OK : Gc0308Result::VERIFY_FAILED;
 }
 
 void Gc0308::report(std::uint32_t xclk_hz) {
@@ -237,31 +245,31 @@ void Gc0308::report(std::uint32_t xclk_hz) {
     const std::uint32_t crop_height = ((std::uint32_t) r[0x49] & 0x01U) << 8U | r[0x4A];
     const std::uint32_t crop_width = ((std::uint32_t) r[0x4B] & 0x03U) << 8U | r[0x4C];
 
-    std::printf("  ID 0x%02X | 0xFE=0x%02X | format 0x24=0x%02X | output_en 0x25=0x%02X | sync 0x26=0x%02X | clk_div "
-                "0x28=0x%02X\n",
-                (unsigned) r[0x00],
-                (unsigned) page_select,
-                (unsigned) r[0x24],
-                (unsigned) r[0x25],
-                (unsigned) r[0x26],
-                (unsigned) r[0x28]);
-    std::printf("  sensor window %ux%u, subsample P1:0x54=0x%02X 0x55=0x%02X, crop %s at x %u y %u, %ux%u\n",
-                (unsigned) win_width,
-                (unsigned) win_height,
-                (unsigned) subsample,
-                (unsigned) subsample_mode,
-                (r[0x46] & 0x80U) != 0U ? "on" : "off",
-                (unsigned) crop_x0,
-                (unsigned) crop_y0,
-                (unsigned) crop_width,
-                (unsigned) crop_height);
-    std::printf("  timing: Hb %u, Sh_delay %u, VB %u -> row %u units, frame %u rows, MCLK / %u\n",
-                (unsigned) hb,
-                (unsigned) sh_delay,
-                (unsigned) vb,
-                (unsigned) row_time,
-                (unsigned) frame_rows,
-                (unsigned) mclk_divider);
+    LOG_INFO("  ID 0x%02X | 0xFE=0x%02X | format 0x24=0x%02X | output_en 0x25=0x%02X | sync 0x26=0x%02X | clk_div "
+             "0x28=0x%02X\n",
+             (unsigned) r[0x00],
+             (unsigned) page_select,
+             (unsigned) r[0x24],
+             (unsigned) r[0x25],
+             (unsigned) r[0x26],
+             (unsigned) r[0x28]);
+    LOG_INFO("  sensor window %ux%u, subsample P1:0x54=0x%02X 0x55=0x%02X, crop %s at x %u y %u, %ux%u\n",
+             (unsigned) win_width,
+             (unsigned) win_height,
+             (unsigned) subsample,
+             (unsigned) subsample_mode,
+             (r[0x46] & 0x80U) != 0U ? "on" : "off",
+             (unsigned) crop_x0,
+             (unsigned) crop_y0,
+             (unsigned) crop_width,
+             (unsigned) crop_height);
+    LOG_INFO("  timing: Hb %u, Sh_delay %u, VB %u -> row %u units, frame %u rows, MCLK / %u\n",
+             (unsigned) hb,
+             (unsigned) sh_delay,
+             (unsigned) vb,
+             (unsigned) row_time,
+             (unsigned) frame_rows,
+             (unsigned) mclk_divider);
 
     // One unit is one PCLK, two divided MCLK cycles: with a 20 MHz XCLK this gives
     // 1000 x 500 units = 50 ms, and stage 3 measured a 52 ms frame period.
@@ -269,10 +277,10 @@ void Gc0308::report(std::uint32_t xclk_hz) {
     const std::uint32_t frame_units = row_time * frame_rows;
     const std::uint32_t fps_x10 = frame_units == 0U ? 0U : (unit_hz * 10U) / frame_units;
 
-    std::printf("  1 unit = 1 PCLK (%u Hz): about %u.%u fps\n",
-                (unsigned) unit_hz,
-                (unsigned) (fps_x10 / 10U),
-                (unsigned) (fps_x10 % 10U));
+    LOG_INFO("  1 unit = 1 PCLK (%u Hz): about %u.%u fps\n",
+             (unsigned) unit_hz,
+             (unsigned) (fps_x10 / 10U),
+             (unsigned) (fps_x10 % 10U));
 }
 
-} // namespace ft::hw_test
+} // namespace ft::camera
