@@ -6,8 +6,6 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "camera/gc0308.hpp"
-
 namespace ft::hw_test {
 
 namespace {

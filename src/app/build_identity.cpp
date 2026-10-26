@@ -1,6 +1,7 @@
 #include "app/build_identity.hpp"
 
 #include <array>
+#include <cstdint>
 #include <cstdio>
 
 #include "app/version.hpp"

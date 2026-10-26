@@ -7,7 +7,6 @@
 #include <cstdio>
 
 #include "assertions/assertion_handler.hpp"
-#include "camera/gc0308.hpp"
 #include "log/log_ring.hpp"
 #include "transport/internal/transport_backend.hpp"
 #include "transport/transport_types.hpp"

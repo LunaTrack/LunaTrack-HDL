@@ -341,7 +341,8 @@ int main() {
     assert(sdk_test_dmac.Channels[DMAC_CHANNEL1].Control == payload.size() / sizeof(std::uint32_t));
 
     // A payload that is not word aligned falls back to byte-wide DMA with the same result.
-    alignas(4) std::array<std::uint8_t, ft::transport::TRANSPORT_METADATA_BYTES + ft::transport::TRANSPORT_CHUNK_BYTES> unaligned {};
+    alignas(4) std::array<std::uint8_t, ft::transport::TRANSPORT_METADATA_BYTES + ft::transport::TRANSPORT_CHUNK_BYTES>
+        unaligned {};
     std::copy(payload.begin(), payload.end(), unaligned.begin() + 1U);
     backend.start_crc(metadata.data(), metadata.size(), unaligned.data() + 1U, payload.size());
     assert(backend.poll_crc(record_crc) == BackendPoll::PENDING);

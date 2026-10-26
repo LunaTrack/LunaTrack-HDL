@@ -1,5 +1,10 @@
 #pragma once
 
+// The macros normally come from the command line, so the include cleaner never
+// sees them used from here and calls every include of this header unused. The
+// header must stay included for the host-build fallbacks.
+// IWYU pragma: always_keep
+
 // Build identity reported in the UART HELLO. scripts/cpp_build_flags.py defines both
 // from git and from logic/board.bin.source.json; host builds get the fallbacks.
 

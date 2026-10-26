@@ -132,8 +132,11 @@ freely, and main-loop code writes them only inside a `CriticalSection`. Keep
 new ISR-shared state in that block under the same rule.
 
 **MCU lint and host tests.** `scripts/lint_cpp.sh` checks clang-format and runs
-clang-tidy with the AG32 RISC-V headers; `--fix` reformats. The remaining
-clang-tidy findings come from SDK register macros and fixed SRAM or MMIO
-address casts. `scripts/test/test_mcu_transport.sh` needs a C++17 host `g++`
+clang-tidy with the AG32 RISC-V headers; `--fix` reformats. Its output is
+empty when clean. `.clang-tidy` turns off `performance-no-int-to-ptr` and
+`clang-analyzer-optin.core.FixedAddressDereference`, which on this MCU only
+flag fixed register and SRAM addresses (SDK register macros such as `SYS->`,
+the FPGA SRAM window, the flash loader mailbox); clangd showed them on every
+`SYS->` line. `scripts/test/test_mcu_transport.sh` needs a C++17 host `g++`
 such as the MSYS2 UCRT64 one; an older MinGW `g++` earlier on `PATH` fails to
 build the tests.

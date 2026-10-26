@@ -47,9 +47,8 @@ std::uint8_t take_reset_cause() {
 // A boot identifier that differs between boots: the cycle counter after the camera
 // bring-up, whose SCCB timing varies, mixed with FPGA SRAM content. Never zero.
 std::uint32_t make_boot_id() {
-    const volatile std::uint32_t* fpga_word
-        = reinterpret_cast<const volatile std::uint32_t*>(FPGA_SRAM_LAST_WORD); // NOLINT(performance-no-int-to-ptr)
-    std::uint32_t mixed = (std::uint32_t) UTIL_GetMcycle() ^ (*fpga_word * 0x9E3779B9U);
+    const volatile std::uint32_t* fpga_word = reinterpret_cast<const volatile std::uint32_t*>(FPGA_SRAM_LAST_WORD);
+    std::uint32_t                 mixed = (std::uint32_t) UTIL_GetMcycle() ^ (*fpga_word * 0x9E3779B9U);
     mixed ^= mixed >> 16U;
     mixed *= 0x85EBCA6BU;
     mixed ^= mixed >> 13U;

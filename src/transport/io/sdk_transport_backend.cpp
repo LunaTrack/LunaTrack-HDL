@@ -371,8 +371,8 @@ private:
         // little-endian setting feeds a word's bytes in address order, so the
         // result matches byte-wide feeding. Anything else, such as the 14
         // metadata bytes, goes byte-wide. The destination is the CRC data register.
-        const bool aligned = reinterpret_cast<std::uintptr_t>(data) % sizeof(std::uint32_t) == 0U;
-        const bool words = aligned && bytes % sizeof(std::uint32_t) == 0U;
+        const bool              aligned = reinterpret_cast<std::uintptr_t>(data) % sizeof(std::uint32_t) == 0U;
+        const bool              words = aligned && bytes % sizeof(std::uint32_t) == 0U;
         const DMAC_WidthTypeDef width = words ? DMAC_WIDTH_32_BIT : DMAC_WIDTH_8_BIT;
 
         DMAC_Config(CRC_DMA_CHANNEL,

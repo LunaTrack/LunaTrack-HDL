@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
 
 #include "camera/gc0308.hpp"
 #include "hw_test/capture_test.hpp"

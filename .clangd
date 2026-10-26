@@ -2,6 +2,14 @@
 # `pio run -e debug -t compiledb`.
 CompileFlags:
   CompilationDatabase: .pio/build/debug
+# The AgRV SDK headers are not self-contained: gpio.h, i2c.h and others use
+# SYS and friends without including system.h, and work only in the order the
+# umbrella board.h includes them. The include cleaner therefore calls board.h
+# and its leaf headers unused, and its suggested direct includes break the
+# build. SDK headers are left to the build; project headers are still checked.
+Diagnostics:
+  Includes:
+    IgnoreHeader: ['framework-agrv_sdk.*', 'agrv2k_407.*']
 
 ---
 # Host tests are not in the firmware database, so clangd would borrow RISC-V and AgRV
