@@ -1,4 +1,6 @@
 {
+  "name": "protocol-tests",
+  "private": true,
   "scripts": {
     "test:protocol": "node tests/proto/test_transport_protocol.js && node tests/proto/test_control_v2.js && node tests/proto/test_control_uart.js"
   }

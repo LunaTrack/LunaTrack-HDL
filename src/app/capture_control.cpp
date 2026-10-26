@@ -1,5 +1,6 @@
 #include "app/capture_control.hpp"
 
+#include "app/build_identity.hpp"
 #include "app/version.hpp"
 #include "log/log_ring.hpp"
 #include "transport/protocol/protocol_codec.hpp"
@@ -94,7 +95,7 @@ void CaptureControl::identity(transport::ControlIdentity& identity) {
         identity.bitstream_sha256_prefix[index]
             = (std::uint8_t) (((unsigned) hex_digit(hash[2U * index]) << 4U) | hex_digit(hash[2U * index + 1U]));
     }
-    identity.firmware_version = FT_FIRMWARE_VERSION;
+    identity.firmware_version = firmware_identity();
 }
 
 std::array<std::uint8_t, transport::TRANSPORT_STREAM_COUNT> CaptureControl::camera_status() {

@@ -270,7 +270,7 @@ has no free TX buffer the send waits and retries, so the receive buffers run
 out and READY back-pressures the AG32 instead of dropping records. LP RAM must
 stay out of the heap (`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n`): lwIP
 allocates with plain `malloc`, and the SPI DMA cannot reach LP RAM. The C5
-hw-test firmware (`facial_v2_c5`, `feature/hw-test`) implements this path.
+hw-test firmware (the C5 repo, `feature/hw-test`) implements this path.
 
 ## COBS UART control messages
 

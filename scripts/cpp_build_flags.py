@@ -42,11 +42,22 @@ def bitstream_sha256(project_dir):
 
 
 project_dir = env.subst("$PROJECT_DIR")
+firmware_version = f"{FIRMWARE_RELEASE}+{git_commit(project_dir)}"
+firmware_bitstream = bitstream_sha256(project_dir)
 env.Append(
     CPPDEFINES=[
-        ("FT_FIRMWARE_VERSION", env.StringifyMacro(f"{FIRMWARE_RELEASE}+{git_commit(project_dir)}")),
-        ("FT_BITSTREAM_SHA256", env.StringifyMacro(bitstream_sha256(project_dir))),
+        ("FT_FIRMWARE_VERSION", env.StringifyMacro(firmware_version)),
+        ("FT_BITSTREAM_SHA256", env.StringifyMacro(firmware_bitstream)),
     ]
+)
+
+# The same identity beside the binary, for scripts/ag32_release.sh: the C5 compares
+# the HELLO reply with exactly these strings.
+build_dir = Path(env.subst("$BUILD_DIR"))
+build_dir.mkdir(parents=True, exist_ok=True)
+(build_dir / "build_identity.json").write_text(
+    json.dumps({"version": firmware_version, "bitstream_sha256": firmware_bitstream}, indent=2) + "\n",
+    encoding="utf-8",
 )
 
 # Keep the clangd compile database inside the build directory instead of the project

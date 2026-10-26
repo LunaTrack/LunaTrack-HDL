@@ -157,6 +157,12 @@ SECTIONS
     . = ALIGN(4);
   } >REGION_DATA AT >REGION_TEXT
 
+  /* End of the flash image: .tdata is the last section loaded from flash, so
+     the .bin spans __boot_addr to here. src/app/build_identity.cpp hashes this
+     range for the HELLO version, and scripts/ag32_release.sh checks it against
+     the .bin size. */
+  __flash_image_end = LOADADDR(.tdata) + SIZEOF(.tdata);
+
   .tbss : ALIGN(4) {
     *(.tbss*)
     . = ALIGN(4);

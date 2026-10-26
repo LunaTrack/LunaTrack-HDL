@@ -119,7 +119,7 @@ No payload. The C5 sends it after every AG32 reset and whenever it sees a new
 | 9 | 4 | Achieved XCLK, Hz |
 | 13 | 6 | Per camera 0, 1, 2: status u8, chip ID u8 |
 | 19 | 8 | First 8 bytes of the SHA-256 of the running bitstream (`logic/board.bin`) |
-| 27 | 1+L | Firmware version, L ≤ 32, for example `1.2.0+g1a2b3c4` |
+| 27 | 1+L | Firmware identity, L ≤ 32: the build version, a dot and the CRC-32 of the flash image, for example `1.2.0+g1a2b3c4.9d7bb1d7` |
 
 Camera status bits: bit 0 present (the chip ID read back as expected), bit 1
 configured (the current parameters were applied), bit 2 fault (an SCCB
@@ -128,6 +128,14 @@ transaction failed since). A missing camera reports chip ID 0.
 The bitstream hash is fixed into the firmware at build time from the promoted
 bitstream's provenance record, so it names the bitstream that firmware was
 built and flashed with.
+
+The firmware identity names the exact binary. The build version is the
+release number and `git describe --dirty` (`src/include/app/version.hpp`); the
+firmware appends the CRC-32 (IEEE, as `zlib.crc32`) of its own flash image, from
+`__boot_addr` to the linker symbol `__flash_image_end`, as 8 lower-case
+hexadecimal digits. The image cannot hold its own hash, so the AG32 computes it
+at boot (`src/app/build_identity.cpp`). Two builds of one modified tree thus
+differ whenever their binaries do.
 
 ### `STATUS`
 

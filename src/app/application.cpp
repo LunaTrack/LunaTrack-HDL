@@ -4,7 +4,7 @@
 #include <system.h>
 #include <util.h>
 
-#include "app/version.hpp"
+#include "app/build_identity.hpp"
 #include "assertions/assertion_handler.hpp"
 #include "log/log_ring.hpp"
 
@@ -69,7 +69,8 @@ int Application::run() {
 #ifdef SDK_DEBUG
     log::ring().set_uart0_mirror(true);
 #endif
-    LOG_INFO("facial_v2 AG32 %s, reset cause %u", FT_FIRMWARE_VERSION, (unsigned) reset_cause);
+    // Hashes the flash image once, at boot, so HELLO answers at once later.
+    LOG_INFO("facial_v2 AG32 %s, reset cause %u", firmware_identity(), (unsigned) reset_cause);
 
     // The cameras run from the XCLK of the default configuration (24.615 MHz from
     // the 320 MHz PLL for a 24 MHz request). Without it they cannot run.

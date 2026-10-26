@@ -317,9 +317,10 @@ AG32 counters come from its last `STATUS` reply over UART and wrap modulo
 | 16 | 1 | AG32 UART control version |
 | 17 | 4 | AG32 `boot_id` |
 | 21 | 8 | First 8 bytes of the SHA-256 of the AG32 bitstream in use |
-| 29 | 1+L | C5 firmware version, L ≤ 32, for example `1.2.0+g1a2b3c4` |
-| … | 1+L | AG32 firmware version, L ≤ 32 |
+| 29 | 1+L | C5 firmware identity, L ≤ 32: the build version (release number and `git describe --dirty`) and the first 8 hexadecimal digits of the app ELF SHA-256, for example `1.2.0+g1a2b3c4.3fa81c02` |
+| … | 1+L | AG32 firmware identity, L ≤ 32: the `HELLO` version of [`../uart/CONTROL_UART.md`](../uart/CONTROL_UART.md), with the CRC-32 of the AG32 flash image |
 | … | 1+L | Device name, L ≤ 32 |
+| … | 1 | Image flags: bit 0 this C5 image still waits for its healthy run (rollback pending), bit 1 an earlier image was rolled back, bit 2 the AG32 was programmed during this boot, bit 3 an external debug probe is active on the AG32 SWD port (the C5 leaves the AG32 alone) |
 
 #### Fault codes
 
@@ -368,10 +369,12 @@ for the session of this connection). The C5 stores at most 8 sessions.
 | 4 | 32 | SHA-256 of the whole image |
 | 36 | 1+L | `version`, L ≤ 32, for display |
 
-The C5 answers `INVALID_STATE` unless capture is `STOPPED`, `UPDATE_ACTIVE`
-while another update is receiving or verifying, and `INVALID_PARAM` if the
-image does not fit its update partition. The `ACK` result is the TCP `port`
-u16 followed by a random 16-byte `token`.
+The C5 answers `INVALID_STATE` unless capture is `STOPPED` and its running
+image is confirmed (not waiting for its healthy run, during which ESP-IDF
+keeps the other slot as the rollback image), `UPDATE_ACTIVE` while another
+update is receiving or verifying, and `INVALID_PARAM` if the image does not
+fit its update partition. The `ACK` result is the TCP `port` u16 followed by a
+random 16-byte `token`.
 
 The PC then opens a TCP connection to the C5 address at `port` within 10 s,
 sends the token followed by exactly `image_bytes` bytes, and waits for the C5
@@ -389,10 +392,25 @@ image does not boot until the PC sends `DEVICE_ACTION` `REBOOT`.
 
 | Offset | Bytes | Field |
 | ---: | ---: | --- |
-| 0 | 1 | `state`: 0 idle, 1 waiting for TCP, 2 receiving, 3 verifying, 4 ready (verified, boots on the next restart), 5 failed |
+| 0 | 1 | `state`: 0 idle, 1 waiting for TCP, 2 receiving, 3 verifying, 4 ready (verified, boots on the next restart), 5 failed; after the restart into the update: 6 self-test, 7 confirmed, 8 rolled back |
 | 1 | 4 | Bytes received |
 | 5 | 4 | `image_bytes` of the update |
-| 9 | 1 | `error`: 0 none, 1 timeout, 2 wrong token, 3 wrong length, 4 SHA-256 mismatch, 5 invalid image, 6 flash error, 7 cancelled |
+| 9 | 1 | `error`: 0 none, 1 timeout, 2 wrong token, 3 wrong length, 4 SHA-256 mismatch, 5 invalid image, 6 flash error, 7 cancelled; why an update rolled back: 8 AG32 images damaged, 9 AG32 programming failed, 10 AG32 not paired, 11 camera regression, 12 capture regression, 13 Wi-Fi regression, 14 self-test timeout, 15 reset during self-test |
+| 10 | 1 | `detail`: the camera (11) or stream (12) that regressed, otherwise `0xFF` |
+| 11 | 1+L | `target`: the C5 identity of the update (`DEVICE_INFO`), L ≤ 32; empty until known |
+
+States 0 to 5 describe a transfer of the current boot. Without one, states 6
+to 8 come from the record of the last update, which survives the restart into
+it and a rollback out of it
+([`../../docs/FIRMWARE_UPDATE.md`](../../docs/FIRMWARE_UPDATE.md#self-test)).
+The PC sends `REBOOT` once the state is *ready*; the old image then records
+its self-test baseline for a few seconds and restarts. The PC reconnects and
+polls until *confirmed* or *rolled back* with its image's identity as
+`target`, and reports the update as successful only on *confirmed*. A
+`REBOOT` during *self-test* rolls the update back. A new `UPDATE_BEGIN`
+replaces the record. The C5 identity of an image file is its app description
+version (offset 48 of the image, 32 bytes) and the first 4 bytes of its app
+ELF SHA-256 (offset 176) in lower-case hexadecimal, joined by a dot.
 
 ### `LOG` (C5 → PC)
 
