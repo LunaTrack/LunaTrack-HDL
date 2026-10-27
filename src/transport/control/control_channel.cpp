@@ -89,6 +89,15 @@ void ControlChannel::reset(TransportBackend& backend) {
     this->backend = &backend;
 }
 
+void ControlChannel::start_line() {
+    // The C5 sees line noise while this side is in reset and its UART comes up.
+    // A delimiter first ends that noise as a frame of its own, so it cannot
+    // corrupt the first real frame. The empty TX FIFO takes the byte at once.
+    const std::uint8_t delimiter = 0U;
+
+    if (this->backend != nullptr) this->backend->uart_send(&delimiter, 1U);
+}
+
 bool ControlChannel::send_frame(ControlType         type,
                                 std::uint16_t       transaction,
                                 const std::uint8_t* payload,
@@ -220,6 +229,16 @@ void ControlChannel::flush_tx_frame() {
         this->tx_frame_bytes = 0U;
         this->tx_frame_offset = 0U;
     }
+}
+
+bool ControlChannel::send_now(ControlType type, const std::uint8_t* payload, std::uint16_t payload_bytes) {
+    if (this->backend == nullptr) return false;
+
+    // The UART always drains, so these waits end; a frame takes at most 2.7 ms.
+    while (this->tx_frame_bytes != 0U) this->flush_tx_frame();
+    if (!this->send_frame(type, 0U, payload, payload_bytes)) return false;
+    while (this->tx_frame_bytes != 0U) this->flush_tx_frame();
+    return true;
 }
 
 void ControlChannel::send_pending(TransportService& service) {

@@ -519,16 +519,20 @@ bool CaptureControl::next_unsolicited(transport::ControlType& type, std::uint8_t
         return true;
     }
 
-    // Then one log line: level, lines dropped before it, timestamp, text.
+    // Then one log line.
     log::LogLine line;
     if (!log::ring().pop(line)) return false;
     type = transport::ControlType::LOG;
+    payload_bytes = encode_log(line, payload);
+    return true;
+}
+
+std::uint16_t CaptureControl::encode_log(const log::LogLine& line, std::uint8_t* payload) {
     payload[0] = (std::uint8_t) line.level;
     transport::protocol::ProtocolCodec::write_le16(payload + 1U, line.dropped_before);
     transport::protocol::ProtocolCodec::write_le32(payload + 3U, line.timestamp_ms);
     for (std::size_t index = 0U; index < line.text_bytes; ++index) payload[7U + index] = (std::uint8_t) line.text[index];
-    payload_bytes = (std::uint16_t) (7U + line.text_bytes);
-    return true;
+    return (std::uint16_t) (7U + line.text_bytes);
 }
 
 } // namespace ft::app

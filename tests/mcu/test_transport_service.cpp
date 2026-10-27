@@ -340,12 +340,17 @@ std::vector<std::uint8_t> make_control_frame(ft::transport::ControlType       ty
     return result;
 }
 
-// Splits a TX capture into its decoded frames.
+// Splits a TX capture into its decoded frames. Empty runs between delimiters,
+// such as the one the channel sends when it starts, are not frames.
 std::vector<std::vector<std::uint8_t>> decode_frames(const std::vector<std::uint8_t>& tx) {
     std::vector<std::vector<std::uint8_t>> frames;
     std::size_t                            start = 0U;
     for (std::size_t index = 0U; index < tx.size(); ++index) {
         if (tx[index] != 0U) continue;
+        if (index == start) {
+            start = index + 1U;
+            continue;
+        }
         std::array<std::uint8_t, ft::transport::CONTROL_DECODED_MAX> decoded {};
         std::size_t                                                  decoded_bytes = 0U;
         const bool ok = ft::transport::protocol::CobsCodec::decode(tx.data() + start,
@@ -425,6 +430,9 @@ void test_control_v2() {
     TransportService service(backend);
     service.initialize();
     service.set_control_handler(handler);
+
+    // The channel starts with a lone delimiter, which ends any line noise.
+    assert(backend.take_uart_tx() == std::vector<std::uint8_t> { 0U });
 
     // HELLO: version 2, the identity fields and the version string.
     backend.push_uart(make_control_frame(ControlType::HELLO, 1U));
@@ -537,6 +545,7 @@ void test_control_v2() {
     FakeHandler      slow_handler;
     TransportService slow_service(slow_backend);
     slow_service.initialize();
+    static_cast<void>(slow_backend.take_uart_tx()); // the start delimiter
     slow_service.set_control_handler(slow_handler);
     slow_backend.set_uart_tx_limit(1U);
     slow_handler.logs = 1U;
@@ -883,6 +892,7 @@ int main() {
     FakeBackend      backend;
     TransportService service(backend);
     service.initialize();
+    static_cast<void>(backend.take_uart_tx()); // the start delimiter
     assert(service.status().capture_state == ft::transport::CaptureState::STOPPED);
     assert(service.request_start());
     service.poll();
@@ -935,6 +945,7 @@ int main() {
     FakeBackend      crc_stop_backend;
     TransportService crc_stop_service(crc_stop_backend);
     crc_stop_service.initialize();
+    static_cast<void>(crc_stop_backend.take_uart_tx()); // the start delimiter
     assert(crc_stop_service.request_start());
     crc_stop_service.poll();
     crc_stop_backend.chunk_event(0U);
@@ -955,6 +966,7 @@ int main() {
     FakeBackend      control_backend;
     TransportService control_service(control_backend);
     control_service.initialize();
+    static_cast<void>(control_backend.take_uart_tx()); // the start delimiter
     control_backend.push_uart(make_control_frame(ft::transport::ControlType::START_CAPTURE, 10U));
     control_service.poll();
     const std::vector<std::uint8_t> start_reply = control_backend.take_uart_tx();
@@ -980,6 +992,7 @@ int main() {
     pending_backend.set_auto_acknowledge(false);
     TransportService pending_service(pending_backend);
     pending_service.initialize();
+    static_cast<void>(pending_backend.take_uart_tx()); // the start delimiter
     pending_backend.push_uart(make_control_frame(ft::transport::ControlType::START_CAPTURE, 30U));
     pending_service.poll();
     assert(pending_backend.take_uart_tx().empty());
@@ -1026,6 +1039,7 @@ int main() {
     FakeBackend      inflight_backend;
     TransportService inflight_service(inflight_backend);
     inflight_service.initialize();
+    static_cast<void>(inflight_backend.take_uart_tx()); // the start delimiter
     assert(inflight_service.request_start());
     inflight_service.poll();
     inflight_backend.hold_wrdma(true);
@@ -1048,6 +1062,7 @@ int main() {
     FakeBackend      error_backend;
     TransportService error_service(error_backend);
     error_service.initialize();
+    static_cast<void>(error_backend.take_uart_tx()); // the start delimiter
     assert(error_service.request_start());
     error_service.poll();
     error_backend.fail_wrdma(true);
@@ -1068,6 +1083,7 @@ int main() {
     FakeBackend      timeout_backend;
     TransportService timeout_service(timeout_backend);
     timeout_service.initialize();
+    static_cast<void>(timeout_backend.take_uart_tx()); // the start delimiter
     assert(timeout_service.request_start());
     timeout_service.poll();
     timeout_backend.hold_wrdma(true);
@@ -1087,6 +1103,7 @@ int main() {
     FakeBackend      wrap_backend;
     TransportService wrap_service(wrap_backend);
     wrap_service.initialize();
+    static_cast<void>(wrap_backend.take_uart_tx()); // the start delimiter
     assert(wrap_service.request_start());
     wrap_service.poll();
     ft::transport::TransportServiceTestAccess::seed_sequence(wrap_service, 0U, 0xFFFFFFFFU);
@@ -1115,6 +1132,7 @@ int main() {
     FakeBackend      overflow_backend;
     TransportService overflow_service(overflow_backend);
     overflow_service.initialize();
+    static_cast<void>(overflow_backend.take_uart_tx()); // the start delimiter
     assert(overflow_service.request_start());
     overflow_service.poll();
     for (unsigned int index = 0U; index < 15U; ++index) {
@@ -1135,6 +1153,7 @@ int main() {
     FakeBackend      limit_backend;
     TransportService limit_service(limit_backend);
     limit_service.initialize();
+    static_cast<void>(limit_backend.take_uart_tx()); // the start delimiter
     assert(limit_service.request_start());
     limit_service.poll();
     limit_backend.hold_crc(true);
@@ -1158,6 +1177,7 @@ int main() {
     FakeBackend      slot_backend;
     TransportService slot_service(slot_backend);
     slot_service.initialize();
+    static_cast<void>(slot_backend.take_uart_tx()); // the start delimiter
     assert(slot_service.request_start());
     slot_service.poll();
     std::uint32_t slot_seen = 0U;
@@ -1194,6 +1214,7 @@ int main() {
     FakeBackend      wrap3_backend;
     TransportService wrap3_service(wrap3_backend);
     wrap3_service.initialize();
+    static_cast<void>(wrap3_backend.take_uart_tx()); // the start delimiter
     assert(wrap3_service.request_start());
     wrap3_service.poll();
     ft::transport::TransportServiceTestAccess::seed_sequence(wrap3_service, 0U, 0xFFFFFFFFU);
@@ -1219,6 +1240,7 @@ int main() {
     delayed_backend.set_auto_acknowledge(false);
     TransportService delayed_service(delayed_backend);
     delayed_service.initialize();
+    static_cast<void>(delayed_backend.take_uart_tx()); // the start delimiter
     assert(delayed_service.request_start());
     delayed_service.poll();
     assert(delayed_service.status().capture_state == CaptureState::STARTING);
@@ -1259,6 +1281,7 @@ int main() {
     uart_ack_backend.set_auto_acknowledge(false);
     TransportService uart_ack_service(uart_ack_backend);
     uart_ack_service.initialize();
+    static_cast<void>(uart_ack_backend.take_uart_tx()); // the start delimiter
     uart_ack_backend.push_uart(make_control_frame(ft::transport::ControlType::START_CAPTURE, 20U));
     uart_ack_service.poll();
     assert(uart_ack_backend.take_uart_tx().empty());
@@ -1273,6 +1296,7 @@ int main() {
     FakeBackend      fifo_backend;
     TransportService fifo_service(fifo_backend);
     fifo_service.initialize();
+    static_cast<void>(fifo_backend.take_uart_tx()); // the start delimiter
     assert(fifo_service.request_start());
     fifo_service.poll();
     fifo_backend.set_overflow(true);

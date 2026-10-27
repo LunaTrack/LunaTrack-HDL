@@ -8,6 +8,7 @@
 #include "camera/capture_config.hpp"
 #include "clock/xclk_controller.hpp"
 #include "led/ir_led.hpp"
+#include "log/log_ring.hpp"
 #include "transport/control_handler.hpp"
 
 namespace ft::app {
@@ -26,6 +27,10 @@ public:
 
     // Applies the IR LED policy for the current capture state; call every loop pass.
     void update_leds(transport::CaptureState state);
+
+    // Encodes the UART LOG payload of a line: level, lines dropped before it,
+    // timestamp, text. Returns its length; payload holds CONTROL_MAX_PAYLOAD bytes.
+    static std::uint16_t encode_log(const log::LogLine& line, std::uint8_t* payload);
 
     // transport::ControlHandler
     void                                                        identity(transport::ControlIdentity& identity) override;

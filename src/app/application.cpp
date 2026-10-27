@@ -1,5 +1,7 @@
 #include "app/application.hpp"
 
+#include <array>
+
 #include <board.h>
 #include <system.h>
 #include <util.h>
@@ -55,6 +57,22 @@ std::uint32_t make_boot_id() {
     return mixed != 0U ? mixed : 1U;
 }
 
+// The main loop that drains the log does not run until the cameras are up, and
+// their bring-up logs more than the 2 KB ring holds. Until then each line goes
+// out over UART1 as soon as it is written; the C5 listens before it releases
+// the AG32 from reset.
+void send_log_now(void* context) {
+    auto&                                                    transport = *static_cast<transport::TransportService*>(context);
+    log::LogLine                                             line;
+    std::array<std::uint8_t, transport::CONTROL_MAX_PAYLOAD> payload {};
+
+    while (log::ring().pop(line)) {
+        transport.send_unsolicited_now(transport::ControlType::LOG,
+                                       payload.data(),
+                                       CaptureControl::encode_log(line, payload.data()));
+    }
+}
+
 } // namespace
 
 int Application::run() {
@@ -81,11 +99,14 @@ int Application::run() {
     // the SDK demo board (GPIO4 bits 1-4 are FPGA status inputs here) to inputs, and
     // starts UART1. Requests are not served until the main loop runs.
     this->transport_service.initialize();
+    log::ring().set_sink(send_log_now, &this->transport_service);
+    send_log_now(&this->transport_service);
 
     // IR LEDs off until the policy turns them on; then the cameras, which block for
     // about a second. A camera that fails stays faulted and is reported to the C5.
     this->ir_led.initialize((std::uint32_t) defaults.global.led_pwm_hz);
     this->camera_service.initialize(defaults, this->xclk_controller.xclk_hz());
+    log::ring().set_sink(nullptr, nullptr);
 
     // The control handler goes live with the first poll, which announces BOOTED.
     this->capture_control.initialize(make_boot_id(), reset_cause, defaults);

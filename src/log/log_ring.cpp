@@ -4,6 +4,12 @@
 
 namespace ft::log {
 
+namespace {
+
+constexpr std::size_t CUT_MARK_BYTES = 3U;
+
+} // namespace
+
 void LogRing::write(Level level, const char* format, ...) {
     va_list arguments;
     va_start(arguments, format);
@@ -14,14 +20,24 @@ void LogRing::write(Level level, const char* format, ...) {
 void LogRing::vwrite(Level level, const char* format, va_list arguments) {
     if ((std::uint8_t) level > (std::uint8_t) this->level) return;
 
-    // Format into a bounded line; vsnprintf cuts it and terminates it.
-    std::array<char, LINE_TEXT_MAX + 1U> text {};
+    // Format into a bounded line; vsnprintf cuts it and terminates it. Two bytes
+    // of room beyond the limit keep a trailing line end out of the cut.
+    std::array<char, LINE_TEXT_MAX + 3U> text {};
     const int                            formatted = std::vsnprintf(text.data(), text.size(), format, arguments);
     if (formatted < 0) return;
-    std::size_t text_bytes = (std::size_t) formatted < LINE_TEXT_MAX ? (std::size_t) formatted : LINE_TEXT_MAX;
+    const bool  cut_by_format = (std::size_t) formatted >= text.size();
+    std::size_t text_bytes = cut_by_format ? text.size() - 1U : (std::size_t) formatted;
 
     // A line ends at its text: drop a trailing newline the caller added.
     while (text_bytes != 0U && (text[text_bytes - 1U] == '\n' || text[text_bytes - 1U] == '\r')) --text_bytes;
+
+    // A cut line keeps whole UTF-8 characters and ends with "...", so the cut
+    // shows wherever the line ends up.
+    if (cut_by_format || text_bytes > LINE_TEXT_MAX) {
+        text_bytes = LINE_TEXT_MAX - CUT_MARK_BYTES;
+        while (text_bytes != 0U && ((std::uint8_t) text[text_bytes] & 0xC0U) == 0x80U) --text_bytes;
+        for (std::size_t index = 0U; index < CUT_MARK_BYTES; ++index) text[text_bytes++] = '.';
+    }
 
     if (this->uart0_mirror) std::printf("%.*s\n", (int) text_bytes, text.data());
 
@@ -34,6 +50,12 @@ void LogRing::vwrite(Level level, const char* format, va_list arguments) {
     for (unsigned int shift = 0U; shift < 32U; shift += 8U) this->push_byte((std::uint8_t) (timestamp >> shift));
     this->push_byte((std::uint8_t) text_bytes);
     for (std::size_t index = 0U; index < text_bytes; ++index) this->push_byte((std::uint8_t) text[index]);
+
+    if (this->sink != nullptr && !this->in_sink) {
+        this->in_sink = true;
+        this->sink(this->sink_context);
+        this->in_sink = false;
+    }
 }
 
 bool LogRing::pop(LogLine& line) {

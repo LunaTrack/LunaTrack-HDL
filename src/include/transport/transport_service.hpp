@@ -35,6 +35,12 @@ public:
         this->control_channel.set_handler(&handler);
     }
 
+    // Sends one unsolicited frame (a LOG line) and waits until it is out. Only
+    // for the start-up, before poll() runs; poll() sends everything after that.
+    bool send_unsolicited_now(ControlType type, const std::uint8_t* payload, std::uint16_t payload_bytes) {
+        return this->control_channel.send_now(type, payload, payload_bytes);
+    }
+
     // Lifecycle requests from the control channel. Each returns true when the
     // request is accepted or already satisfied, and false when it is refused in
     // the current state.

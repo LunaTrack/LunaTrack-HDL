@@ -39,6 +39,12 @@ overflow, and drops a frame whose version, length or CRC is wrong; it counts
 CRC and format errors separately. A version 1 receiver rejects version 2
 frames by the version byte and vice versa.
 
+The AG32 sends one `0x00` byte as soon as UART1 is up. The C5 sees line noise
+while the AG32 is in reset and starts its UART; the delimiter ends that noise
+as a frame of its own instead of letting it corrupt the first real frame.
+The C5 ignores a run shorter than the shortest frame (9 encoded bytes) without
+counting it as an error, since only noise produces one.
+
 ## Types
 
 | Value | Name | Direction |
@@ -220,7 +226,11 @@ limit.
 
 The AG32 logger appends lines to a RAM ring of about 2 KB and never blocks:
 when the ring is full it drops the oldest line and counts it. The ring drains
-over UART1 while no reply is waiting. Logging in the capture path must stay
+over UART1 while no reply is waiting. During the start-up, from UART1 being
+up until the cameras are brought up, the main loop does not run yet and the
+camera bring-up logs more than the ring holds; then each line is sent as soon
+as it is written, and the start-up waits for it to go out. The C5 listens
+before it releases the AG32 from reset, so it receives the whole boot log. Logging in the capture path must stay
 rare; at 921,600 baud a full 240-byte frame takes about 2.7 ms on the wire.
 
 ### `EVENT`
@@ -237,8 +247,8 @@ rare; at 921,600 baud a full 240-byte frame takes about 2.7 ms on the wire.
 | 3 | `CAPTURE_FAULT` | fault code u8, `capture_epoch` u16 |
 | 4 | `CAMERA_FAULT` | camera u8, camera fault code u8 |
 
-`BOOTED` is the first frame after start-up, once the cameras are brought up
-and requests are served. It lets the C5 notice an AG32 restart without waiting
+`BOOTED` is the first frame after start-up other than the start-up's `LOG`
+lines, sent once the cameras are brought up and requests are served. It lets the C5 notice an AG32 restart without waiting
 for its next `HELLO`; the C5 still sends `HELLO` and the saved profile.
 
 `START_TIMEOUT` and `STOP_TIMEOUT` are reserved: the current firmware halts on

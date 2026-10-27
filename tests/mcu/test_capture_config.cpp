@@ -179,12 +179,53 @@ void test_log_ring() {
     assert(line.text_bytes == 15U && std::memcmp(line.text.data(), "camera 2: fault", 15U) == 0);
     assert(!ring.pop(line));
 
-    // A long line is cut to the frame limit.
+    // A long line is cut to the frame limit and ends with the mark.
     char long_text[400];
     std::memset(long_text, 'x', sizeof(long_text) - 1U);
     long_text[sizeof(long_text) - 1U] = '\0';
     ring.write(ft::log::Level::ERROR, "%s", long_text);
     assert(ring.pop(line) && line.text_bytes == ft::log::LINE_TEXT_MAX);
+    assert(std::memcmp(line.text.data() + ft::log::LINE_TEXT_MAX - 3U, "...", 3U) == 0);
+
+    // A line of exactly the limit plus its newline is whole, not cut.
+    long_text[ft::log::LINE_TEXT_MAX] = '\0';
+    ring.write(ft::log::Level::ERROR, "%s\n", long_text);
+    assert(ring.pop(line) && line.text_bytes == ft::log::LINE_TEXT_MAX && line.text[ft::log::LINE_TEXT_MAX - 1U] == 'x');
+
+    // The cut never splits a UTF-8 character: 2-byte characters after one ASCII byte.
+    char wide_text[400];
+    wide_text[0] = 'a';
+    for (std::size_t index = 1U; index + 2U < sizeof(wide_text); index += 2U) {
+        wide_text[index] = (char) 0xC3;
+        wide_text[index + 1U] = (char) 0xA9;
+    }
+    wide_text[sizeof(wide_text) - 1U] = '\0';
+    ring.write(ft::log::Level::ERROR, "%s", wide_text);
+    assert(ring.pop(line) && line.text_bytes == ft::log::LINE_TEXT_MAX - 1U);
+    assert((std::uint8_t) line.text[line.text_bytes - 4U] == 0xA9U);
+
+    // A sink sees each kept line at once; a line it logs itself does not recurse.
+    struct SinkProbe {
+        ft::log::LogRing* ring;
+        unsigned int      calls;
+    } probe { &ring, 0U };
+    ring.set_sink(
+        [](void* context) {
+            auto* sink_probe = static_cast<SinkProbe*>(context);
+            ++sink_probe->calls;
+            sink_probe->ring->write(ft::log::Level::INFO, "from the sink");
+        },
+        &probe);
+    ring.write(ft::log::Level::DEBUG, "below the level");
+    ring.write(ft::log::Level::INFO, "kept");
+    assert(probe.calls == 1U);
+    ring.set_sink(nullptr, nullptr);
+    ring.write(ft::log::Level::INFO, "after");
+    assert(probe.calls == 1U);
+    assert(ring.pop(line) && std::memcmp(line.text.data(), "kept", 4U) == 0);
+    assert(ring.pop(line) && std::memcmp(line.text.data(), "from the sink", 13U) == 0);
+    assert(ring.pop(line) && std::memcmp(line.text.data(), "after", 5U) == 0);
+    assert(!ring.pop(line));
 
     // Overfilling drops the oldest lines and reports them with the next popped one.
     for (unsigned int index = 0U; index < 100U; ++index)

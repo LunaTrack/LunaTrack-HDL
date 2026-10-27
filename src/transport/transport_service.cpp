@@ -80,6 +80,7 @@ void TransportService::initialize() {
     // instance (or a null pointer).
     active_service = this;
     this->backend->initialize();
+    this->control_channel.start_line();
 
     // Sample the chunk-toggle pins after backend setup so the first interrupt reacts
     // only to real edges. CAPTURE_CTRL stays LOW until a START request arrives.

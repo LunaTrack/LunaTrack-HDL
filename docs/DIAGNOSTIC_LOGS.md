@@ -60,7 +60,7 @@ little-endian.
 | 1 | `LINE` | `uptime_ms` u32, `source` u8 (0 C5, 1 AG32), `level` u8 (0 error to 3 debug), `dropped` u16 (lines the source lost before this one), text |
 | 2 | `BOOT` | `boot_number` u32, C5 reset reason u8 (`esp_reset_reason_t`), `flags` u8 (bit 0 this boot is recorded to flash), zero u16, C5 firmware identity (string), AG32 firmware identity (string, empty until the first `HELLO`), device id (8 bytes) |
 | 3 | `FAULT` | `boot_number` u32, `uptime_ms` u32, fault code u8 ([fault codes](../protocol/v2/CONTROL_UDP.md#fault-codes), or 8 panic, 9 watchdog, 10 brownout), C5 reset reason u8, zero u16, `pc` u32, `cause` u32, `value` u32 (panic: the program counter, `mcause` and `mtval`; otherwise zero), C5 firmware identity (string) |
-| 4 | `GAP` | `lines` u32, `bytes` u32: what was lost at this point (the PSRAM ring wrapped, or the recording writer fell behind) |
+| 4 | `GAP` | `lines` u32, `bytes` u32: what was lost at this point because the recording writer fell behind |
 
 Strings are a 1-byte length and UTF-8 bytes, as in the protocol. A reader
 skips a record of an unknown `kind` by its `length`, so new kinds can be
@@ -102,8 +102,8 @@ its start-up memory test. Each slot has:
   CRC-32 of the header;
 - a 64 KB pinned area: every record from reset until the supervisor first
   reaches RUN or SETUP and 5 s more, or until it is full;
-- a 1 MB ring for everything after that. When it wraps, the oldest records go
-  and a `GAP` record says how many.
+- a 1 MB ring for everything after that. When it wraps, the oldest records go;
+  a reader sees the jump in offsets.
 
 At boot the C5 looks for a slot with a valid header. If one exists, it
 becomes `PREVIOUS_BOOT`, frozen, and the other slot is reset for this boot.
@@ -113,6 +113,14 @@ The first record of every boot is `BOOT`.
 The PSRAM log keeps every line that passes the level settings
 (`LOG_LEVEL_C5`, `LOG_LEVEL_AG32`). Lines are copied in under a spinlock;
 PSRAM is fast enough that this does not slow the logging tasks noticeably.
+The `esp_log` hook formats into one shared buffer; a C5 line that cannot get
+it within 50 ms, or is logged where waiting is not allowed, reaches only the
+console and counts in the `dropped` field of the next C5 line.
+
+The C5 caches PSRAM and does not write the cache back on a reset, so the last
+lines would be lost. A shutdown handler (`esp_restart`) and the panic hook
+write it back first. A watchdog or brownout reset that bypasses both can lose
+the last few kilobytes.
 
 Lines the C5 prints before PSRAM is up, from the ROM and the bootloader, are
 not captured. The `BOOT` record carries what they would say that matters.

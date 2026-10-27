@@ -10,7 +10,8 @@ namespace ft::log {
 // Log levels, matching the UART and PC LOG frames.
 enum class Level : std::uint8_t { ERROR = 0U, WARNING = 1U, INFO = 2U, DEBUG = 3U };
 
-// Longest text of one line; the rest is cut. It fits a UART LOG frame.
+// Longest text of one line. It fits a UART LOG frame; a longer line is cut and
+// ends with "..." (protocol/uart/CONTROL_UART.md).
 constexpr std::size_t LINE_TEXT_MAX = 233U;
 
 // One line taken from the ring.
@@ -45,6 +46,14 @@ public:
         this->now_ms = now_ms;
     }
 
+    // While set, sink is called after each kept line, so the start-up can send
+    // lines at once while the main loop that drains the ring is not running yet.
+    // A line the sink logs itself does not call it again. nullptr clears it.
+    void set_sink(void (*sink)(void* context), void* context) {
+        this->sink = sink;
+        this->sink_context = context;
+    }
+
     // Formats and appends one line.
     void write(Level level, const char* format, ...) __attribute__((format(printf, 3, 4)));
     void vwrite(Level level, const char* format, va_list arguments);
@@ -73,7 +82,10 @@ private:
     std::uint32_t                        dropped_unreported = 0U; // reported with the next popped line
     Level                                level = Level::INFO;
     bool                                 uart0_mirror = false;
+    bool                                 in_sink = false;
     std::uint32_t (*now_ms)() = nullptr;
+    void (*sink)(void* context) = nullptr;
+    void* sink_context = nullptr;
 };
 
 // The firmware's log.

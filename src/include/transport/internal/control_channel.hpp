@@ -23,6 +23,10 @@ public:
     // Clears every buffer and cached state, then binds the UART backend.
     void reset(TransportBackend& backend);
 
+    // Sends the start delimiter (protocol/uart/CONTROL_UART.md). Call once the
+    // backend has configured the UART; before that the byte is lost.
+    void start_line();
+
     // Binds the application handler for HELLO identity, CONFIGURE_CAPTURE,
     // SET_LOG_LEVEL and unsolicited frames. Without one, those requests are NACKed.
     void set_handler(ControlHandler* handler) {
@@ -38,6 +42,11 @@ public:
     // once it has finished, then, while the UART is free, the channel's own capture
     // events and the handler's unsolicited frames, in that order.
     void send_pending(TransportService& service);
+
+    // Sends one unsolicited frame and waits until the UART has taken all of it,
+    // for the start-up before the main loop runs. Returns false when the payload
+    // is too large or no UART is bound.
+    bool send_now(ControlType type, const std::uint8_t* payload, std::uint16_t payload_bytes);
 
 private:
     // Encodes one frame into the TX buffer and sends what the UART accepts now.
