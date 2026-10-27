@@ -15,6 +15,13 @@ flag, the `data_flags` handshake byte, the `NACK` `detail` byte and reason
 codes 9 to 12 were added. Receivers written against the earlier text must be
 updated; no deployed device speaks it.
 
+A second amendment on 2026-10-27, also before any deployment, split long
+`LOG` lines into parts (a `part` byte before the text), and added stored
+logs: `LOG_READ`, `LOG_DATA`, the `DEVICE_ACTION`s `LOG_DELIVERED`,
+`RECORD_NEXT_BOOT` and `CLEAR_LOGS`, two `DEVICE_INFO` fields and fault codes
+8 to 10. The stores behind them are described in
+[`../../docs/DIAGNOSTIC_LOGS.md`](../../docs/DIAGNOSTIC_LOGS.md).
+
 Camera data uses [`DATA_RECORD.md`](DATA_RECORD.md) records. They are
 plaintext unless the connection negotiated encryption (see
 [Data encryption](#data-encryption)), are never authenticated, and are
@@ -50,7 +57,7 @@ rebuilds and checks them.
 | --- | ---: | --- |
 | PC discovery socket | 47530 | Receives broadcast `DISCOVERY`. |
 | PC probe socket | chosen by PC | Sends `PROBE`; receives the unicast `DISCOVERY` answer. |
-| C5 control socket | 47531 | Sends `DISCOVERY`, `LOG` and `EVENT`; receives `PROBE`, `HANDSHAKE` and session requests. |
+| C5 control socket | 47531 | Sends `DISCOVERY`, `LOG`, `LOG_DATA` and `EVENT`; receives `PROBE`, `HANDSHAKE` and session requests. |
 | PC data socket | chosen by PC | Receives data records; announced in `HANDSHAKE`. |
 | C5 update socket | 47532 (TCP) | Receives a firmware image after `UPDATE_BEGIN`. |
 
@@ -58,8 +65,8 @@ Both default UDP ports are configurable. The C5 sends `DISCOVERY` from its
 control socket, so the PC sends `HANDSHAKE` to the source address and port of
 the `DISCOVERY` it answers. The source address and port of an accepted
 `HANDSHAKE` become the PC control endpoint for that connection. The C5
-ignores session requests from any other endpoint, sends `LOG` and `EVENT` to
-the PC control endpoint, and sends data records to the PC control endpoint's
+ignores session requests from any other endpoint, sends `LOG`, `LOG_DATA`
+and `EVENT` to the PC control endpoint, and sends data records to the PC control endpoint's
 IP address at `data_port`.
 
 Broadcasts use the limited broadcast address `255.255.255.255`.
@@ -87,7 +94,7 @@ Flags:
 
 | Bit | Name | Meaning |
 | ---: | --- | --- |
-| 0 | `RESPONSE` | Set on every C5 response. Clear on requests and on `LOG` and `EVENT`. |
+| 0 | `RESPONSE` | Set on every C5 response. Clear on requests and on `LOG`, `LOG_DATA` and `EVENT`. |
 | 1 | `NACK` | Set together with `RESPONSE` on `NACK` and on a rejected `HANDSHAKE`. |
 | 2 | `MODE` | `HANDSHAKE` request only: 0 = key mode, 1 = session mode. |
 | 3 | `ENCRYPT_DATA` | `HANDSHAKE` request only: the PC asks for encrypted data records. |
@@ -109,6 +116,7 @@ Version 1 receivers reject version 2 datagrams by the version byte.
 | `0x09` | `DEVICE_ACTION` | PC → C5 | connection |
 | `0x0A` | `UPDATE_BEGIN` | PC → C5 | connection |
 | `0x0B` | `UPDATE_STATUS` | PC → C5 | connection |
+| `0x0C` | `LOG_READ` | PC → C5 | connection |
 | `0x20` | `DISCOVERY` | C5 → PC | none |
 | `0x21` | `HANDSHAKE` | PC → C5 request, C5 → PC response | proof / connection / zero |
 | `0x22` | `PING` / `PONG` | PC → C5 request, C5 → PC response | connection |
@@ -118,6 +126,7 @@ Version 1 receivers reject version 2 datagrams by the version byte.
 | `0x82` | `EPOCH_STARTED` | C5 → PC | connection |
 | `0x83` | `LOG` | C5 → PC, unsolicited | connection |
 | `0x84` | `EVENT` | C5 → PC, unsolicited | connection |
+| `0x85` | `LOG_DATA` | C5 → PC, unsolicited | connection |
 
 Types `0x02`–`0x06` and `0x80`–`0x84` keep their AG32 UART values. The UART
 `HELLO` is not part of the PC-facing protocol; `HANDSHAKE` replaces it. A
@@ -203,6 +212,7 @@ Every session request body starts with the 4-byte `conn_id`.
 | `DEVICE_ACTION` | [action body](#device_action) | `ACK`, with result bytes for `LIST_SESSIONS` |
 | `UPDATE_BEGIN` | [update body](#update_begin) | `ACK` with port and token |
 | `UPDATE_STATUS` | none | `ACK` with [update status](#update_status-result) |
+| `LOG_READ` | [read body](#log_read) | `ACK` with a [log chunk](#log-chunk) |
 
 Any request may instead receive a `NACK`.
 
@@ -321,6 +331,8 @@ AG32 counters come from its last `STATUS` reply over UART and wrap modulo
 | … | 1+L | AG32 firmware identity, L ≤ 32: the `HELLO` version of [`../uart/CONTROL_UART.md`](../uart/CONTROL_UART.md), with the CRC-32 of the AG32 flash image |
 | … | 1+L | Device name, L ≤ 32 |
 | … | 1 | Image flags: bit 0 this C5 image still waits for its healthy run (rollback pending), bit 1 an earlier image was rolled back, bit 2 the AG32 was programmed during this boot, bit 3 an external debug probe is active on the AG32 SWD port (the C5 leaves the AG32 alone) |
+| … | 4 | `boot_number` of this boot ([`DIAGNOSTIC_LOGS.md`](../../docs/DIAGNOSTIC_LOGS.md#record-format)) |
+| … | 1 | Log flags: bit 0 a recording is armed for the next boot, bit 1 this boot is being recorded, bit 2 a recording of an earlier boot is stored, bit 3 the recording area is full, bit 4 the recording area is being erased |
 
 #### Fault codes
 
@@ -336,6 +348,12 @@ These codes are shared with the C5 setup page and with `EVENT`.
 | 5 | camera fault |
 | 6 | capture fault loop |
 | 7 | no Wi-Fi credentials |
+| 8 | panic |
+| 9 | watchdog reset |
+| 10 | brownout |
+
+Codes 8 to 10 are recorded at the boot after the reset, from the reset reason
+and the panic information the panic handler kept.
 
 ### `DEVICE_ACTION`
 
@@ -352,6 +370,9 @@ These codes are shared with the C5 setup page and with `EVENT`.
 | 4 | `FACTORY_RESET` | `confirm` u32 = `0x4D524643` | `ACK`, then erases Wi-Fi credentials, sessions and all settings (the device key stays) and restarts into setup mode. A wrong `confirm` gets `DENIED`. |
 | 5 | `LIST_SESSIONS` | none | `ACK` with the session list below. |
 | 6 | `REVOKE_SESSION` | `session_id` 8 bytes | Removes that session, or every session except the current one when `session_id` is zero. Revoking the current session gets `INVALID_PARAM`. |
+| 7 | `LOG_DELIVERED` | `area` u8, `generation` u32 | Marks that area generation as received by the PC, so the C5 stops pushing it on connection. A generation other than the area's current one gets `INVALID_PARAM`. |
+| 8 | `RECORD_NEXT_BOOT` | `arm` u8: 1 arm, 0 disarm | Arming saves the one-shot flag, discards any stored recording and starts erasing the recording area in the background; `DEVICE_INFO` log flags show the progress. Needs capture `STOPPED` (`INVALID_STATE`) and no update running (`UPDATE_ACTIVE`). Disarming keeps the erased area. |
+| 9 | `CLEAR_LOGS` | `confirm` u32 = `0x4D524643` | Erases the fault history, the recording, the previous boot log and the delivered marks; `boot_number` keeps counting. Same state requirements as `RECORD_NEXT_BOOT`. A wrong `confirm` gets `DENIED`. |
 
 `0x4D524643` is the ASCII bytes `CFRM` read as a little-endian u32. The C5
 answers `ACK` before an action that restarts it, so the PC sees the result; a
@@ -421,10 +442,65 @@ ELF SHA-256 (offset 176) in lower-case hexadecimal, joined by a dot.
 | 5 | 1 | `level`: 0 error, 1 warning, 2 info, 3 debug |
 | 6 | 2 | Lines the source dropped before this one, saturating |
 | 8 | 4 | Source uptime, milliseconds |
-| 12 | 1+L | `text`, L ≤ 200, without a line terminator |
+| 12 | 1 | `part`: bits 0–6 part index from 0, bit 7 more parts follow |
+| 13 | 1+L | `text` of this part, L ≤ 242, without a line terminator |
 
 The C5 sends `LOG` only for the sources selected by the device setting
 `LOG_FORWARD` and at or above their configured levels.
+
+A line is at most 512 bytes ([`DIAGNOSTIC_LOGS.md`](../../docs/DIAGNOSTIC_LOGS.md#line-length)).
+One longer than 242 bytes goes out as consecutive `LOG` messages with part
+indices 0, 1, 2 and bit 7 set on all but the last; every part repeats the
+fields at offsets 4 to 11, and only the last part may be shorter than 242
+bytes. Parts split bytes, not characters: the PC joins the texts before
+decoding them as UTF-8. Part 0 always starts a new line, so a PC that misses
+a part sees either a part index out of order or a new part 0 while it waits;
+it then shows what it has, marked as incomplete.
+
+### `LOG_READ`
+
+| Offset | Bytes | Field |
+| ---: | ---: | --- |
+| 0 | 1 | `area`: 0 `FAULTS`, 1 `RECORDING`, 2 `PREVIOUS_BOOT`, 3 `CURRENT_BOOT` |
+| 1 | 4 | `generation` to read, 0 for whatever the area holds now |
+| 5 | 4 | `offset` in the area stream |
+
+The areas, generations, offsets and the record stream are defined in
+[`DIAGNOSTIC_LOGS.md`](../../docs/DIAGNOSTIC_LOGS.md#areas-and-offsets).
+The `ACK` result is a [log chunk](#log-chunk) of up to 237 data bytes
+starting at `offset`, or at the oldest byte still kept if that is later.
+An `offset` at or past the end gives an empty chunk. An unknown area or a
+nonzero generation that the area no longer holds gets `INVALID_PARAM`; the
+PC reads the area again with generation 0. `LOG_READ` is not state-changing.
+
+### `LOG_DATA` (C5 → PC)
+
+| Offset | Bytes | Field |
+| ---: | ---: | --- |
+| 0 | 4 | `conn_id` |
+| 4 | … | [log chunk](#log-chunk) of up to 237 data bytes |
+
+After an accepted handshake the C5 pushes each stored area that the PC has
+not confirmed with `DEVICE_ACTION` `LOG_DELIVERED`, from offset 0 to the end,
+in consecutive chunks. Which areas it pushes, and the pacing that keeps the
+push from disturbing the camera stream, are in
+[`DIAGNOSTIC_LOGS.md`](../../docs/DIAGNOSTIC_LOGS.md#delivery-to-the-pc).
+The PC fills chunks it did not receive with `LOG_READ`.
+
+### Log chunk
+
+| Offset | Bytes | Field |
+| ---: | ---: | --- |
+| 0 | 1 | `area` |
+| 1 | 1 | `flags`: bit 0 this chunk reaches the end of the area as it is now |
+| 2 | 4 | `generation` of the area |
+| 6 | 4 | `offset` of the first data byte |
+| 10 | 4 | `total`: the end offset of the area as it is now |
+| 14 | n | Record stream bytes, n ≤ 237 |
+
+A chunk may end inside a record; the next chunk continues it. For the areas
+that grow (`RECORDING` while it is recorded, `CURRENT_BOOT`), `total` and bit
+0 describe the moment the chunk was made.
 
 ### `EVENT` (C5 → PC)
 
@@ -444,12 +520,13 @@ The C5 sends `LOG` only for the sources selected by the device setting
 | 6 | `UPDATE_PROGRESS` | `UPDATE_STATUS` result bytes |
 | 7 | `ENCRYPTION_POLICY` | previous `DATA_ENCRYPTION` u8, new u8 |
 
-`LOG` and `EVENT` carry flags 0 and attempt 1. Their txid is a C5 counter
-that starts at 1 for each connection and is independent of the PC's txids. The
-PC accepts such a datagram only if its trailer verifies and its txid is
-greater than the last one it accepted, so a replayed or reordered copy is
-dropped. Neither is acknowledged or retransmitted; a lost `EVENT` is
-recovered by `STATUS` and `DEVICE_INFO`.
+`LOG`, `LOG_DATA` and `EVENT` carry flags 0 and attempt 1. Their txid is one
+C5 counter that starts at 1 for each connection and is independent of the
+PC's txids. The PC accepts such a datagram only if its trailer verifies and
+its txid is greater than the last one it accepted, so a replayed or reordered
+copy is dropped. None is acknowledged or retransmitted; a lost `EVENT` is
+recovered by `STATUS` and `DEVICE_INFO`, and a lost `LOG_DATA` chunk by
+`LOG_READ`.
 
 ### Reason codes
 
@@ -493,7 +570,7 @@ attempt and txid.
 | `HANDSHAKE` request, session mode | handshake trailer, credential = `session_key` |
 | Accepted `HANDSHAKE` response | message trailer |
 | Rejected `HANDSHAKE` response | 16 zero bytes |
-| Session requests and their responses, `LOG`, `EVENT` | message trailer |
+| Session requests and their responses, `LOG`, `LOG_DATA`, `EVENT` | message trailer |
 
 In key mode the PC derives `session_key` from the key and the `session_id` in
 the accepted response, then `conn_key`, and only then verifies the response.
@@ -531,7 +608,8 @@ order:
 5. For session packets, the source is the connection's PC control endpoint,
    `conn_id` is the active connection, and the trailer verifies.
 6. The txid passes the replay check below (C5), or is a txid the PC is waiting
-   for or, for `LOG` and `EVENT`, greater than the last accepted one (PC).
+   for or, for `LOG`, `LOG_DATA` and `EVENT`, greater than the last accepted
+   one (PC).
 
 Only a datagram that passes every check may change state or produce a reply.
 `HANDSHAKE` requests are verified as described under the handshake flow.
@@ -644,8 +722,8 @@ At most one state-changing request (`CONFIGURE_CAPTURE`, `CONFIGURE_DEVICE`,
 `UPDATE_BEGIN`) is outstanding. The C5 forwards AG32 commands over UART with
 a fresh UART transaction id and does not reply to duplicates until the AG32
 answers. A different state-changing request that arrives while one is pending
-receives `NACK` `BUSY`. `PING`, `STATUS`, `DEVICE_INFO` and `UPDATE_STATUS`
-are answered while a state change is pending.
+receives `NACK` `BUSY`. `PING`, `STATUS`, `DEVICE_INFO`, `UPDATE_STATUS` and
+`LOG_READ` are answered while a state change is pending.
 
 A sequence gap, duplicate, reordering or CRC failure in the data stream makes
 the PC send `RESTART_CAPTURE` and discard old-epoch decoder state, as in
@@ -660,4 +738,5 @@ The ESP32-C5 firmware implements this version, amendment included (production
 plan milestones M3 to M5 in
 [`../../docs/PRODUCTION_FIRMWARE_PLAN.md`](../../docs/PRODUCTION_FIRMWARE_PLAN.md)).
 The PC repo's protocol crate, client and simulator follow the amended text
-since milestone M6.
+since milestone M6. Neither implements the second amendment yet (milestone
+M7).

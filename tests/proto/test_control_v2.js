@@ -26,9 +26,15 @@ const ENCRYPT_DATA = 0x08;
 const TYPE = {
   STATUS: 0x02, CONFIGURE_CAPTURE: 0x03, START_CAPTURE: 0x04, STOP_CAPTURE: 0x05,
   RESTART_CAPTURE: 0x06, CONFIGURE_DEVICE: 0x07, DEVICE_INFO: 0x08, DEVICE_ACTION: 0x09,
-  UPDATE_BEGIN: 0x0a, UPDATE_STATUS: 0x0b, DISCOVERY: 0x20, HANDSHAKE: 0x21, PING: 0x22,
-  PROBE: 0x23, ACK: 0x80, NACK: 0x81, EPOCH_STARTED: 0x82, LOG: 0x83, EVENT: 0x84
+  UPDATE_BEGIN: 0x0a, UPDATE_STATUS: 0x0b, LOG_READ: 0x0c, DISCOVERY: 0x20, HANDSHAKE: 0x21, PING: 0x22,
+  PROBE: 0x23, ACK: 0x80, NACK: 0x81, EPOCH_STARTED: 0x82, LOG: 0x83, EVENT: 0x84, LOG_DATA: 0x85
 };
+const ACTION = { LOG_DELIVERED: 7 };
+const AREA = { RECORDING: 1 };
+const MAX_LOG_PART_BYTES = 242;
+const MAX_CHUNK_DATA_BYTES = 237;
+const PART_MORE = 0x80;
+const CHUNK_END = 0x01;
 const REASON = { DENIED: 11 };
 const OP = { GET: 0, SET: 1 };
 const LABEL_HANDSHAKE = Buffer.from('FV2HS');
@@ -67,6 +73,25 @@ function entry(param, target, value) {
 
 function configureBody(conn, op, entries) {
   return Buffer.concat([conn, Buffer.from([op, entries.length]), ...entries]);
+}
+
+// LOG body: conn_id, source, level, dropped, uptime, part byte, text of this part.
+function logBody(conn, source, level, dropped, uptimeMs, part, text) {
+  return Buffer.concat([conn, Buffer.from([source, level]), u16(dropped), u32(uptimeMs), Buffer.from([part]),
+    str(text)]);
+}
+
+// LINE record of docs/DIAGNOSTIC_LOGS.md: length, kind 1, zero, uptime, source, level, dropped, text.
+function lineRecord(uptimeMs, source, level, dropped, text) {
+  const textBytes = Buffer.from(text, 'utf8');
+  return Buffer.concat([u16(12 + textBytes.length), Buffer.from([1, 0]), u32(uptimeMs), Buffer.from([source, level]),
+    u16(dropped), textBytes]);
+}
+
+// Log chunk: area, flags, generation, offset, total, record stream bytes.
+function logChunk(area, flags, generation, offset, total, data) {
+  assert(data.length <= MAX_CHUNK_DATA_BYTES);
+  return Buffer.concat([Buffer.from([area, flags]), u32(generation), u32(offset), u32(total), data]);
 }
 
 function header(type, flags, attempt, txid, body) {
@@ -191,6 +216,11 @@ const nackBody = (conn, requestType, reason, detail, text) => Buffer.concat([
 const configureEntries = [entry(0x16, 2, 0), entry(0x18, 2, 8000), entry(0x19, 2, 32)];
 const appliedEntries = [entry(0x16, 2, 0), entry(0x18, 2, 7963), entry(0x19, 2, 32)];
 
+// A 300-byte C5 warning: two LOG parts of 242 and 58 bytes.
+const longLine = Array.from({ length: 300 }, (_, index) => String.fromCharCode(0x41 + index % 26)).join('');
+// Recording of boot 12, cut down to one LINE record: enough to fix the chunk layout.
+const recordedLine = lineRecord(4567, 0, 1, 0, 'wifi: beacon timeout');
+
 // [name, bytes, description], in file order.
 const messageList = [
   ['discovery_1', packet(TYPE.DISCOVERY, 0, 1, 7, discoveryBody(c5Nonce1)),
@@ -235,12 +265,34 @@ const messageList = [
       nackBody(conn1, TYPE.CONFIGURE_DEVICE, REASON.DENIED, 0, 'confirmation required'), m1),
     'NACK txid 6 for CONFIGURE_DEVICE, reason DENIED, detail entry 0'],
   ['log_1',
-    packet(TYPE.LOG, 0, 1, 1,
-      Buffer.concat([conn1, Buffer.from([1, 2]), u16(0), u32(123456), str('camera 2 configured')]), m1),
-    'LOG, C5 txid 1 on connection 1: AG32 info line at 123456 ms, none dropped'],
+    packet(TYPE.LOG, 0, 1, 1, logBody(conn1, 1, 2, 0, 123456, 0, 'camera 2 configured'), m1),
+    'LOG, C5 txid 1 on connection 1: AG32 info line at 123456 ms, none dropped, single part'],
   ['event_1',
     packet(TYPE.EVENT, 0, 1, 2, Buffer.concat([conn1, Buffer.from([1]), u32(0xdeadbeef), Buffer.from([1])]), m1),
     'EVENT, C5 txid 2 on connection 1: AG32_REBOOTED, boot_id 0xdeadbeef, reset cause pin'],
+  ['log_part_0',
+    packet(TYPE.LOG, 0, 1, 3,
+      logBody(conn1, 0, 1, 0, 200000, PART_MORE | 0, longLine.slice(0, MAX_LOG_PART_BYTES)), m1),
+    'LOG, C5 txid 3: part 0 of a 300-byte C5 warning, more follows, 242 text bytes'],
+  ['log_part_1',
+    packet(TYPE.LOG, 0, 1, 4, logBody(conn1, 0, 1, 0, 200000, 1, longLine.slice(MAX_LOG_PART_BYTES)), m1),
+    'LOG, C5 txid 4: part 1, the last, 58 text bytes'],
+  ['log_data_1',
+    packet(TYPE.LOG_DATA, 0, 1, 5,
+      Buffer.concat([conn1, logChunk(AREA.RECORDING, CHUNK_END, 12, 0, recordedLine.length, recordedLine)]), m1),
+    'LOG_DATA, C5 txid 5: RECORDING of boot 12, offset 0, the whole 32-byte area (one LINE record), end flag'],
+  ['log_read_1',
+    packet(TYPE.LOG_READ, 0, 1, 7, Buffer.concat([conn1, Buffer.from([AREA.RECORDING]), u32(12), u32(0)]), m1),
+    'LOG_READ txid 7: RECORDING generation 12 from offset 0'],
+  ['ack_log_read_1',
+    packet(TYPE.ACK, RESPONSE, 1, 7,
+      Buffer.concat([conn1, Buffer.from([TYPE.LOG_READ]),
+        logChunk(AREA.RECORDING, CHUNK_END, 12, 0, recordedLine.length, recordedLine)]), m1),
+    'ACK txid 7 for LOG_READ with the same chunk as log_data_1'],
+  ['log_delivered_1',
+    packet(TYPE.DEVICE_ACTION, 0, 1, 8,
+      Buffer.concat([conn1, Buffer.from([ACTION.LOG_DELIVERED, AREA.RECORDING]), u32(12)]), m1),
+    'DEVICE_ACTION txid 8: LOG_DELIVERED for RECORDING generation 12'],
   ['discovery_2', packet(TYPE.DISCOVERY, 0, 1, 9, discoveryBody(c5Nonce2)),
     'DISCOVERY txid 9, active 0, c5_nonce_2'],
   ['handshake_session_request',
@@ -307,7 +359,7 @@ assert(verify(golden.handshake_session_request, sessionKey, LABEL_HANDSHAKE));
 assert(!verify(golden.handshake_session_request, key, LABEL_HANDSHAKE), 'session mode is not signed by the key');
 for (const name of ['handshake_key_accept', 'ping_1', 'pong_1', 'start_1', 'start_1_retransmit', 'epoch_started_1',
   'configure_1', 'ack_configure_1', 'stop_1', 'ack_stop_1', 'configure_device_1', 'nack_configure_device_1',
-  'log_1', 'event_1']) {
+  'log_1', 'event_1', 'log_part_0', 'log_part_1', 'log_data_1', 'log_read_1', 'ack_log_read_1', 'log_delivered_1']) {
   assert(verify(golden[name], connKey1, LABEL_MESSAGE), name);
   assert(!verify(golden[name], connKey2, LABEL_MESSAGE), `${name} must not verify on connection 2`);
   assert(!verify(golden[name], connKey1, LABEL_HANDSHAKE), `${name} must not verify as a handshake`);
@@ -341,6 +393,21 @@ assert.equal(split(reservedFlag), null);
 // The largest body fits; one byte more is rejected.
 assert.doesNotThrow(() => packet(TYPE.LOG, 0, 1, 3, Buffer.alloc(MAX_BODY_BYTES), m1));
 assert.throws(() => packet(TYPE.LOG, 0, 1, 3, Buffer.alloc(MAX_BODY_BYTES + 1), m1));
+
+// A full LOG part, a full LOG_DATA chunk and a full LOG_READ reply fill the body exactly.
+assert.equal(logBody(conn1, 0, 1, 0, 0, 0, 'x'.repeat(MAX_LOG_PART_BYTES)).length, MAX_BODY_BYTES);
+assert.equal(Buffer.concat([conn1, Buffer.from([TYPE.LOG_READ]),
+  logChunk(0, 0, 0, 0, 0, Buffer.alloc(MAX_CHUNK_DATA_BYTES))]).length, MAX_BODY_BYTES);
+assert(Buffer.concat([conn1, logChunk(0, 0, 0, 0, 0, Buffer.alloc(MAX_CHUNK_DATA_BYTES))]).length <= MAX_BODY_BYTES);
+
+// The two parts join back into the line.
+const joined = [golden.log_part_0, golden.log_part_1].map(datagram => {
+  const body = split(datagram).body;
+  return body.subarray(14, 14 + body[13]);
+});
+assert.equal(Buffer.concat(joined).toString('utf8'), longLine);
+assert.equal(split(golden.log_part_0).body[12], PART_MORE);
+assert.equal(split(golden.log_part_1).body[12], 1);
 
 // Discovery and probe carry no trailer: length is exactly header plus body.
 assert.equal(golden.discovery_1.length, HEADER_BYTES + golden.discovery_1.readUInt16LE(10));

@@ -42,7 +42,9 @@ without reading the AG32 flash.
 
 ## C5 partitions
 
-The table fits a 4 MB flash; a larger flash only grows the application slots.
+Every board carries an ESP32-C5 N16R8 with 16 MB of flash. The first five
+partitions fill the first 4 MB; the diagnostic partitions follow
+([`DIAGNOSTIC_LOGS.md`](DIAGNOSTIC_LOGS.md#partitions)).
 
 | Name | Type | Size | Contents |
 | --- | --- | ---: | --- |
@@ -51,6 +53,8 @@ The table fits a 4 MB flash; a larger flash only grows the application slots.
 | `phy_init` | data/phy | 4 KB | RF calibration |
 | `ota_0` | app | about 1.9 MB | application slot |
 | `ota_1` | app | about 1.9 MB | application slot |
+| `diag` | data/nvs | 24 KB | boot number, log recording flag, delivered marks, fault history |
+| `logs` | data/`0x40` | 1 MB | log recording of one boot |
 
 The bootloader is built with application rollback
 (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). A first flash over USB writes the

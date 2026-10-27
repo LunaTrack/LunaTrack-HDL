@@ -213,6 +213,11 @@ the UART0 mirror on in debug builds and off in release builds.
 | 3 | 4 | AG32 uptime, milliseconds |
 | 7 | N−7 | Text, UTF-8, without a terminator or line end, at most 233 bytes |
 
+A line has to fit one frame; the AG32 does not split lines. A longer line is
+cut at a UTF-8 character boundary and ends with `...`, so the cut shows in
+every log that carries it. AG32 log messages should stay well below the
+limit.
+
 The AG32 logger appends lines to a RAM ring of about 2 KB and never blocks:
 when the ring is full it drops the oldest line and counts it. The ring drains
 over UART1 while no reply is waiting. Logging in the capture path must stay
