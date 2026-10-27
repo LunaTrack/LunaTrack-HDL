@@ -656,7 +656,8 @@ PC drops them by their epoch field.
 
 ## Implementation status
 
-The ESP32-C5 firmware does not implement this version yet; the production
-plan is in [`../../docs/PRODUCTION_FIRMWARE_PLAN.md`](../../docs/PRODUCTION_FIRMWARE_PLAN.md).
-The PC application's simulator implements the C5 side of the version before
-the 2026-10-25 amendment and needs updating.
+The ESP32-C5 firmware implements this version, amendment included (production
+plan milestones M3 to M5 in
+[`../../docs/PRODUCTION_FIRMWARE_PLAN.md`](../../docs/PRODUCTION_FIRMWARE_PLAN.md)).
+The PC repo's protocol crate, client and simulator follow the amended text
+since milestone M6.

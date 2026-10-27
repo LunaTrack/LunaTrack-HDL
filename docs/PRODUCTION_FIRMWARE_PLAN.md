@@ -262,9 +262,47 @@ Each milestone ends with a build, a bench test, and a report of what needs flash
 | M4 | c5, same branch | Supervisor fault escalation, `setup_portal` (SoftAP, DNS, HTTP, HTML, JSON), failsafe blink code, SW3 entry, `tools/provision.py`, and the on-device key generator. |
 | M4b | c5, done | **Done:** the page is `http://lunatrack.local/` (mDNS plus the captive DNS), connectivity probes get a redirect with a body, and DHCP option 114 is no longer offered. The automatic portal sheet stays a won't-fix: a Samsung phone receives the redirect but shows no sheet. Original scope: Captive portal polish for the setup access point, which stays WPA2 with the device key and adds no second sign-in: the page should open by itself once a phone has joined. The M4 baseline already has the DNS answering every name, the DHCP captive-portal URI (RFC 8910) and the 302 redirect for unknown paths. Left to do: answer the Android, Apple and Windows connectivity probes (`/generate_204`, `/hotspot-detect.html`, `/connecttest.txt` and similar) so that each OS reliably shows its portal sheet, and verify that on real phones. Also serve the page under a readable name (for example `http://setup.facial-v2/`) in the DNS answers, the redirect target and the DHCP URI, instead of `192.168.4.1`. |
 | M5 | hdl and c5 | **Done** (2026-10-27): bench-passed, see `FIRMWARE_UPDATE.md`; the update self-test replaces the 60 s healthy-run confirmation. AG32 RAM flash loader env (hdl). C5 `swd_programmer`, the embedded AG32 images via the CMake `EMBED_FILES`, the boot-time version pairing, the OTA TCP receiver, and app rollback. |
-| M6 | pc (user's call) | Update the protocol crate and simulator to the amended v2 (`crates/protocol/src/control/types.rs`, `codec.rs`). Until then, a small `tools/fv2ctl.py` in the C5 repo drives the bench tests. |
+| M6 | pc `feature/control-v2-amendment` | **Done** (2026-10-27), bench-checked against the C5 (see Open issues after M6): the protocol crate, the client and the simulator follow the amended v2 (typed configure, device info and actions, update, `LOG`/`EVENT`, record encryption, which the client asks for by default). UI for the new requests is a later PC milestone. `tools/fv2ctl.py` in the C5 repo remains the bench tool. |
 
 Reuse: `components/udp_forwarder` (`send_discovery`, zero-copy `forward`), `components/spi_receiver` (`RecordSink`), `components/ag32_control/control_codec.*` (COBS/CRC, bumped to v2), `test_apps/hw_test/main/stream_server.cpp` (DISCOVERY timing pattern), AG32 `src/hw_test/gc0308.cpp` and `sccb_bus.cpp`, `src/clock/xclk_controller.cpp`, and `transport/control/control_channel.cpp` (dedupe and deferred replies).
+
+## Open issues after M6
+
+Found on 2026-10-27 when the PC app first ran against the C5. None blocks M6;
+each needs its own milestone or decision.
+
+1. **Long log lines are cut at 200 bytes.** The cause is the length limit, not
+   the MTU: `CONTROL_UDP.md` caps `LOG` text at 200 bytes, and the C5 log ring
+   stores at most 200 bytes per line (`TEXT_MAX_BYTES` in the C5 repo's
+   `components/log_ring/log_ring.hpp`). A datagram can hold at most 256 body
+   bytes, so a longer line needs application-level chunking. One way is a
+   continuation flag or a part index in the `LOG` body, with the PC joining
+   the parts. The AG32 `LOG` frame over UART has its own limit, so
+   `CONTROL_UART.md` needs the same check.
+2. **Persistent boot and warning logs.** Boot logs and warning or error lines
+   are lost on reset. Keep them in a small flash log on the C5 (for example
+   its own partition or an NVS blob), with the boot log of the latest boot
+   (overwritten at the next boot) and a ring of recent warnings and errors.
+   Add a control request to read it, for example a `DEVICE_ACTION` or a
+   paged `LOG_READ`, and show it on the setup page. Settle the flash-wear
+   budget first.
+3. **Visible banding in the decoded images.** Banding from quantization is
+   too visible. Options, possibly combined: a smaller quantization step
+   (`NEAR` in `logic/rtl/common.sv`, currently 3; it costs bandwidth), a
+   non-linear quantizer (finer steps near zero residual), and a deband or
+   dither filter on the PC after decoding. Any change of the quantizer
+   changes the shared codec in `docs/SHARED_IMAGE_CODEC.md`, the RTL, the
+   C++ reference model and the PC `codec` crate together. Measure the
+   bandwidth cost on the bench before choosing.
+4. **The PC restarts the epoch every second while one camera sends nothing.**
+   The PC stall detector treats the silent DVP1 stream (its camera module is
+   dead) as a stall and sends `RESTART_CAPTURE`. Possibly won't-fix, since it
+   only happens with a missing camera. A fix would leave out streams whose
+   camera `STATUS` reports as absent or faulted, or stop restarting after
+   repeated stalls of one stream while the others decode.
+5. **The PC app needs UI for the M6 backend:** a setting to turn data
+   encryption off, camera configuration, device settings, device info,
+   sessions, and firmware update. This is the PC plan's open UI item.
 
 ## Verification
 

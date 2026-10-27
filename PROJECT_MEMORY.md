@@ -61,17 +61,17 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
   `protocol/v2/control_golden_vectors.json`, checked by
   `tests/proto/test_control_v2.js`) replaces control v1 with discovery, key
   pairing, persistent sessions, HMAC-authenticated packets and no CRC. AG32
-  UART control remains version 1 in the firmware. The C5 firmware has not
-  migrated yet; the PC repository's simulator implements the C5 side of v2 as
-  it was before the amendment below.
+  The C5 firmware implements v2 with the amendment below (M3), and since M6
+  (2026-10-27) so do the PC repository's protocol crate, client and
+  simulator.
 - Production firmware specification (2026-10-25, plan in
   `docs/PRODUCTION_FIRMWARE_PLAN.md`): control v2 was amended in place
   (configuration per `protocol/v2/CONFIG_PARAMS.md`, `DEVICE_INFO`,
   `DEVICE_ACTION`, update, `LOG`/`EVENT`, AES-CTR data encryption),
   `protocol/uart/CONTROL_UART.md` defines UART control v2, and
   `docs/FIRMWARE_UPDATE.md` covers the C5 update and SWD programming of the
-  AG32. `npm run test:protocol` checks all vectors. No firmware implements
-  them yet.
+  AG32. `npm run test:protocol` checks all vectors. The AG32 and C5 firmware
+  implement them (M2 to M5).
 - Hardware (PCB) design is finished and manufactured. Do not change anything
   under `hardware/` or `eda/` as part of software, RTL or documentation work.
 
