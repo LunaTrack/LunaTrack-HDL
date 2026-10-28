@@ -96,7 +96,11 @@ gets whole records.
 The C5 has 8 MB of PSRAM. The firmware enables `CONFIG_SPIRAM` and
 `CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY` and places two slots in
 `EXT_RAM_NOINIT_ATTR` memory, which ESP-IDF neither clears nor overwrites with
-its start-up memory test. Each slot has:
+its start-up memory test. PSRAM runs at 40 MHz: above that, ESP-IDF tunes the
+bus timing at every start-up by writing a test pattern at PSRAM offset 1 MB,
+which lies inside the slots. The PSRAM driver also writes a test word at
+PSRAM address 0 at every start-up, where the noinit section begins, so the
+slots start 64 bytes later. Each slot has:
 
 - a 64-byte header: magic, `boot_number`, the byte positions below, and a
   CRC-32 of the header;
@@ -108,7 +112,9 @@ its start-up memory test. Each slot has:
 At boot the C5 looks for a slot with a valid header. If one exists, it
 becomes `PREVIOUS_BOOT`, frozen, and the other slot is reset for this boot.
 After a power cycle neither header is valid and `PREVIOUS_BOOT` is empty.
-The first record of every boot is `BOOT`.
+The `BOOT` record follows the first few lines of start-up, once the `diag`
+partition gave the boot number, and before Wi-Fi starts. Its AG32 identity is
+empty: the AG32 answers `HELLO` later, and its identity line is in the log.
 
 The PSRAM log keeps every line that passes the level settings
 (`LOG_LEVEL_C5`, `LOG_LEVEL_AG32`). Lines are copied in under a spinlock;
@@ -117,10 +123,10 @@ The `esp_log` hook formats into one shared buffer; a C5 line that cannot get
 it within 50 ms, or is logged where waiting is not allowed, reaches only the
 console and counts in the `dropped` field of the next C5 line.
 
-The C5 caches PSRAM and does not write the cache back on a reset, so the last
-lines would be lost. A shutdown handler (`esp_restart`) and the panic hook
-write it back first. A watchdog or brownout reset that bypasses both can lose
-the last few kilobytes.
+The C5 caches PSRAM and does not write the cache back on a reset. So each
+append writes its record and the slot header back at once
+(`esp_cache_msync`), and a reset of any kind finds the slot as it was; the
+panic handler need not write anything back.
 
 Lines the C5 prints before PSRAM is up, from the ROM and the bootloader, are
 not captured. The `BOOT` record carries what they would say that matters.
@@ -152,16 +158,20 @@ The partition is written front to back in chunks:
 
 | Offset | Bytes | Field |
 | ---: | ---: | --- |
-| 0 | 2 | Data bytes `n`, 1 to 1,020; `0xFFFF` marks erased flash |
+| 0 | 2 | Data bytes `n`, 1 to 1,020; `0xFFFF` marks erased flash, `0x0000` that the rest of this sector is unused |
 | 2 | 2 | CRC-16/CCITT-FALSE of the data |
 | 4 | n | Record stream bytes |
 | 4+n | 0–3 | `0xFF` padding to a multiple of 4 |
 
-A chunk never crosses a 4 KB sector. The writer writes a chunk once 240 bytes
-are waiting or 500 ms after the oldest waiting byte. Every write programs only
-erased bytes. A reader walks the chunks from the start and stops at the first
-erased length or bad CRC, so a power cut loses at most the last unwritten
-half-second.
+A chunk never crosses a 4 KB sector and holds whole records only. When the
+next record does not fit the rest of a sector, the writer marks it unused
+and continues in the next one. The writer writes a chunk once 240 bytes are
+waiting or 500 ms after the oldest waiting byte. Every write programs only
+erased bytes. A reader walks the chunks from the start, skips to the next
+sector at a `0x0000` length, and stops at the first erased length or bad CRC,
+so a power cut loses at most the last unwritten half-second. If the PSRAM
+ring ever overwrites lines before the writer got to them, the writer records
+a `GAP` with the lost bytes.
 
 ### Streaming
 
@@ -180,6 +190,17 @@ linker's `--wrap=esp_panic_handler`) stores the program counter, `mcause` and
 `mtval` in `RTC_NOINIT_ATTR` memory, and the next boot turns them into a
 `FAULT` record. A brownout or watchdog reset without a stored panic still
 yields a record, from the reset reason.
+
+ESP-IDF's memory protection (`CONFIG_ESP_SYSTEM_MEMPROT`, the PMP split of RAM
+into code and data) is off. With it on, a panic froze the C5 for good on the
+bench: the panic vector's first register store faulted again, the CPU locked
+up, and after the CPU-only lockup reset the ROM hung waiting for a peripheral,
+so no watchdog fired and only a power cycle recovered it, which also erases
+the panic note and the PSRAM boot log. With it off, a panic reboots and is
+recorded. The cost is that writes into code, execution of data and loads
+through a null pointer no longer trap. The C5's `sdkconfig.defaults` records
+the findings; turn it back on once an ESP-IDF release fixes the panic path,
+and check it with `TEST_FAULT`.
 
 ## Delivery to the PC
 

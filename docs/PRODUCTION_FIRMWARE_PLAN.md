@@ -321,7 +321,7 @@ each needs its own milestone or decision.
 - **M7:**
   - `node tests/proto/test_control_v2.js` passes on the new vectors, and so does the PC crate's vector test.
   - A 512-byte line arrives at the PC whole; a longer one ends with `...`.
-  - A test panic: the next boot shows the `FAULT` record and the previous boot log, and pushes both to the PC.
+  - A test panic and a test watchdog reset (`DEVICE_ACTION` `TEST_FAULT`, with `DEBUG_ENABLE` on): the next boot shows the `FAULT` record with the panic details and the previous boot log up to the crash, and pushes both to the PC.
   - Arm a recording, reboot, pull power during the recording boot: the recording survives up to the last half-second and is pushed on the next connection.
   - A 10 min stream while a 1 MB recording is pushed: 0 records lost, no READY-low change against a run without the push.
   - Streaming throughput with `CONFIG_SPIRAM` on matches the M3 figures.

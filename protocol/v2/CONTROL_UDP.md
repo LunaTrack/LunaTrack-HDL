@@ -18,8 +18,8 @@ updated; no deployed device speaks it.
 A second amendment on 2026-10-27, also before any deployment, split long
 `LOG` lines into parts (a `part` byte before the text), and added stored
 logs: `LOG_READ`, `LOG_DATA`, the `DEVICE_ACTION`s `LOG_DELIVERED`,
-`RECORD_NEXT_BOOT` and `CLEAR_LOGS`, two `DEVICE_INFO` fields and fault codes
-8 to 10. The stores behind them are described in
+`RECORD_NEXT_BOOT`, `CLEAR_LOGS` and `TEST_FAULT`, two `DEVICE_INFO` fields
+and fault codes 8 to 10. The stores behind them are described in
 [`../../docs/DIAGNOSTIC_LOGS.md`](../../docs/DIAGNOSTIC_LOGS.md).
 
 Camera data uses [`DATA_RECORD.md`](DATA_RECORD.md) records. They are
@@ -373,6 +373,7 @@ and the panic information the panic handler kept.
 | 7 | `LOG_DELIVERED` | `area` u8, `generation` u32 | Marks that area generation as received by the PC, so the C5 stops pushing it on connection. A generation other than the area's current one gets `INVALID_PARAM`. |
 | 8 | `RECORD_NEXT_BOOT` | `arm` u8: 1 arm, 0 disarm | Arming saves the one-shot flag, discards any stored recording and starts erasing the recording area in the background; `DEVICE_INFO` log flags show the progress. Needs capture `STOPPED` (`INVALID_STATE`) and no update running (`UPDATE_ACTIVE`). Disarming keeps the erased area. |
 | 9 | `CLEAR_LOGS` | `confirm` u32 = `0x4D524643` | Erases the fault history, the recording, the previous boot log and the delivered marks; `boot_number` keeps counting. Same state requirements as `RECORD_NEXT_BOOT`. A wrong `confirm` gets `DENIED`. |
+| 10 | `TEST_FAULT` | `kind` u8: 0 panic, 1 watchdog | For testing the fault history: `ACK`, then after 200 ms the C5 crashes on purpose, with an illegal instruction (kind 0) or by blocking interrupts until the interrupt watchdog resets it (kind 1). The next boot records fault 8 or 9. Needs the device setting `DEBUG_ENABLE` (`DENIED` otherwise); another kind gets `INVALID_PARAM`. The connection ends unannounced. |
 
 `0x4D524643` is the ASCII bytes `CFRM` read as a little-endian u32. The C5
 answers `ACK` before an action that restarts it, so the PC sees the result; a
