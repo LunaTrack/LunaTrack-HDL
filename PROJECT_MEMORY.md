@@ -48,7 +48,9 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
   delivered no chunk in 500 ms while others did (camera fault `NO_FRAMES`);
   an unacknowledged START or STOP faults the epoch (`START_TIMEOUT`,
   `STOP_TIMEOUT`) instead of halting. Camera 1 of the bench board answers on
-  SCCB but outputs no frames.
+  SCCB but outputs no frames. The C5 treats only a device with no ready
+  camera as a camera fault (setup mode); one or two bad cameras are left out
+  of capture and the PC leaves them out of stall detection.
 - `.vscode/launch.json` is a local, untracked debugger configuration. It holds
   developer-specific absolute paths and must not be committed.
 - The 2026-10-18 pre-merge audit passed the functional regression with

@@ -315,6 +315,14 @@ results of any `SET` before it.
 AG32 counters come from its last `STATUS` reply over UART and wrap modulo
 2^32. The C5 refreshes them at most every 100 ms.
 
+A camera with the fault bit set, or without the configured bit, is left out of
+capture: the AG32 starts the others without it and its stream sends no
+records. A PC must not take the silence of that stream for a stall. A camera
+that answers on SCCB but outputs no frames is faulted by the AG32 500 ms after
+a start with camera fault 5 (`NO_FRAMES`) and announced with `EVENT`
+`CAMERA_FAULT`; it stays left out until the AG32 resets. The camera fault codes
+are in [`CONTROL_UART.md`](../uart/CONTROL_UART.md#fault-codes).
+
 ### `DEVICE_INFO` result
 
 | Offset | Bytes | Field |
@@ -345,7 +353,7 @@ These codes are shared with the C5 setup page and with `EVENT`.
 | 2 | Wi-Fi station failure |
 | 3 | AG32 unreachable |
 | 4 | AG32 programming failed |
-| 5 | camera fault |
+| 5 | camera fault: no camera came up, so capture cannot start (a bad camera among working ones is left out of capture, not a fault) |
 | 6 | capture fault loop |
 | 7 | no Wi-Fi credentials |
 | 8 | panic |
@@ -516,7 +524,7 @@ that grow (`RECORDING` while it is recorded, `CURRENT_BOOT`), `total` and bit
 | 1 | `AG32_REBOOTED` | `boot_id` u32, AG32 reset cause u8 |
 | 2 | `CAPTURE_STATE` | `capture_state` u8, `capture_epoch` u16; sent when capture changes without a PC request |
 | 3 | `CAPTURE_FAULT` | AG32 fault code u8 ([`CONTROL_UART.md`](../uart/CONTROL_UART.md)), `capture_epoch` u16 |
-| 4 | `CAMERA_FAULT` | camera u8, camera fault code u8 |
+| 4 | `CAMERA_FAULT` | camera u8, camera fault code u8 ([`CONTROL_UART.md`](../uart/CONTROL_UART.md#fault-codes)); the AG32 leaves that camera out of capture |
 | 5 | `CONFIG_CHANGED` | domain u8: 0 capture, 1 device; sent after a change that did not come from this connection |
 | 6 | `UPDATE_PROGRESS` | `UPDATE_STATUS` result bytes |
 | 7 | `ENCRYPTION_POLICY` | previous `DATA_ENCRYPTION` u8, new u8 |

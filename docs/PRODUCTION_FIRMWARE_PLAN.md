@@ -218,7 +218,7 @@ A power loss during AG32 programming heals on the next boot, because the C5 stil
 | STA failure | No IP within 120 s with stored credentials, or 3 × AUTH_FAIL. |
 | AG32 unreachable | No HELLO after 3 resets and a re-flash. |
 | AG32 programming failed | SWD programming fails twice. |
-| Camera fault | Chip ID missing or SCCB failing after 3 re-inits. Any single camera counts, because the FPGA lifecycle needs all three to arm. |
+| Camera fault | No camera ready (chip ID missing or SCCB failing on every camera) after 3 AG32 resets. One or two bad cameras are not a fault: since the camera mask (M7) the AG32 leaves them out of capture and the C5 only warns. The FPGA lifecycle once needed all three cameras to arm, which is why any bad camera used to count. |
 | Capture fault loop | 5 AG32 FAULTs within 60 s, or START never acknowledged 3 times. |
 
 Single panics, Wi-Fi drops, one-off FAULTs and PC loss stay recoverable: restart the AG32 or reconnect.
@@ -291,11 +291,15 @@ each needs its own milestone or decision.
    C++ reference model and the PC `codec` crate together. Measure the
    bandwidth cost on the bench before choosing.
 4. **The PC restarts the epoch every second while one camera sends nothing.**
-   The PC stall detector treats the silent DVP1 stream (its camera module is
-   dead) as a stall and sends `RESTART_CAPTURE`. Possibly won't-fix, since it
-   only happens with a missing camera. A fix would leave out streams whose
-   camera `STATUS` reports as absent or faulted, or stop restarting after
-   repeated stalls of one stream while the others decode.
+   The PC stall detector treated the silent DVP1 stream (its camera module is
+   dead) as a stall and sent `RESTART_CAPTURE`. Done on 2026-10-30, after the
+   camera mask let the AG32 capture without that camera: the PC leaves a
+   stream out of its loss monitor when `EVENT` `CAMERA_FAULT` names the camera
+   or the `STATUS` camera byte has the fault bit or lacks the configured bit,
+   and logs one warning per camera. It reads `STATUS` when it connects, before
+   every start and restart, and before a loss-driven restart, so a lost event
+   costs nothing; an AG32 reboot makes it forget the cameras. A UI warning is
+   left to the UI milestone.
 5. **The PC app needs UI for the M6 backend:** a setting to turn data
    encryption off, camera configuration, device settings, device info,
    sessions, and firmware update. This is the PC plan's open UI item.
