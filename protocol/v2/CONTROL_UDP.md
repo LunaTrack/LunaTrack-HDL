@@ -373,7 +373,7 @@ and the panic information the panic handler kept.
 | Value | Action | Arguments | Behaviour |
 | ---: | --- | --- | --- |
 | 1 | `REBOOT` | none | `ACK`, then the C5 restarts after 200 ms. The connection ends unannounced. |
-| 2 | `REBOOT_AG32` | none | Stops capture, resets the AG32 through nRST, re-sends the saved capture profile and answers `ACK` after `HELLO` succeeds. |
+| 2 | `REBOOT_AG32` | none | Stops capture, resets the AG32 through nRST and re-sends the saved capture profile. Answers `ACK` once accepted, since the AG32 bring-up outlasts the retransmissions ([Reliability](#reliability)); `EVENT` `AG32_REBOOTED` follows once `HELLO` succeeded, and an AG32 that stays silent is retried and recorded like at boot (fault 3). On an encrypted connection the C5 then ends the connection, since the new AG32 boot repeats its epochs under the data key ([Data encryption](#data-encryption)); the PC reconnects and gets `AG32_REBOOTED` on the new one. |
 | 3 | `ENTER_SETUP` | none | `ACK`, then the C5 restarts into setup mode. |
 | 4 | `FACTORY_RESET` | `confirm` u32 = `0x4D524643` | `ACK`, then erases Wi-Fi credentials, sessions and all settings (the device key stays) and restarts into setup mode. A wrong `confirm` gets `DENIED`. |
 | 5 | `LIST_SESSIONS` | none | `ACK` with the session list below. |
