@@ -1,6 +1,7 @@
 #include "transport/transport_service.hpp"
 
-#include "assertions/assertion_handler.hpp"
+#include "log/log_ring.hpp"
+
 #include "transport/protocol/protocol_codec.hpp"
 
 namespace ft::transport {
@@ -281,11 +282,10 @@ void TransportService::lower_capture_ctrl() {
 
     // Finish the pending HIGH acknowledgment before issuing the LOW request.
     // The start deadline bounds this wait; the request is retried on later polls.
+    // Past the deadline the acknowledgment will not come (a camera without PCLK
+    // never arms), and the FPGA takes the LOW request without it.
     if (this->start_ack_pending) {
-        if (!this->backend->capture_status()) {
-            if (deadline_expired(this->backend->now_us(), this->start_deadline_us)) PANIC("capture start acknowledgment timeout");
-            return;
-        }
+        if (!this->backend->capture_status() && !deadline_expired(this->backend->now_us(), this->start_deadline_us)) return;
         this->start_ack_pending = false;
     }
 
@@ -586,7 +586,8 @@ void TransportService::retire_pending_chunk(std::uint8_t stream) {
 }
 
 void TransportService::poll_lifecycle() {
-    // STARTING: wait for the FPGA's HIGH acknowledgment. Time out with PANIC.
+    // STARTING: wait for the FPGA's HIGH acknowledgment, which needs every camera
+    // armed. Without it in time the epoch faults; the MCU keeps serving requests.
     if (this->capture_state() == CaptureState::STARTING) {
         if (this->fault_pending) return;
         if (this->backend->capture_status()) {
@@ -596,14 +597,29 @@ void TransportService::poll_lifecycle() {
             if (this->capture_state() == CaptureState::STARTING) this->set_capture_state(CaptureState::RUNNING);
             return;
         }
-        if (deadline_expired(this->backend->now_us(), this->start_deadline_us)) PANIC("capture start acknowledgment timeout");
+        if (deadline_expired(this->backend->now_us(), this->start_deadline_us)) {
+            // The FPGA reports only that not every camera armed. A camera arms
+            // on its first VSYNC after the gate opens and only then completes
+            // chunks, so the one with none is the camera that did not.
+            LOG_ERROR("capture start not acknowledged in %u ms; chunks per camera: %u/%u/%u",
+                      (unsigned) (START_TIMEOUT_US / 1000U),
+                      (unsigned) this->stream_cursors[0].next_sequence,
+                      (unsigned) this->stream_cursors[1].next_sequence,
+                      (unsigned) this->stream_cursors[2].next_sequence);
+            this->enter_fault(CaptureFault::START_TIMEOUT);
+        }
         return;
     }
 
     // Stop completion needs a stop request with CAPTURE_CTRL already lowered.
     if (!this->stop_requested) return;
     if (!this->capture_ctrl_lowered) return;
-    if (deadline_expired(this->backend->now_us(), this->stop_deadline_us)) PANIC("capture stop acknowledgment timeout");
+
+    // A camera whose PCLK stopped while armed never drops its acknowledgment.
+    // Past the deadline the stop completes without it, and the epoch faults
+    // unless it already has.
+    const bool overdue = deadline_expired(this->backend->now_us(), this->stop_deadline_us);
+    if (overdue && this->capture_state() != CaptureState::FAULT) this->enter_fault(CaptureFault::STOP_TIMEOUT);
 
     // Wait for the sender to go idle. No record may still be using SRAM when the
     // stream owned counts are dropped.
@@ -619,7 +635,7 @@ void TransportService::poll_lifecycle() {
     }
 
     // Wait for the FPGA to drop its acknowledgment before completing the stop.
-    if (this->backend->capture_status()) return;
+    if (this->backend->capture_status() && !overdue) return;
 
     // The stop has completed. Record whether it was entered from a fault, so FAULT stays latched.
     const bool faulted = this->capture_state() == CaptureState::FAULT;

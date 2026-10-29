@@ -34,6 +34,7 @@ LOADER_MAX_BYTES = 0x2000
 LOADER_MAILBOX_VERSION = 1
 
 FIRMWARE_ENV = "release"
+DEBUG_FIRMWARE_ENV = "debug"
 LOADER_ENV = "ag32-loader"
 PROGRAM = "facial_v2"
 
@@ -95,14 +96,20 @@ def main():
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="release directory (default build/ag32_release)")
     parser.add_argument("--no-build", action="store_true", help="pack the existing .pio builds")
     parser.add_argument("--pio", help="PlatformIO executable")
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="pack the debug firmware (SDK_DEBUG: the log and halt reports also go to UART0), for the bench only",
+    )
     args = parser.parse_args()
+    firmware_env = DEBUG_FIRMWARE_ENV if args.debug else FIRMWARE_ENV
 
     if not args.no_build:
         pio = pio_executable(args.pio)
-        build(pio, FIRMWARE_ENV)
+        build(pio, firmware_env)
         build(pio, LOADER_ENV)
 
-    firmware_dir = REPO / ".pio" / "build" / FIRMWARE_ENV
+    firmware_dir = REPO / ".pio" / "build" / firmware_env
     firmware = read(firmware_dir / f"{PROGRAM}.bin")
     loader = read(REPO / ".pio" / "build" / LOADER_ENV / f"{PROGRAM}.bin")
     bitstream = read(REPO / "logic" / "board.bin")

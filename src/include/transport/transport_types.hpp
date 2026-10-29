@@ -91,8 +91,9 @@ enum class ControlEvent : std::uint8_t { BOOTED = 1U, CAPTURE_STATE = 2U, CAPTUR
 enum class CaptureState : std::uint8_t { STOPPED = 0U, STARTING = 1U, RUNNING = 2U, STOPPING = 3U, FAULT = 4U };
 
 // Why the epoch entered FAULT; the first fault of an epoch is kept until the next
-// START or RESTART. START_TIMEOUT and STOP_TIMEOUT are reserved: an unacknowledged
-// handshake still halts the MCU through PANIC, and the C5 recovers it by reset.
+// START or RESTART. START_TIMEOUT: the FPGA did not acknowledge every camera armed
+// (a camera without PCLK never arms). STOP_TIMEOUT: it did not drop the
+// acknowledgment in time (a camera whose PCLK stopped while armed).
 enum class CaptureFault : std::uint8_t {
     NONE = 0U,
     START_TIMEOUT = 1U,

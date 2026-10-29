@@ -1291,6 +1291,59 @@ int main() {
     uart_ack_service.poll();
     assert(!uart_ack_backend.take_uart_tx().empty());
 
+    // A camera that never arms: the START is NACKed with START_TIMEOUT after
+    // 500 ms, CAPTURE_CTRL drops, and the MCU keeps answering requests.
+    FakeBackend start_timeout_backend;
+    start_timeout_backend.set_auto_acknowledge(false);
+    TransportService start_timeout_service(start_timeout_backend);
+    start_timeout_service.initialize();
+    static_cast<void>(start_timeout_backend.take_uart_tx()); // the start delimiter
+    start_timeout_backend.push_uart(make_control_frame(ft::transport::ControlType::START_CAPTURE, 21U));
+    start_timeout_service.poll();
+    assert(start_timeout_service.status().capture_state == CaptureState::STARTING);
+    start_timeout_backend.advance(ft::transport::START_TIMEOUT_US - 1U);
+    start_timeout_service.poll();
+    assert(start_timeout_service.status().capture_state == CaptureState::STARTING);
+    assert(start_timeout_backend.capture_ctrl());
+    start_timeout_backend.advance(2U);
+    for (unsigned int index = 0U; index < 4U; ++index) start_timeout_service.poll();
+    assert(start_timeout_service.status().capture_state == CaptureState::FAULT);
+    assert(start_timeout_service.status().fault == ft::transport::CaptureFault::START_TIMEOUT);
+    assert(!start_timeout_backend.capture_ctrl());
+    assert(!start_timeout_backend.take_uart_tx().empty()); // the NACK and the fault event
+    start_timeout_backend.push_uart(make_control_frame(ft::transport::ControlType::STATUS, 22U));
+    for (unsigned int index = 0U; index < 4U; ++index) start_timeout_service.poll();
+    assert(!start_timeout_backend.take_uart_tx().empty());
+    // RESTART with every camera armed starts the next epoch.
+    start_timeout_backend.set_auto_acknowledge(true);
+    assert(start_timeout_service.request_restart());
+    for (unsigned int index = 0U; index < 4U; ++index) start_timeout_service.poll();
+    assert(start_timeout_service.status().capture_state == CaptureState::RUNNING);
+
+    // An acknowledgment that never drops: the stop completes after 10 ms anyway
+    // and the epoch faults with STOP_TIMEOUT.
+    FakeBackend      stop_timeout_backend;
+    TransportService stop_timeout_service(stop_timeout_backend);
+    stop_timeout_service.initialize();
+    static_cast<void>(stop_timeout_backend.take_uart_tx()); // the start delimiter
+    assert(stop_timeout_service.request_start());
+    stop_timeout_service.poll();
+    assert(stop_timeout_service.status().capture_state == CaptureState::RUNNING);
+    stop_timeout_backend.set_auto_acknowledge(false);
+    assert(stop_timeout_service.request_stop());
+    stop_timeout_service.poll();
+    assert(!stop_timeout_backend.capture_ctrl());
+    assert(stop_timeout_service.status().capture_state == CaptureState::STOPPING);
+    stop_timeout_backend.advance(ft::transport::STOP_TIMEOUT_US + 1U);
+    stop_timeout_service.poll();
+    assert(stop_timeout_service.status().capture_state == CaptureState::FAULT);
+    assert(stop_timeout_service.status().fault == ft::transport::CaptureFault::STOP_TIMEOUT);
+    stop_timeout_backend.set_capture_status(false);
+    stop_timeout_backend.set_auto_acknowledge(true);
+    assert(stop_timeout_service.request_restart());
+    for (unsigned int index = 0U; index < 4U; ++index) stop_timeout_service.poll();
+    assert(stop_timeout_service.status().capture_state == CaptureState::RUNNING);
+
     // A sticky FPGA FIFO overflow aborts exactly one epoch. IRQ sampling
     // must not enqueue the coincident chunk, and polling must not recount it.
     FakeBackend      fifo_backend;

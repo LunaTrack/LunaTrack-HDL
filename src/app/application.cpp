@@ -73,6 +73,25 @@ void send_log_now(void* context) {
     }
 }
 
+// A failed assertion parks the core, and a release build prints nothing on
+// UART0. Its reason goes to the C5 as an error line instead, sent at once: the
+// main loop that would send it never runs again. The C5 then sees the AG32 stop
+// answering and resets it.
+void report_failure(const assertions::AssertionInfo& info, void* context) {
+    const char* file = info.file != nullptr ? info.file : "unknown";
+
+    // The file name only; the build's paths do not help and cost line room.
+    for (const char* cursor = file; *cursor != '\0'; ++cursor)
+        if (*cursor == '/' || *cursor == '\\') file = cursor + 1;
+
+    LOG_ERROR("halted: %s (%s) at %s:%u",
+              info.msg != nullptr ? info.msg : "",
+              info.expr != nullptr ? info.expr : "unknown assertion",
+              file,
+              (unsigned) info.line);
+    send_log_now(context);
+}
+
 } // namespace
 
 int Application::run() {
@@ -99,6 +118,7 @@ int Application::run() {
     // the SDK demo board (GPIO4 bits 1-4 are FPGA status inputs here) to inputs, and
     // starts UART1. Requests are not served until the main loop runs.
     this->transport_service.initialize();
+    assertions::AssertionHandler::set_reporter(report_failure, &this->transport_service);
     log::ring().set_sink(send_log_now, &this->transport_service);
     send_log_now(&this->transport_service);
 

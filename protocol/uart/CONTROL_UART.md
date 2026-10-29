@@ -251,9 +251,12 @@ rare; at 921,600 baud a full 240-byte frame takes about 2.7 ms on the wire.
 lines, sent once the cameras are brought up and requests are served. It lets the C5 notice an AG32 restart without waiting
 for its next `HELLO`; the C5 still sends `HELLO` and the saved profile.
 
-`START_TIMEOUT` and `STOP_TIMEOUT` are reserved: the current firmware halts on
-an unacknowledged capture handshake (a panic), and the C5 sees the AG32 stop
-answering and resets it.
+An unacknowledged capture handshake faults the epoch like any other fault:
+`START_TIMEOUT` when the FPGA does not report every camera armed within 500 ms
+(a camera without PCLK never arms), `STOP_TIMEOUT` when it does not drop that
+report within 10 ms of the stop (a camera whose PCLK stopped while armed). The
+AG32 lowers `CAPTURE_CTRL`, completes the stop without the acknowledgment and
+keeps answering requests.
 
 ## Fault codes
 
