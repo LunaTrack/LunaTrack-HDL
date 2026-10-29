@@ -166,6 +166,17 @@ SccbStatus CameraService::read_register(std::size_t camera, std::uint8_t page, s
     return status;
 }
 
+std::uint8_t CameraService::unusable_cameras() const {
+    std::uint8_t mask = 0U;
+
+    for (std::size_t index = 0U; index < CAMERA_COUNT; ++index) {
+        const std::uint8_t status = this->cameras[index].status;
+        if ((status & transport::CAMERA_CONFIGURED) == 0U || (status & transport::CAMERA_FAULT) != 0U)
+            mask = (std::uint8_t) (mask | (1U << index));
+    }
+    return mask;
+}
+
 bool CameraService::take_fault_event(std::uint8_t& camera, CameraFault& fault) {
     for (std::size_t index = 0U; index < CAMERA_COUNT; ++index) {
         CameraState& state = this->cameras[index];

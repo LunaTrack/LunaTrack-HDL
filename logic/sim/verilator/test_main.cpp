@@ -42,7 +42,7 @@ int main(int argc,char** argv) {
         sim::Simulation<Vmain_wrapper> sim(options);
         sim::Random random(options.seed);
         auto& m=sim.model;
-        m.clk=0; m.nrst=0; m.capture_ctrl=0; m.ready=1; m.pc=m.vs=m.hs=0;
+        m.clk=0; m.nrst=0; m.capture_ctrl=0; m.camera_mask=0; m.ready=1; m.pc=m.vs=m.hs=0;
         sim.eval();
         for(unsigned c=0;c<m.channels;++c) m.camera_data[c]=0;
         sim.reset();

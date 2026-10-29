@@ -61,13 +61,13 @@ public:
         SYS_EnableAPBClock(APB_MASK_GPIO4);
         SYS_EnableAPBClock(APB_MASK_GPIO9);
 
-        // Directions next. CAPTURE_CTRL is driven low before it becomes an output,
-        // so it does not start from a stale high level.
+        // Directions next. CAPTURE_CTRL and the camera mask are driven low before
+        // they become outputs, so they do not start from a stale high level.
         GPIO_SetInput(GPIO3, GPIO_BIT0);
         GPIO_SetInput(GPIO4, GPIO4_INPUTS);
         GPIO_SetInput(GPIO9, GPIO9_INPUTS);
-        GPIO_SetLow(GPIO9, GPIO9_CAPTURE_CTRL);
-        GPIO_SetOutput(GPIO9, GPIO9_CAPTURE_CTRL);
+        GPIO_SetLow(GPIO9, GPIO9_CAPTURE_CTRL | GPIO9_CAMERA_MASK);
+        GPIO_SetOutput(GPIO9, GPIO9_CAPTURE_CTRL | GPIO9_CAMERA_MASK);
 
         // Chunk-toggle interrupt: both edges, with stale pending bits cleared before
         // the interrupt is enabled.
@@ -111,6 +111,13 @@ public:
     void set_capture_ctrl(bool enabled) override {
         if (enabled) GPIO_SetHigh(GPIO9, GPIO9_CAPTURE_CTRL);
         else GPIO_SetLow(GPIO9, GPIO9_CAPTURE_CTRL);
+    }
+
+    void set_camera_mask(std::uint8_t mask) override {
+        const std::uint8_t pins = (std::uint8_t) (((unsigned) mask << GPIO9_CAMERA_MASK_SHIFT) & GPIO9_CAMERA_MASK);
+
+        GPIO_SetHigh(GPIO9, pins);
+        GPIO_SetLow(GPIO9, (std::uint8_t) (GPIO9_CAMERA_MASK & ~(unsigned) pins));
     }
 
     void clear_gpio4_interrupt(std::uint8_t mask) override {

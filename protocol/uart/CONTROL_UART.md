@@ -195,7 +195,8 @@ change. The reply follows once every entry has been applied, or with `NACK`
 
 No payload. Unchanged from version 1 except for the reply payloads:
 `START_CAPTURE` and `RESTART_CAPTURE` answer `EPOCH_STARTED` with the new
-epoch once the FPGA acknowledges all cameras armed; `STOP_CAPTURE` answers
+epoch once the FPGA acknowledges all cameras armed (a camera left out of
+capture does not count); `STOP_CAPTURE` answers
 `ACK` once the FPGA acknowledges the stop. `START_CAPTURE` in `FAULT` gets
 `NACK` `INVALID_STATE` with the latched fault code as `detail`; the C5 sends
 `RESTART_CAPTURE` instead. A fault during the transition ends it with `NACK`
@@ -251,9 +252,17 @@ rare; at 921,600 baud a full 240-byte frame takes about 2.7 ms on the wire.
 lines, sent once the cameras are brought up and requests are served. It lets the C5 notice an AG32 restart without waiting
 for its next `HELLO`; the C5 still sends `HELLO` and the saved profile.
 
+A camera that delivers no chunk within 500 ms of a start while the others
+do is left out of capture until the AG32 resets: the AG32 reports it with
+`CAMERA_FAULT` `NO_FRAMES`, sets its camera status fault bit and waits another
+500 ms for the remaining cameras; the start then completes without it. A
+camera that failed its bring-up is left out from the start. `START_CAPTURE`
+with every camera left out gets `NACK` `INVALID_STATE`.
+
 An unacknowledged capture handshake faults the epoch like any other fault:
 `START_TIMEOUT` when the FPGA does not report every camera armed within 500 ms
-(a camera without PCLK never arms), `STOP_TIMEOUT` when it does not drop that
+and no camera is left to leave out (none delivered a chunk, or the remaining
+ones still did not arm), `STOP_TIMEOUT` when it does not drop that
 report within 10 ms of the stop (a camera whose PCLK stopped while armed). The
 AG32 lowers `CAPTURE_CTRL`, completes the stop without the acknowledgment and
 keeps answering requests.
@@ -280,6 +289,7 @@ Camera fault codes:
 | 2 | `SCCB_TIMEOUT`: the bus did not complete a transaction |
 | 3 | `MUX_FAILED`: the TCA9546A did not accept the channel |
 | 4 | `VERIFY_FAILED`: a written register did not read back |
+| 5 | `NO_FRAMES`: the camera answers on SCCB but started no frame when capture started (no VSYNC or PCLK); it is left out of capture |
 
 ## C5 behaviour
 

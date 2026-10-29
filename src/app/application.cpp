@@ -128,6 +128,9 @@ int Application::run() {
     this->camera_service.initialize(defaults, this->xclk_controller.xclk_hz());
     log::ring().set_sink(nullptr, nullptr);
 
+    // A camera that failed its bring-up does not hold up the others.
+    this->exclude_failed_cameras();
+
     // The control handler goes live with the first poll, which announces BOOTED.
     this->capture_control.initialize(make_boot_id(), reset_cause, defaults);
     this->transport_service.set_control_handler(this->capture_control);
@@ -137,9 +140,24 @@ int Application::run() {
     // so every pass is short: one transport step and at most one SCCB access.
     while (true) {
         this->transport_service.poll();
+        this->exclude_failed_cameras();
         this->camera_service.poll();
         this->capture_control.update_leds(this->transport_service.status().capture_state);
         this->ir_led.poll(uptime_ms());
+    }
+}
+
+void Application::exclude_failed_cameras() {
+    const std::uint8_t silent = this->transport_service.take_silent_cameras();
+
+    for (std::size_t camera = 0U; camera < transport::TRANSPORT_STREAM_COUNT; ++camera)
+        if ((silent & (1U << camera)) != 0U) this->camera_service.report_no_frames(camera);
+
+    // Only a change reaches the GPIOs.
+    const std::uint8_t unusable = this->camera_service.unusable_cameras();
+    if (unusable != this->excluded_cameras) {
+        this->transport_service.exclude_cameras(unusable);
+        this->excluded_cameras = unusable;
     }
 }
 

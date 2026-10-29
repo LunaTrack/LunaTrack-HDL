@@ -195,6 +195,12 @@ public:
     bool capture_ctrl() const {
         return this->capture_ctrl_level;
     }
+    void set_camera_mask(std::uint8_t mask) override {
+        this->camera_mask_level = mask;
+    }
+    std::uint8_t camera_mask() const {
+        return this->camera_mask_level;
+    }
     void set_overflow(bool enabled) {
         this->overflow = enabled;
     }
@@ -260,6 +266,7 @@ private:
     bool          capture_status_level = false;
     bool          capture_ctrl_level = false;
     bool          auto_acknowledge = true;
+    std::uint8_t  camera_mask_level = 0U;
     bool          overflow = false;
     bool          ready = true;
     std::uint32_t now = 0U;
@@ -1319,6 +1326,53 @@ int main() {
     assert(start_timeout_service.request_restart());
     for (unsigned int index = 0U; index < 4U; ++index) start_timeout_service.poll();
     assert(start_timeout_service.status().capture_state == CaptureState::RUNNING);
+
+    // One camera silent while the others deliver chunks: after 500 ms it is
+    // masked and reported, and the start completes once the FPGA, no longer
+    // waiting for it, acknowledges.
+    FakeBackend silent_backend;
+    silent_backend.set_auto_acknowledge(false);
+    TransportService silent_service(silent_backend);
+    silent_service.initialize();
+    static_cast<void>(silent_backend.take_uart_tx()); // the start delimiter
+    assert(silent_service.request_start());
+    silent_service.poll();
+    silent_backend.chunk_event(0U);
+    silent_backend.chunk_event(2U);
+    silent_service.on_chunk_interrupt();
+    silent_backend.advance(ft::transport::START_TIMEOUT_US + 1U);
+    silent_service.poll();
+    assert(silent_service.status().capture_state == CaptureState::STARTING);
+    assert(silent_backend.camera_mask() == 0x02U);
+    assert(silent_service.take_silent_cameras() == 0x02U);
+    assert(silent_service.take_silent_cameras() == 0U);
+    silent_backend.set_capture_status(true);
+    silent_service.poll();
+    assert(silent_service.status().capture_state == CaptureState::RUNNING);
+    // Without the acknowledgment even then, the next deadline faults the epoch.
+    FakeBackend      late_backend;
+    TransportService late_service(late_backend);
+    late_backend.set_auto_acknowledge(false);
+    late_service.initialize();
+    static_cast<void>(late_backend.take_uart_tx()); // the start delimiter
+    assert(late_service.request_start());
+    late_service.poll();
+    late_backend.chunk_event(0U);
+    late_service.on_chunk_interrupt();
+    late_backend.advance(ft::transport::START_TIMEOUT_US + 1U);
+    late_service.poll();
+    assert(late_backend.camera_mask() == 0x06U);
+    late_backend.advance(ft::transport::START_TIMEOUT_US + 1U);
+    for (unsigned int index = 0U; index < 4U; ++index) late_service.poll();
+    assert(late_service.status().capture_state == CaptureState::FAULT);
+    assert(late_service.status().fault == ft::transport::CaptureFault::START_TIMEOUT);
+    // With every camera left out, START is refused.
+    FakeBackend      none_backend;
+    TransportService none_service(none_backend);
+    none_service.initialize();
+    none_service.exclude_cameras(ft::transport::ALL_CAMERAS);
+    assert(none_backend.camera_mask() == ft::transport::ALL_CAMERAS);
+    assert(!none_service.request_start());
 
     // An acknowledgment that never drops: the stop completes after 10 ms anyway
     // and the epoch faults with STOP_TIMEOUT.

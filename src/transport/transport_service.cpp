@@ -151,13 +151,18 @@ bool TransportService::request_start() {
     if (this->capture_state() == CaptureState::RUNNING || this->capture_state() == CaptureState::STARTING) return true;
 
     // Refuse unless the service is fully STOPPED, no stop or record is still draining,
-    // and the FPGA is not still reporting an active capture.
+    // the FPGA is not still reporting an active capture, and a camera is left.
     if (this->capture_state() != CaptureState::STOPPED || this->stop_requested || this->send_stage != SendStage::IDLE
-        || this->backend->capture_status())
+        || this->backend->capture_status() || this->camera_mask == ALL_CAMERAS)
         return false;
 
     this->start_capture();
     return true;
+}
+
+void TransportService::exclude_cameras(std::uint8_t mask) {
+    this->camera_mask = (std::uint8_t) (((unsigned) this->camera_mask | mask) & ALL_CAMERAS);
+    this->backend->set_camera_mask(this->camera_mask);
 }
 
 bool TransportService::request_stop() {
@@ -601,6 +606,23 @@ void TransportService::poll_lifecycle() {
             // The FPGA reports only that not every camera armed. A camera arms
             // on its first VSYNC after the gate opens and only then completes
             // chunks, so the one with none is the camera that did not.
+            std::uint8_t silent = 0U;
+            for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream)
+                if (this->stream_cursors[stream].next_sequence == 0U) silent = (std::uint8_t) (silent | (1U << stream));
+            silent = (std::uint8_t) (silent & ~(unsigned) this->camera_mask);
+
+            // Some cameras run: capture goes on without the silent ones, which
+            // the FPGA stops waiting for once they are masked.
+            if (silent != 0U && (silent | this->camera_mask) != ALL_CAMERAS) {
+                LOG_WARNING("cameras of mask 0x%X started no frame in %u ms; capture goes on without them",
+                            (unsigned) silent,
+                            (unsigned) (START_TIMEOUT_US / 1000U));
+                this->exclude_cameras(silent);
+                this->silent_cameras = (std::uint8_t) (this->silent_cameras | silent);
+                this->start_deadline_us = this->backend->now_us() + START_TIMEOUT_US;
+                return;
+            }
+
             LOG_ERROR("capture start not acknowledged in %u ms; chunks per camera: %u/%u/%u",
                       (unsigned) (START_TIMEOUT_US / 1000U),
                       (unsigned) this->stream_cursors[0].next_sequence,

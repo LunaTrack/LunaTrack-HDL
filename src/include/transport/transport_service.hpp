@@ -48,6 +48,18 @@ public:
     bool request_stop();
     bool request_restart();
 
+    // Leaves the cameras in mask (bit n is camera n) out of capture for good:
+    // the FPGA neither gates them nor waits for them. For cameras that failed;
+    // only a reset brings them back. With every camera out, START is refused.
+    void exclude_cameras(std::uint8_t mask);
+    // Cameras the service left out itself since the last call: they started no
+    // frame when capture started while the others did.
+    std::uint8_t take_silent_cameras() {
+        const std::uint8_t silent = this->silent_cameras;
+        this->silent_cameras = 0U;
+        return silent;
+    }
+
     // Interrupt entry point for GPIO4 chunk toggles. Called only from GPIO4_isr.
     void on_chunk_interrupt();
 
@@ -135,6 +147,10 @@ private:
     bool capture_ctrl_lowered = false;
     bool restart_after_stop = false;
     bool start_ack_pending = false;
+
+    // Cameras out of capture, and those left out at a start, not yet reported.
+    std::uint8_t camera_mask = 0U;
+    std::uint8_t silent_cameras = 0U;
 
     // Record sender state, used only by the main loop.
     ChunkDescriptor                                  active_chunk {};

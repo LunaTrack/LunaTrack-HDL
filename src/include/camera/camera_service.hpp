@@ -11,7 +11,14 @@
 namespace ft::camera {
 
 // Camera fault codes, as reported in the UART CAMERA_FAULT event.
-enum class CameraFault : std::uint8_t { NONE = 0U, NOT_FOUND = 1U, SCCB_TIMEOUT = 2U, MUX_FAILED = 3U, VERIFY_FAILED = 4U };
+enum class CameraFault : std::uint8_t {
+    NONE = 0U,
+    NOT_FOUND = 1U,
+    SCCB_TIMEOUT = 2U,
+    MUX_FAILED = 3U,
+    VERIFY_FAILED = 4U,
+    NO_FRAMES = 5U
+};
 
 // Owns the SCCB bus, the TCA9546A mux and the three GC0308 sensors. initialize()
 // brings them up with blocking calls at boot; afterwards parameter changes go
@@ -61,6 +68,15 @@ public:
 
     // Takes the next camera whose fault is not yet reported. Returns false when none.
     bool take_fault_event(std::uint8_t& camera, CameraFault& fault);
+
+    // Cameras that are not usable for capture (bit n is camera n): not
+    // configured at bring-up, or faulted.
+    std::uint8_t unusable_cameras() const;
+    // Records that a camera started no frame when capture started, though it
+    // answered on SCCB: it is faulted with NO_FRAMES and reported.
+    void report_no_frames(std::size_t camera) {
+        this->set_fault(camera, CameraFault::NO_FRAMES);
+    }
 
 private:
     struct CameraState {

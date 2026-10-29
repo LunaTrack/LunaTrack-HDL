@@ -36,6 +36,12 @@ module MAIN(
     inout              dvp2_vsync,
     input              capture_ctrl_out_data,
     input              capture_ctrl_out_en,
+    input              camera_mask0_out_data,
+    input              camera_mask0_out_en,
+    input              camera_mask1_out_data,
+    input              camera_mask1_out_en,
+    input              camera_mask2_out_data,
+    input              camera_mask2_out_en,
     output tri0        cambuf_int0_in,
     output tri0        cambuf_int1_in,
     output tri0        cambuf_int2_in,
@@ -95,13 +101,21 @@ module MAIN(
     pixel_t pixels[3];
 
     logic[2:0] dvp_active_vec;
-    logic dvp_capture_gate;
+    logic[2:0] dvp_capture_gate;
+    logic[2:0] camera_mask_vec;
+    // Same order as dvp_active_vec: camera 0 is the high bit.
+    assign camera_mask_vec = {
+        camera_mask0_out_data & camera_mask0_out_en,
+        camera_mask1_out_data & camera_mask1_out_en,
+        camera_mask2_out_data & camera_mask2_out_en
+    };
     logic pipeline_nrst;
 
     LIFECYCLE lifecycle(
         .nrst(resetn),
         .sysclk(sys_clock),
         .capture_ctrl(capture_ctrl_out_data & capture_ctrl_out_en),
+        .camera_mask(camera_mask_vec),
         .dvp_active(dvp_active_vec),
         .capture_gate(dvp_capture_gate),
         .capture_status(capture_status_in),
@@ -111,9 +125,9 @@ module MAIN(
     logic dvp_active0, dvp_active1, dvp_active2;
     assign dvp_active_vec = { dvp_active0, dvp_active1, dvp_active2 };
 
-    DVP_CAPTURE capture0(.nrst(resetn), .capture_gate(dvp_capture_gate), .dvp(dvp0), .pixel(pixels[0]), .active(dvp_active0));
-    DVP_CAPTURE capture1(.nrst(resetn), .capture_gate(dvp_capture_gate), .dvp(dvp1), .pixel(pixels[1]), .active(dvp_active1));
-    DVP_CAPTURE capture2(.nrst(resetn), .capture_gate(dvp_capture_gate), .dvp(dvp2), .pixel(pixels[2]), .active(dvp_active2));
+    DVP_CAPTURE capture0(.nrst(resetn), .capture_gate(dvp_capture_gate[2]), .dvp(dvp0), .pixel(pixels[0]), .active(dvp_active0));
+    DVP_CAPTURE capture1(.nrst(resetn), .capture_gate(dvp_capture_gate[1]), .dvp(dvp1), .pixel(pixels[1]), .active(dvp_active1));
+    DVP_CAPTURE capture2(.nrst(resetn), .capture_gate(dvp_capture_gate[0]), .dvp(dvp2), .pixel(pixels[2]), .active(dvp_active2));
 
     sdp8_port_if line_read();
     sdp8_port_if line_write();

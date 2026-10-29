@@ -35,12 +35,20 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
   keeps the upper 64 KiB of SRAM (`0x20010000`) exclusive to the FPGA writer.
   It was previously named `bench_flash_rodata.ld` and used only by the bench.
 - The local `logic/board.bin` (untracked, provenance in
-  `logic/board.bin.source.json`) was promoted on 2026-10-25 from batch
-  `timing_batch_ir_pwm`, candidate `seed777_basic_aggressive_timing_more_highest`
-  (15 of 36 profiles passed). It adds the IR LED PWM pins of `board.ve`
-  (`GPTIMER1_CH0..2` on package pins 17, 18 and 16). Its `fmax.rpt` reports
-  SYSCLK at 173.853 MHz and camera PCLKs at 149.566, 151.195 and 155.618 MHz.
-  Recheck the source record before flashing after any later RTL or pin change.
+  `logic/board.bin.source.json`) was promoted on 2026-10-29 from batch
+  `timing_batch_timing_batch_camera_mask`, candidate `seed666_base` (15 of 36
+  profiles passed). It adds the camera mask: `board.ve` GPIO9_3 to GPIO9_5
+  (`camera_mask0..2`, MCU to FPGA, 1 leaves a camera out of the gate and of
+  both capture acknowledgments in `LIFECYCLE`). Its `fmax.rpt` reports SYSCLK
+  at 169.176 MHz and camera PCLKs at 149.656, 148.302 and 151.378 MHz. The
+  previous bitstream (IR LED PWM pins, batch `timing_batch_ir_pwm`, 173.853 MHz)
+  stays in its batch directory. Recheck the source record before flashing after
+  any later RTL or pin change.
+- The AG32 masks a camera that failed its bring-up, and at a START one that
+  delivered no chunk in 500 ms while others did (camera fault `NO_FRAMES`);
+  an unacknowledged START or STOP faults the epoch (`START_TIMEOUT`,
+  `STOP_TIMEOUT`) instead of halting. Camera 1 of the bench board answers on
+  SCCB but outputs no frames.
 - `.vscode/launch.json` is a local, untracked debugger configuration. It holds
   developer-specific absolute paths and must not be committed.
 - The 2026-10-18 pre-merge audit passed the functional regression with

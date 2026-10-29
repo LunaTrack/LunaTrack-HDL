@@ -14,6 +14,10 @@ GPIO4_3 cambuf_int2:INPUT
 GPIO4_4 capture_status:INPUT
 GPIO9_1 capture_ctrl:OUTPUT
 GPIO9_2 ahb_ovf:INPUT
+# Camera mask (1 leaves a camera out of capture); undriven reads 0, all cameras.
+GPIO9_3 camera_mask0:OUTPUT
+GPIO9_4 camera_mask1:OUTPUT
+GPIO9_5 camera_mask2:OUTPUT
 
 SPI1_SI_IO0    PIN_51
 SPI1_SO_IO1    PIN_52

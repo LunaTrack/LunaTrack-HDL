@@ -377,12 +377,20 @@ int main() {
     assert(backend.cancel_crc());
 
     // GPIO wiring must match the board: the chunk and capture-status pins are inputs,
-    // AHB overflow is an input, and CAPTURE_CTRL is an output. The reads reflect the
-    // level register, and CAPTURE_CTRL drives the pin only as the backend sets it.
+    // AHB overflow is an input, and CAPTURE_CTRL and the camera mask are outputs. The
+    // reads reflect the level register, and the outputs drive the pins only as the
+    // backend sets them.
     using namespace ft::transport;
     assert(gpio_inputs[GPIO4] == (GPIO4_CHUNK_MASK | GPIO4_CAPTURE_STATUS));
     assert(gpio_inputs[GPIO9] == GPIO9_AHB_OVF);
-    assert(gpio_outputs[GPIO9] == GPIO9_CAPTURE_CTRL);
+    assert(gpio_outputs[GPIO9] == (GPIO9_CAPTURE_CTRL | GPIO9_CAMERA_MASK));
+    assert((gpio_levels[GPIO9] & GPIO9_CAMERA_MASK) == 0U);
+    backend.set_camera_mask(0x02U);
+    assert((gpio_levels[GPIO9] & GPIO9_CAMERA_MASK) == 0x10U);
+    backend.set_camera_mask(0x05U);
+    assert((gpio_levels[GPIO9] & GPIO9_CAMERA_MASK) == 0x28U);
+    backend.set_camera_mask(0U);
+    assert((gpio_levels[GPIO9] & GPIO9_CAMERA_MASK) == 0U);
     assert(!backend.capture_status());
     gpio_levels[GPIO4] |= GPIO4_CAPTURE_STATUS;
     assert(backend.capture_status());

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "app/capture_control.hpp"
 #include "camera/camera_service.hpp"
 #include "clock/xclk_controller.hpp"
@@ -18,11 +20,16 @@ public:
     int run();
 
 private:
+    // Leaves out of capture the cameras that are not usable, and faults those
+    // that started no frame at a capture start, so the others still run.
+    void exclude_failed_cameras();
+
     clock::XclkController       xclk_controller {};
     led::IrLed                  ir_led {};
     camera::CameraService       camera_service {};
     transport::TransportService transport_service {};
     CaptureControl              capture_control { this->camera_service, this->xclk_controller, this->ir_led };
+    std::uint8_t                excluded_cameras = 0U;
 };
 
 } // namespace ft::app

@@ -50,11 +50,16 @@ constexpr std::size_t   CAMERA_REGION_BYTES = CAMERA_CHUNK_COUNT * TRANSPORT_CHU
 constexpr std::size_t   TRANSPORT_QUEUE_CAPACITY = 14U;
 // GPIO bit assignments. GPIO4 bits 1 to 3 are the per-stream chunk-done toggles.
 // GPIO4 bit 4 is capture_status (FPGA to MCU). GPIO9 bit 1 is capture_ctrl
-// (MCU to FPGA), and GPIO9 bit 2 is the AHB overflow flag (ahb_ovf).
+// (MCU to FPGA), GPIO9 bit 2 is the AHB overflow flag (ahb_ovf), and GPIO9
+// bits 3 to 5 are the camera mask (MCU to FPGA; bit 3 + n leaves camera n out).
 constexpr std::uint8_t GPIO4_CHUNK_MASK = 0x0EU;
 constexpr std::uint8_t GPIO4_CAPTURE_STATUS = 0x10U;
 constexpr std::uint8_t GPIO9_CAPTURE_CTRL = 0x02U;
 constexpr std::uint8_t GPIO9_AHB_OVF = 0x04U;
+constexpr unsigned     GPIO9_CAMERA_MASK_SHIFT = 3U;
+constexpr std::uint8_t GPIO9_CAMERA_MASK = 0x38U;
+// Camera mask bits: bit n is camera (stream) n.
+constexpr std::uint8_t ALL_CAMERAS = (std::uint8_t) ((1U << TRANSPORT_STREAM_COUNT) - 1U);
 // Timeouts in microseconds. START and STOP bound the capture handshakes with the
 // FPGA. WORKER bounds each active stage of the record sender.
 constexpr std::uint32_t START_TIMEOUT_US = 500000U;
