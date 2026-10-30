@@ -19,6 +19,18 @@ public:
     // Disables interrupts, prints the assertion details, then breaks into the debugger
     // in debug builds before parking the core in wfi forever.
     [[noreturn]] static void fail(const AssertionInfo& info);
+
+    // While set, fail() calls reporter with interrupts off before it parks, so a
+    // release build, which prints nothing on UART0, can still tell the C5 why it
+    // stopped. A failure inside the reporter does not call it again. nullptr clears it.
+    static void set_reporter(void (*reporter)(const AssertionInfo& info, void* context), void* context) {
+        report = reporter;
+        report_context = context;
+    }
+
+private:
+    static inline void (*report)(const AssertionInfo& info, void* context) = nullptr;
+    static inline void* report_context = nullptr;
 };
 
 } // namespace ft::assertions

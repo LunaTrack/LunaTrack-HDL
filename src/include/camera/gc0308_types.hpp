@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace ft::hw_test {
+namespace ft::camera {
 
 // One SCCB register write: register address and value.
 struct RegValue {
@@ -10,4 +10,4 @@ struct RegValue {
     std::uint8_t value;
 };
 
-} // namespace ft::hw_test
+} // namespace ft::camera

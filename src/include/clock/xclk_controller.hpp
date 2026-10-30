@@ -23,6 +23,14 @@ public:
     // the PLL is being written and then returns to the HSE-fed PLL.
     XclkStatus configure(std::uint32_t xclk_mhz);
 
+    // The same with a request in kHz, for the XCLK_KHZ capture parameter. The
+    // divider never gives more than 28 MHz (PCLK at most 14 MHz).
+    XclkStatus configure_khz(std::uint32_t xclk_khz);
+
+    // The XCLK in kHz, rounded, that configure_khz(xclk_khz) would give, without
+    // touching the PLL; 0 before the first configure().
+    std::uint32_t predict_khz(std::uint32_t xclk_khz) const;
+
     // XCLK in Hz after the last successful configure(), from the rounded divider;
     // 0 before the first one. With the 320 MHz PLL a 24 MHz request gives 24.615 MHz.
     std::uint32_t xclk_hz() const {
@@ -31,6 +39,7 @@ public:
 
 private:
     std::uint32_t achieved_hz = 0U;
+    std::uint64_t source_hz = 0U; // PLL source of CLKOUT4, read at the last configure()
 };
 
 } // namespace ft::clock

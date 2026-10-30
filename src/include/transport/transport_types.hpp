@@ -30,13 +30,15 @@ constexpr std::size_t  SPI_WRDMA_PREAMBLE_BYTES = 1U + SPI_WRDMA_DUMMY_BYTES;
 // WR_DONE single-line bytes after the opcode: the address (0) and the 8 dummy clocks.
 constexpr std::uint32_t SPI_WRDONE_TRAILING_BYTES = 2U;
 
-// Control protocol framing. Frames are COBS-encoded on the wire. A decoded frame is at
-// least CONTROL_MIN_DECODED_BYTES long and carries at most CONTROL_MAX_PAYLOAD bytes of payload.
-constexpr std::uint8_t CONTROL_VERSION = 1U;
-constexpr std::size_t  CONTROL_MAX_PAYLOAD = 48U;
+// UART control v2 framing (protocol/uart/CONTROL_UART.md). Frames are COBS-encoded on
+// the wire. A decoded frame is at least CONTROL_MIN_DECODED_BYTES long and carries at
+// most CONTROL_MAX_PAYLOAD bytes of payload; its COBS form is at most
+// CONTROL_ENCODED_MAX bytes before the 0x00 terminator.
+constexpr std::uint8_t CONTROL_VERSION = 2U;
+constexpr std::size_t  CONTROL_MAX_PAYLOAD = 240U;
 constexpr std::size_t  CONTROL_MIN_DECODED_BYTES = 8U;
-constexpr std::size_t  CONTROL_ENCODED_MAX = 72U;
 constexpr std::size_t  CONTROL_DECODED_MAX = CONTROL_MIN_DECODED_BYTES + CONTROL_MAX_PAYLOAD;
+constexpr std::size_t  CONTROL_ENCODED_MAX = CONTROL_DECODED_MAX + 1U;
 
 // Camera SRAM layout. Each stream owns a region of CAMERA_CHUNK_COUNT chunk slots
 // starting at CAMERA_SRAM_BASE, written by the FPGA and read by the MCU.
@@ -48,18 +50,24 @@ constexpr std::size_t   CAMERA_REGION_BYTES = CAMERA_CHUNK_COUNT * TRANSPORT_CHU
 constexpr std::size_t   TRANSPORT_QUEUE_CAPACITY = 14U;
 // GPIO bit assignments. GPIO4 bits 1 to 3 are the per-stream chunk-done toggles.
 // GPIO4 bit 4 is capture_status (FPGA to MCU). GPIO9 bit 1 is capture_ctrl
-// (MCU to FPGA), and GPIO9 bit 2 is the AHB overflow flag (ahb_ovf).
+// (MCU to FPGA), GPIO9 bit 2 is the AHB overflow flag (ahb_ovf), and GPIO9
+// bits 3 to 5 are the camera mask (MCU to FPGA; bit 3 + n leaves camera n out).
 constexpr std::uint8_t GPIO4_CHUNK_MASK = 0x0EU;
 constexpr std::uint8_t GPIO4_CAPTURE_STATUS = 0x10U;
 constexpr std::uint8_t GPIO9_CAPTURE_CTRL = 0x02U;
 constexpr std::uint8_t GPIO9_AHB_OVF = 0x04U;
+constexpr unsigned     GPIO9_CAMERA_MASK_SHIFT = 3U;
+constexpr std::uint8_t GPIO9_CAMERA_MASK = 0x38U;
+// Camera mask bits: bit n is camera (stream) n.
+constexpr std::uint8_t ALL_CAMERAS = (std::uint8_t) ((1U << TRANSPORT_STREAM_COUNT) - 1U);
 // Timeouts in microseconds. START and STOP bound the capture handshakes with the
 // FPGA. WORKER bounds each active stage of the record sender.
 constexpr std::uint32_t START_TIMEOUT_US = 500000U;
 constexpr std::uint32_t STOP_TIMEOUT_US = 10000U;
 constexpr std::uint32_t WORKER_TIMEOUT_US = 1000U;
 
-// Control protocol message types. Requests use 0x01 to 0x06. Replies use 0x80 and above.
+// Control protocol message types. Requests from the C5 use 0x01 to 0x10. Replies use
+// 0x80 to 0x82; LOG and EVENT are sent unsolicited with transaction id 0.
 enum class ControlType : std::uint8_t {
     HELLO = 0x01U,
     STATUS = 0x02U,
@@ -67,13 +75,40 @@ enum class ControlType : std::uint8_t {
     START_CAPTURE = 0x04U,
     STOP_CAPTURE = 0x05U,
     RESTART_CAPTURE = 0x06U,
+    SET_LOG_LEVEL = 0x10U,
     ACK = 0x80U,
     NACK = 0x81U,
-    EPOCH_STARTED = 0x82U
+    EPOCH_STARTED = 0x82U,
+    LOG = 0x83U,
+    EVENT = 0x84U
 };
+
+// NACK reason codes, shared with the PC control protocol.
+enum class ControlReason : std::uint8_t { UNSUPPORTED = 5U, BUSY = 6U, FAILED = 7U, INVALID_STATE = 9U, INVALID_PARAM = 10U };
+
+// NACK detail byte when no entry index or fault code applies.
+constexpr std::uint8_t CONTROL_NO_DETAIL = 0xFFU;
+
+// Unsolicited EVENT codes.
+enum class ControlEvent : std::uint8_t { BOOTED = 1U, CAPTURE_STATE = 2U, CAPTURE_FAULT = 3U, CAMERA_FAULT = 4U };
 
 // Capture lifecycle reported in TransportStatus. FAULT is latched until RESTART.
 enum class CaptureState : std::uint8_t { STOPPED = 0U, STARTING = 1U, RUNNING = 2U, STOPPING = 3U, FAULT = 4U };
+
+// Why the epoch entered FAULT; the first fault of an epoch is kept until the next
+// START or RESTART. START_TIMEOUT: the FPGA did not acknowledge every camera armed
+// (a camera without PCLK never arms). STOP_TIMEOUT: it did not drop the
+// acknowledgment in time (a camera whose PCLK stopped while armed).
+enum class CaptureFault : std::uint8_t {
+    NONE = 0U,
+    START_TIMEOUT = 1U,
+    STOP_TIMEOUT = 2U,
+    AHB_OVERFLOW = 3U,
+    QUEUE_OVERRUN = 4U,
+    CRC_ERROR = 5U,
+    DMA_ERROR = 6U,
+    SPI_ERROR = 7U
+};
 
 // Result of polling an asynchronous backend operation. PENDING means still in progress.
 enum class BackendPoll : std::uint8_t { PENDING = 0U, DONE = 1U, ERROR = 2U };
@@ -107,6 +142,7 @@ struct TransportStatus {
     std::uint32_t                                     queue_overruns = 0U; // chunk completed while the stream queue was full
     std::uint32_t                                     crc_errors = 0U;     // CRC0 stage error or timeout
     std::uint32_t                                     dma_errors = 0U;     // WRDMA start refused, error, or timeout
+    CaptureFault                                      fault = CaptureFault::NONE; // first fault of the epoch
 };
 
 static_assert(TRANSPORT_HEADER_BYTES == 18U, "v2 wire header size changed");

@@ -35,11 +35,22 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
   keeps the upper 64 KiB of SRAM (`0x20010000`) exclusive to the FPGA writer.
   It was previously named `bench_flash_rodata.ld` and used only by the bench.
 - The local `logic/board.bin` (untracked, provenance in
-  `logic/board.bin.source.json`) was promoted on 2026-10-17 from batch
-  candidate `seed256_base` of the redesigned pipeline. Its mapping manifest
-  matches the current `logic/rtl/*.sv`. Its `fmax.rpt` reports SYSCLK at
-  169.578 MHz and camera PCLKs at 166.251, 185.736 and 114.051 MHz. Recheck
-  the source record before flashing after any later RTL change.
+  `logic/board.bin.source.json`) was promoted on 2026-10-29 from batch
+  `timing_batch_timing_batch_camera_mask`, candidate `seed666_base` (15 of 36
+  profiles passed). It adds the camera mask: `board.ve` GPIO9_3 to GPIO9_5
+  (`camera_mask0..2`, MCU to FPGA, 1 leaves a camera out of the gate and of
+  both capture acknowledgments in `LIFECYCLE`). Its `fmax.rpt` reports SYSCLK
+  at 169.176 MHz and camera PCLKs at 149.656, 148.302 and 151.378 MHz. The
+  previous bitstream (IR LED PWM pins, batch `timing_batch_ir_pwm`, 173.853 MHz)
+  stays in its batch directory. Recheck the source record before flashing after
+  any later RTL or pin change.
+- The AG32 masks a camera that failed its bring-up, and at a START one that
+  delivered no chunk in 500 ms while others did (camera fault `NO_FRAMES`);
+  an unacknowledged START or STOP faults the epoch (`START_TIMEOUT`,
+  `STOP_TIMEOUT`) instead of halting. Camera 1 of the bench board answers on
+  SCCB but outputs no frames. The C5 treats only a device with no ready
+  camera as a camera fault (setup mode); one or two bad cameras are left out
+  of capture and the PC leaves them out of stall detection.
 - `.vscode/launch.json` is a local, untracked debugger configuration. It holds
   developer-specific absolute paths and must not be committed.
 - The 2026-10-18 pre-merge audit passed the functional regression with
@@ -48,15 +59,29 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
   AG32 SDK-model bench was not run because the SDK model was not installed.
 - Deliberately removed tests (negative-control runner, fit/promote unit tests,
   verilator benchmark) are not to be restored.
-- The default `ft::app::Application` leaves `TransportService` disabled on
-  purpose. The C5 and PC data code, now in its own repository, still uses
-  record v1 and needs the v2 migration.
+- Since milestone M2 (`feature/production-firmware`, 2026-10-25) the default
+  `ft::app::Application` runs the production path: XCLK, IR LED PWM
+  (`src/led`), camera bring-up and parameters (`src/camera`, moved from
+  `src/hw_test`), `TransportService` with UART control v2, and the nonblocking
+  log ring (`src/log`) drained to the C5. `CaptureControl` (`src/app`) handles
+  HELLO, `CONFIGURE_CAPTURE`, `SET_LOG_LEVEL` and the unsolicited frames. The
+  hw-test env shares the camera driver and logs through the ring with the
+  UART0 mirror on.
 - PC-to-C5 UDP control version 2 (`protocol/v2/CONTROL_UDP.md`, vectors in
   `protocol/v2/control_golden_vectors.json`, checked by
   `tests/proto/test_control_v2.js`) replaces control v1 with discovery, key
   pairing, persistent sessions, HMAC-authenticated packets and no CRC. AG32
-  UART control remains version 1. The C5 firmware has not migrated yet; the
-  PC repository's simulator implements the C5 side for pre-board testing.
+  The C5 firmware implements v2 with the amendment below (M3), and since M6
+  (2026-10-27) so do the PC repository's protocol crate, client and
+  simulator.
+- Production firmware specification (2026-10-25, plan in
+  `docs/PRODUCTION_FIRMWARE_PLAN.md`): control v2 was amended in place
+  (configuration per `protocol/v2/CONFIG_PARAMS.md`, `DEVICE_INFO`,
+  `DEVICE_ACTION`, update, `LOG`/`EVENT`, AES-CTR data encryption),
+  `protocol/uart/CONTROL_UART.md` defines UART control v2, and
+  `docs/FIRMWARE_UPDATE.md` covers the C5 update and SWD programming of the
+  AG32. `npm run test:protocol` checks all vectors. The AG32 and C5 firmware
+  implement them (M2 to M5).
 - Hardware (PCB) design is finished and manufactured. Do not change anything
   under `hardware/` or `eda/` as part of software, RTL or documentation work.
 
@@ -117,8 +142,11 @@ freely, and main-loop code writes them only inside a `CriticalSection`. Keep
 new ISR-shared state in that block under the same rule.
 
 **MCU lint and host tests.** `scripts/lint_cpp.sh` checks clang-format and runs
-clang-tidy with the AG32 RISC-V headers; `--fix` reformats. The remaining
-clang-tidy findings come from SDK register macros and fixed SRAM or MMIO
-address casts. `scripts/test/test_mcu_transport.sh` needs a C++17 host `g++`
+clang-tidy with the AG32 RISC-V headers; `--fix` reformats. Its output is
+empty when clean. `.clang-tidy` turns off `performance-no-int-to-ptr` and
+`clang-analyzer-optin.core.FixedAddressDereference`, which on this MCU only
+flag fixed register and SRAM addresses (SDK register macros such as `SYS->`,
+the FPGA SRAM window, the flash loader mailbox); clangd showed them on every
+`SYS->` line. `scripts/test/test_mcu_transport.sh` needs a C++17 host `g++`
 such as the MSYS2 UCRT64 one; an older MinGW `g++` earlier on `PATH` fails to
 build the tests.

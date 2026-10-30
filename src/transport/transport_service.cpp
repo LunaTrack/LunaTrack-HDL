@@ -1,6 +1,7 @@
 #include "transport/transport_service.hpp"
 
-#include "assertions/assertion_handler.hpp"
+#include "log/log_ring.hpp"
+
 #include "transport/protocol/protocol_codec.hpp"
 
 namespace ft::transport {
@@ -54,6 +55,7 @@ void TransportService::initialize() {
     this->stop_requested = false;
     this->capture_ctrl_lowered = false;
     this->fault_pending = false;
+    this->pending_fault = CaptureFault::NONE;
     this->source_overruns = 0U;
     this->queue_overruns = 0U;
 
@@ -79,6 +81,7 @@ void TransportService::initialize() {
     // instance (or a null pointer).
     active_service = this;
     this->backend->initialize();
+    this->control_channel.start_line();
 
     // Sample the chunk-toggle pins after backend setup so the first interrupt reacts
     // only to real edges. CAPTURE_CTRL stays LOW until a START request arrives.
@@ -103,7 +106,7 @@ void TransportService::poll() {
         && this->backend->ahb_overflow()) {
         CriticalSection critical(*this->backend);
         if (!this->fault_pending) {
-            this->fault_pending = true;
+            this->latch_fault(CaptureFault::AHB_OVERFLOW);
             ++this->source_overruns;
         }
     }
@@ -111,14 +114,16 @@ void TransportService::poll() {
     // Consume a latched fault. It is cleared under the critical section and the
     // transition to FAULT happens outside it.
     if (this->fault_pending) {
-        bool abort_requested;
+        bool         abort_requested;
+        CaptureFault cause;
         {
             CriticalSection critical(*this->backend);
             abort_requested = this->fault_pending;
+            cause = this->pending_fault;
             this->fault_pending = false;
         }
         if (abort_requested) {
-            this->enter_fault();
+            this->enter_fault(cause);
         }
     }
 
@@ -131,7 +136,7 @@ void TransportService::poll() {
     this->control_channel.poll(*this);
     this->poll_lifecycle();
     this->poll_sender();
-    this->control_channel.send_deferred_reply(*this);
+    this->control_channel.send_pending(*this);
 }
 
 const TransportStatus& TransportService::status() const {
@@ -146,13 +151,18 @@ bool TransportService::request_start() {
     if (this->capture_state() == CaptureState::RUNNING || this->capture_state() == CaptureState::STARTING) return true;
 
     // Refuse unless the service is fully STOPPED, no stop or record is still draining,
-    // and the FPGA is not still reporting an active capture.
+    // the FPGA is not still reporting an active capture, and a camera is left.
     if (this->capture_state() != CaptureState::STOPPED || this->stop_requested || this->send_stage != SendStage::IDLE
-        || this->backend->capture_status())
+        || this->backend->capture_status() || this->camera_mask == ALL_CAMERAS)
         return false;
 
     this->start_capture();
     return true;
+}
+
+void TransportService::exclude_cameras(std::uint8_t mask) {
+    this->camera_mask = (std::uint8_t) (((unsigned) this->camera_mask | mask) & ALL_CAMERAS);
+    this->backend->set_camera_mask(this->camera_mask);
 }
 
 bool TransportService::request_stop() {
@@ -210,7 +220,7 @@ void TransportService::on_chunk_interrupt() {
     // instead of accepting this chunk.
     if (this->backend->ahb_overflow()) {
         if (!this->fault_pending) {
-            this->fault_pending = true;
+            this->latch_fault(CaptureFault::AHB_OVERFLOW);
             ++this->source_overruns;
         }
         return;
@@ -261,6 +271,8 @@ void TransportService::start_capture() {
     this->stop_requested = false;
     this->capture_ctrl_lowered = false;
     this->fault_pending = false;
+    this->pending_fault = CaptureFault::NONE;
+    this->status_report.fault = CaptureFault::NONE;
     this->start_ack_pending = true;
     this->start_deadline_us = this->backend->now_us() + START_TIMEOUT_US;
 
@@ -275,11 +287,10 @@ void TransportService::lower_capture_ctrl() {
 
     // Finish the pending HIGH acknowledgment before issuing the LOW request.
     // The start deadline bounds this wait; the request is retried on later polls.
+    // Past the deadline the acknowledgment will not come (a camera without PCLK
+    // never arms), and the FPGA takes the LOW request without it.
     if (this->start_ack_pending) {
-        if (!this->backend->capture_status()) {
-            if (deadline_expired(this->backend->now_us(), this->start_deadline_us)) PANIC("capture start acknowledgment timeout");
-            return;
-        }
+        if (!this->backend->capture_status() && !deadline_expired(this->backend->now_us(), this->start_deadline_us)) return;
         this->start_ack_pending = false;
     }
 
@@ -289,7 +300,14 @@ void TransportService::lower_capture_ctrl() {
     this->stop_deadline_us = this->backend->now_us() + STOP_TIMEOUT_US;
 }
 
-void TransportService::enter_fault() {
+void TransportService::latch_fault(CaptureFault cause) {
+    this->fault_pending = true;
+    this->pending_fault = cause;
+}
+
+void TransportService::enter_fault(CaptureFault cause) {
+    // Keep the first cause of the epoch; later faults are consequences of it.
+    if (this->status_report.fault == CaptureFault::NONE) this->status_report.fault = cause;
     this->set_capture_state(CaptureState::FAULT);
 
     // Mark the epoch for a stop so that new chunks are refused while it drains.
@@ -310,7 +328,7 @@ bool TransportService::accept_chunk(std::uint8_t stream) {
     if (cursor.pending >= TRANSPORT_QUEUE_CAPACITY) {
         ++this->source_overruns;
         ++this->queue_overruns;
-        this->fault_pending = true;
+        this->latch_fault(CaptureFault::QUEUE_OVERRUN);
 
         // capture_ctrl_lowered is main-loop only: the ISR gets here only while
         // stop_requested is false, so no stop signal has been sent yet.
@@ -329,11 +347,12 @@ void TransportService::poll_sender() {
     // A stop while the CRC or the READY wait is in progress: cancel the hardware
     // first. The chunk is released only once cancel succeeds.
     if (this->stop_requested && (this->send_stage == SendStage::CRC || this->send_stage == SendStage::WAIT_READY)) {
-        const bool cancelled = this->send_stage == SendStage::CRC ? this->backend->cancel_crc() : this->backend->cancel_wrdma();
+        const bool crc_stage = this->send_stage == SendStage::CRC;
+        const bool cancelled = crc_stage ? this->backend->cancel_crc() : this->backend->cancel_wrdma();
         if (!cancelled) {
             // The hardware did not go idle, so its memory is still in use. Fault the
             // epoch and keep the chunk owned.
-            this->enter_fault();
+            this->enter_fault(crc_stage ? CaptureFault::CRC_ERROR : CaptureFault::DMA_ERROR);
             return;
         }
         this->release_active_chunk();
@@ -439,7 +458,7 @@ void TransportService::try_start_wrdma(std::uint32_t now) {
                                     this->active_chunk.payload,
                                     TRANSPORT_CHUNK_BYTES)) {
         ++this->status_report.dma_errors;
-        this->fail_record();
+        this->fail_record(CaptureFault::DMA_ERROR);
         return;
     }
     this->send_stage = SendStage::WRDMA;
@@ -451,24 +470,28 @@ bool TransportService::handle_stage_timeout(std::uint32_t now) {
 
     // Cancel the hardware for the stage that timed out. `cancelled` reports whether it
     // went idle, which decides between ending the record and faulting the epoch.
-    bool cancelled;
+    bool         cancelled;
+    CaptureFault cause;
     switch (this->send_stage) {
     case SendStage::CRC:
         cancelled = this->backend->cancel_crc();
+        cause = CaptureFault::CRC_ERROR;
         ++this->status_report.crc_errors;
         break;
     case SendStage::WRDMA:
         cancelled = this->backend->cancel_wrdma();
+        cause = CaptureFault::DMA_ERROR;
         ++this->status_report.dma_errors;
         break;
     case SendStage::WRDONE:
         cancelled = this->backend->cancel_wrdone();
+        cause = CaptureFault::SPI_ERROR;
         ++this->status_report.spi_errors;
         break;
     default:
         return false;
     }
-    this->fail_stage(cancelled);
+    this->fail_stage(cancelled, cause);
     return true;
 }
 
@@ -478,7 +501,7 @@ bool TransportService::poll_crc_stage(std::uint32_t now) {
     if (result == BackendPoll::PENDING) return true;
     if (result == BackendPoll::ERROR) {
         ++this->status_report.crc_errors;
-        this->fail_stage(this->backend->cancel_crc());
+        this->fail_stage(this->backend->cancel_crc(), CaptureFault::CRC_ERROR);
     } else if (result == BackendPoll::DONE) {
         // Store the CRC in the header, then wait for C5 READY. If READY is already
         // asserted, start the write in this same poll.
@@ -505,12 +528,12 @@ bool TransportService::poll_wrdma_stage(std::uint32_t now) {
     if (result == BackendPoll::PENDING) return true;
     if (result == BackendPoll::ERROR) {
         ++this->status_report.dma_errors;
-        this->fail_stage(this->backend->cancel_wrdma());
+        this->fail_stage(this->backend->cancel_wrdma(), CaptureFault::DMA_ERROR);
     } else if (result == BackendPoll::DONE) {
         // The payload is on the wire. Close the record with WR_DONE.
         if (!this->backend->start_wrdone()) {
             ++this->status_report.spi_errors;
-            this->fail_record();
+            this->fail_record(CaptureFault::SPI_ERROR);
         } else {
             this->send_stage = SendStage::WRDONE;
             this->stage_deadline_us = now + WORKER_TIMEOUT_US;
@@ -524,7 +547,7 @@ bool TransportService::poll_wrdone_stage(std::uint32_t) {
     if (result == BackendPoll::PENDING) return true;
     if (result == BackendPoll::ERROR) {
         ++this->status_report.spi_errors;
-        this->fail_stage(this->backend->cancel_wrdone());
+        this->fail_stage(this->backend->cancel_wrdone(), CaptureFault::SPI_ERROR);
     } else {
         this->finish_record();
     }
@@ -544,17 +567,17 @@ void TransportService::finish_record() {
     ++this->status_report.records_sent;
 }
 
-void TransportService::fail_record() {
+void TransportService::fail_record(CaptureFault cause) {
     // A record that fails in the middle of a stage faults the epoch and releases the chunk.
     this->release_active_chunk();
-    this->enter_fault();
+    this->enter_fault(cause);
 }
 
-void TransportService::fail_stage(bool cancelled) {
+void TransportService::fail_stage(bool cancelled, CaptureFault cause) {
     // If the hardware went idle, the chunk can be released and the epoch faulted.
     // If it did not, the chunk stays owned and only the epoch is faulted.
-    if (cancelled) this->fail_record();
-    else this->enter_fault();
+    if (cancelled) this->fail_record(cause);
+    else this->enter_fault(cause);
 }
 
 void TransportService::retire_pending_chunk(std::uint8_t stream) {
@@ -568,7 +591,8 @@ void TransportService::retire_pending_chunk(std::uint8_t stream) {
 }
 
 void TransportService::poll_lifecycle() {
-    // STARTING: wait for the FPGA's HIGH acknowledgment. Time out with PANIC.
+    // STARTING: wait for the FPGA's HIGH acknowledgment, which needs every camera
+    // armed. Without it in time the epoch faults; the MCU keeps serving requests.
     if (this->capture_state() == CaptureState::STARTING) {
         if (this->fault_pending) return;
         if (this->backend->capture_status()) {
@@ -578,14 +602,46 @@ void TransportService::poll_lifecycle() {
             if (this->capture_state() == CaptureState::STARTING) this->set_capture_state(CaptureState::RUNNING);
             return;
         }
-        if (deadline_expired(this->backend->now_us(), this->start_deadline_us)) PANIC("capture start acknowledgment timeout");
+        if (deadline_expired(this->backend->now_us(), this->start_deadline_us)) {
+            // The FPGA reports only that not every camera armed. A camera arms
+            // on its first VSYNC after the gate opens and only then completes
+            // chunks, so the one with none is the camera that did not.
+            std::uint8_t silent = 0U;
+            for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream)
+                if (this->stream_cursors[stream].next_sequence == 0U) silent = (std::uint8_t) (silent | (1U << stream));
+            silent = (std::uint8_t) (silent & ~(unsigned) this->camera_mask);
+
+            // Some cameras run: capture goes on without the silent ones, which
+            // the FPGA stops waiting for once they are masked.
+            if (silent != 0U && (silent | this->camera_mask) != ALL_CAMERAS) {
+                LOG_WARNING("cameras of mask 0x%X started no frame in %u ms; capture goes on without them",
+                            (unsigned) silent,
+                            (unsigned) (START_TIMEOUT_US / 1000U));
+                this->exclude_cameras(silent);
+                this->silent_cameras = (std::uint8_t) (this->silent_cameras | silent);
+                this->start_deadline_us = this->backend->now_us() + START_TIMEOUT_US;
+                return;
+            }
+
+            LOG_ERROR("capture start not acknowledged in %u ms; chunks per camera: %u/%u/%u",
+                      (unsigned) (START_TIMEOUT_US / 1000U),
+                      (unsigned) this->stream_cursors[0].next_sequence,
+                      (unsigned) this->stream_cursors[1].next_sequence,
+                      (unsigned) this->stream_cursors[2].next_sequence);
+            this->enter_fault(CaptureFault::START_TIMEOUT);
+        }
         return;
     }
 
     // Stop completion needs a stop request with CAPTURE_CTRL already lowered.
     if (!this->stop_requested) return;
     if (!this->capture_ctrl_lowered) return;
-    if (deadline_expired(this->backend->now_us(), this->stop_deadline_us)) PANIC("capture stop acknowledgment timeout");
+
+    // A camera whose PCLK stopped while armed never drops its acknowledgment.
+    // Past the deadline the stop completes without it, and the epoch faults
+    // unless it already has.
+    const bool overdue = deadline_expired(this->backend->now_us(), this->stop_deadline_us);
+    if (overdue && this->capture_state() != CaptureState::FAULT) this->enter_fault(CaptureFault::STOP_TIMEOUT);
 
     // Wait for the sender to go idle. No record may still be using SRAM when the
     // stream owned counts are dropped.
@@ -601,7 +657,7 @@ void TransportService::poll_lifecycle() {
     }
 
     // Wait for the FPGA to drop its acknowledgment before completing the stop.
-    if (this->backend->capture_status()) return;
+    if (this->backend->capture_status() && !overdue) return;
 
     // The stop has completed. Record whether it was entered from a fault, so FAULT stays latched.
     const bool faulted = this->capture_state() == CaptureState::FAULT;

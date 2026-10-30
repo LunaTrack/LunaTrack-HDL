@@ -78,6 +78,33 @@ step 4) every time a new bitstream is flashed. Never look directly at the LEDs.
   so the firmware must set the JTDI bit before capture, or the FPGA may never see
   PCLK0. SWD itself uses only pins 72 (JTMS/SWDIO) and 76 (JTCK/SWCLK).
 
+Found during the production firmware bench test (2026-10-25, see the last
+section):
+
+- DVP0 camera never configured: a solder ball shorted RST and VSYNC on the DVP0
+  FPC connector. Removing it fixed the camera. The firmware also had a mux
+  bookkeeping bug that hid channel 0, and it now waits 200 ms after XCLK starts
+  and retries each camera up to three times.
+- Any face IR duty above 10 ‰ reset both chips and dropped the C5 USB link,
+  and the face string voltage read negative: the diode on the face LED supply
+  was soldered in reverse. Reversed, it now works.
+- IR dimming cut out below about 300 ‰ and stayed off until the duty went to
+  0. Cause: `PWM_F`/`PWM_E*` drives both the MT9284 EN and the BSS138 in the LED
+  return, whose source is the FB node. At 20 kHz to 1 MHz the MT9284 treats EN
+  as a dimming signal and keeps running (datasheet, EN pin), so every PWM-low
+  phase disconnects the string while the boost converter raises its output
+  until the 28 V over-voltage protection latches. Each reconnection also dumps
+  the over-charged output capacitor into the LEDs. Rework on this board: Q2
+  (face) removed and drain bridged to source; Q3 and Q4 (eyes) replaced by a
+  510 Ω 1206 resistor from drain pad to source pad. The resistor keeps the
+  passive VBUS path through four eye LEDs at about 1 mA even at 5.5 V, adds
+  about 5 V at 10 mA (well below the over-voltage limit) and dissipates about
+  55 mW. The six-LED face string cannot conduct from VBUS, so it needs no
+  resistor. Next revision: drop the three BSS138s and fit 0 Ω (face) and
+  510 Ω (eyes) in their place.
+- The camera module on DVP1 answers SCCB but produces no frame data; it is the
+  module that failed stage 7 and needs replacing.
+
 ## Stage 0 — Electrical check, nothing plugged in
 
 1. With power off, measure resistance to GND on VBUS_RAW, +3V3, VDD_AG32 and +2V8.
@@ -389,7 +416,7 @@ Pass criteria:
 
 Stage 5 checks the three AG32-to-C5 connections with the production AG32
 transport code: UART1 control, the READY line and SPI1 QIO records. The C5 runs
-the hw-test app of the `facial_v2_c5` repository (ESP-IDF 6.0), in
+the hw-test app of the C5 repo (ESP-IDF 6.0), in
 `test_apps/hw_test` on `main`.
 
 The debugger and the C5's USB both supply the board, so they cannot be connected
@@ -429,8 +456,8 @@ hw-test builds at `-Os` like the release build. At the debug default `-Og` the
 CPU-side stages took about five times longer (WRDMA setup 35 us instead of 5 us)
 and did not represent the production record sender.
 
-C5 side (`facial_v2_c5/test_apps/hw_test`, with the shared modules in
-`facial_v2_c5/components/`): SPI2 half-duplex QIO slave in segment mode on
+C5 side (`test_apps/hw_test` in the C5 repo, with the shared modules in
+`components/` in the C5 repo): SPI2 half-duplex QIO slave in segment mode on
 the IO_MUX pins (IO0..IO3 GPIO7, 2, 5, 4; SCK GPIO6; CSN GPIO10), eight 1,440-byte
 DMA buffers, READY (GPIO8) high while at least two are posted. Each record is
 checked for length 1,418, header fields, sequence continuity, the payload
@@ -507,7 +534,7 @@ Procedure:
 
 1. Flash the AG32 hw-test with the debugger, then unplug the debugger.
 2. Flash the C5 over USB (`idf.py -p <port> flash monitor` in
-   `facial_v2_c5/test_apps/hw_test`)
+   `test_apps/hw_test` in the C5 repo)
    and keep the monitor open. Expect the CRC-32 self-test `0xCBF43926` and
    `SPI2 slave HD QIO ready`. The AG32 starts its bursts as soon as READY rises.
 3. Read the first two record dumps for the framing, then let it run for a
@@ -527,7 +554,7 @@ Pass criteria (all from the C5 log):
 
 ## Stage 6 — C5 to PC over Wi-Fi
 
-The C5 hw-test app (`test_apps/hw_test` of `facial_v2_c5`) joins a 5 GHz
+The C5 hw-test app (`test_apps/hw_test` of the C5 repo) joins a 5 GHz
 access point and forwards every AG32 record to the PC as one UDP datagram; the
 PC checks them with `test_apps/hw_test/tools/stage6_receiver.py` in that
 repository. The AG32
@@ -555,11 +582,11 @@ Procedure:
 
 1. Flash the AG32 hw-test as in stage 5 and power the board from the C5 USB.
 2. Copy `components/wifi_link/secrets.hpp.example` to `secrets.hpp` next to it
-   in `facial_v2_c5` and fill in the SSID and password, then, in
+   in the C5 repo and fill in the SSID and password, then, in
    `test_apps/hw_test`, delete `sdkconfig` (it is generated from
    `sdkconfig.defaults`) and run `idf.py -p <port> flash monitor`. Expect
    `Wi-Fi: got address` and, every 10 s, the channel, PHY mode and RSSI.
-3. On the PC, on the same network, from the `facial_v2_c5` root:
+3. On the PC, on the same network, from the C5 repo root:
    `python test_apps/hw_test/tools/stage6_receiver.py`. Allow
    Python through the Windows firewall for UDP; without the broadcast, pass the
    C5 address with `--c5`. The C5 prints `UDP: streaming records to`.
@@ -625,7 +652,7 @@ as PNG.
   reply showing the capture inactive while it should run (the service latched
   FAULT) gets a `RESTART_CAPTURE`, which starts a new epoch. The C5 report line
   shows `capture on/off`, the epoch and the start, restart and refused counts.
-- PC: `crates/hw-test-receiver` in `facial_v2_pc` (on `main`), a standalone tool next to the application. It
+- PC: `crates/hw-test-receiver` in the PC repo (on `main`), a standalone tool next to the application. It
   checks every record like `stage6_receiver.py`, feeds each stream to the
   shared `codec::StreamDecoder` (missing records become `mark_loss`, so the
   decoder hunts for the next delimiter), and reports per camera the records
@@ -690,7 +717,7 @@ Procedure:
 
 1. Flash the AG32 hw-test and the C5 hw-test, then power the board from the
    C5 USB. All three cameras configured (`cameras configured: 0x7`).
-2. On the PC, in a `facial_v2_pc` checkout of `main`:
+2. On the PC, in a PC repo checkout of `main`:
    `cargo run --release -p hw-test-receiver`
    (add `--c5 <address>` without the broadcast). The C5 prints
    `streaming records to ..., with camera capture` and
@@ -712,3 +739,21 @@ Pass criteria:
 | Images | the saved frames show the three camera views correctly | Streams 0 and 2 correct; stream 1 open |
 | Stop and restart | STOP returns the AG32 to STOPPED; a new run starts a new epoch and decodes cleanly | hw-test limitation: the stop faults the AG32 (see the won't-fix note); reset it before the next run |
 | Worst case | note Mbps, `pend` and any overrun or RESTART with a detailed scene | |
+
+## Production firmware bench (milestone M2)
+
+The production firmware (`pio run -e debug`, with the bitstream promoted from
+`timing_batch_ir_pwm`, which maps the IR PWM pins) against the C5 hw-test, which
+speaks UART control v2 and forwards camera parameters from
+`test_apps/hw_test/tools/configure.py` (`protocol/v2/CONFIG_PARAMS.md`). Run on
+2026-10-25 after the board fixes listed under the findings.
+
+| Check | Result |
+|---|---|
+| HELLO, STATUS, AG32 log lines and events on the C5 console | Pass: UART control v2, bitstream hash and firmware version reported |
+| Camera bring-up | Pass on DVP0 and DVP2 after the fixes; DVP1 module dead |
+| Streaming to `hw-test-receiver` (stage 7) | Pass |
+| `FLIP_X` | Pass; the sensor mirrors its whole image before the 224 × 224 crop |
+| Manual exposure (`aec_enable=0`, `exposure_us`) | Pass on DVP2: P0:0xD2 bit 7 cleared, 0x03/0x04 hold the row count, image darker at 2 ms |
+| Face IR dimming at 20 kHz | Pass after the rework: 0.8, 4.9 and 10 mA at 50, 250 and 500 ‰, 0 mA at 0 ‰ |
+| Eye IR dimming | Not tested; no eye LEDs attached |

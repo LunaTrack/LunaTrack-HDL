@@ -6,7 +6,6 @@
 #include "hw_test/capture_test.hpp"
 #include "hw_test/console.hpp"
 #include "hw_test/link_test.hpp"
-#include "hw_test/sccb_bus.hpp"
 
 namespace ft::hw_test {
 

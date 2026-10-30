@@ -6,8 +6,9 @@ transport. ESP32-C5 firmware belongs in its separate repository.
 As of 2026-10-13, the FPGA uses `LIFECYCLE`, `RICE3_PIPELINE`,
 `BITPACKER3_PIPELINE`, `PACKER16_32`, and `AHB_PIPELINE`. The production AG32
 C++ transport now uses this GPIO handshake and FIFO overflow indication.
-The default application in `src/app/application.cpp` still keeps transport
-disabled; enabling it and hardware bring-up are separate work.
+The default application in `src/app/application.cpp` runs the transport with
+UART control v2 (`protocol/uart/CONTROL_UART.md`) since milestone M2 of
+`docs/PRODUCTION_FIRMWARE_PLAN.md`.
 
 Data records use version 2: an 18-byte header and a 1,400-byte payload, with
 frame ID and frame flags removed. SPI commands, UART control version 1, CRC
@@ -47,10 +48,13 @@ receivers must migrate to the [v2 data record](../protocol/v2/DATA_RECORD.md).
   | GPIO4.4 | `capture_status` | FPGA to MCU | Capture lifecycle acknowledgment |
   | GPIO9.1 | `capture_ctrl` | MCU to FPGA | HIGH requests capture; LOW requests stop |
   | GPIO9.2 | `ahb_ovf` | FPGA to MCU | Sticky AHB FIFO overflow indication |
+  | GPIO9.3–5 | `camera_mask0..2` | MCU to FPGA | HIGH leaves camera 0..2 out of capture |
 
   These internal signals require no additional package pins. GPIO4.7 remains
   reserved for FlashSPI1 SCK. There are no GPIO frame-end snapshots, and
-  GPIO9.3 is no longer the capture request.
+  GPIO9.3 is no longer the capture request but the mask of camera 0. An
+  undriven mask pin reads LOW, so firmware that does not drive the mask runs
+  every camera.
 - `PLL_CLKOUT4` is bonded to the single `dvp0_xclk` output (package pin 88)
   as the input to a PCB clock buffer.  `dvp1_xclk` and `dvp2_xclk` are left
   unassigned in the FPGA package map; the external buffer fans the clock out
@@ -150,6 +154,14 @@ The MCU holds one request at a time until acknowledged: HIGH requests start
 and is acknowledged by status HIGH; LOW requests stop and is acknowledged by
 status LOW. It must finish the stop handshake before requesting another start.
 Status LOW while STARTING is not a stop acknowledgment for a new stop request.
+
+The camera mask leaves cameras out of capture: a masked camera gets no capture
+gate, the start acknowledgment does not wait for it and the stop does not wait
+for it to go idle. The lifecycle controller registers the mask once on SYSCLK
+and takes changes at any time, also while STARTING or running. The MCU masks a
+camera that failed its bring-up, and at a start one that delivered no chunk in
+500 ms while others did (camera fault `NO_FRAMES`, CONTROL_UART.md); the mask
+holds until the AG32 resets.
 A STOP or fault during arming is queued until the HIGH request is acknowledged;
 the MCU then issues LOW. It never overlaps capture requests.
 The production FPGA exposes no capture AHB slave registers.
@@ -171,11 +183,13 @@ through synchronizers. All downstream pipeline modules use
    and raises the DVP capture gate.
 4. Each camera synchronizes the gate to PCLK and arms when VSYNC is HIGH.
    Each can start producing independently, before the other cameras arm.
-5. Wait for `capture_status` HIGH, which acknowledges that all three camera
-   active signals have reached the lifecycle controller. The transport
-   sends `EPOCH_STARTED` at this point.
+5. Wait for `capture_status` HIGH, which acknowledges that the active
+   signals of all unmasked cameras have reached the lifecycle controller. The
+   transport sends `EPOCH_STARTED` at this point. After 500 ms without it the
+   MCU masks the cameras with no chunk, if others delivered chunks, and waits
+   another 500 ms; otherwise the epoch faults with `START_TIMEOUT`.
 
-Status HIGH means all cameras are armed. It does not mean a full frame or a
+Status HIGH means all unmasked cameras are armed. It does not mean a full frame or a
 completed SRAM chunk is available. The MCU must retain valid early-camera
 chunks while STARTING, even before the all-camera acknowledgment.
 
@@ -187,8 +201,10 @@ chunks while STARTING, even before the all-camera acknowledgment.
    controller asserts downstream pipeline reset and lowers the DVP gate.
 3. Each running PCLK propagates the disabled gate, clears its active indication,
    and returns the pixel request toggle to zero. This does not wait for VSYNC.
-4. After all three inactive acknowledgments return to SYSCLK, the controller
-   releases pipeline reset and acknowledges with `capture_status` LOW.
+4. After the inactive acknowledgments of all unmasked cameras return to
+   SYSCLK, the controller releases pipeline reset and acknowledges with
+   `capture_status` LOW. Without it within 10 ms the MCU completes the stop
+   anyway and faults the epoch with `STOP_TIMEOUT`.
 5. Clear pending reset-induced chunk events and reestablish the GPIO baseline.
    RESTART then performs the complete START sequence for a new epoch.
 
@@ -269,9 +285,16 @@ has no free TX buffer the send waits and retries, so the receive buffers run
 out and READY back-pressures the AG32 instead of dropping records. LP RAM must
 stay out of the heap (`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n`): lwIP
 allocates with plain `malloc`, and the SPI DMA cannot reach LP RAM. The C5
-hw-test firmware (`facial_v2_c5`, `feature/hw-test`) implements this path.
+hw-test firmware (the C5 repo, `feature/hw-test`) implements this path.
 
 ## COBS UART control messages
+
+This section describes UART control version 1, which the current AG32
+firmware and the C5 bring-up firmware implement. The production firmware
+moves to version 2, specified in
+[`../protocol/uart/CONTROL_UART.md`](../protocol/uart/CONTROL_UART.md): same
+framing, larger payloads, a richer `HELLO`, `CONFIGURE_CAPTURE`, and
+unsolicited `LOG` and `EVENT` frames.
 
 Each message is COBS-encoded and terminated with a `0x00` byte.  The decoded
 message is:
@@ -303,14 +326,16 @@ for the appropriate FPGA acknowledgment.
 
 The PC must request `RESTART_CAPTURE` via reliable UDP control when it detects
 a missing, duplicate, or reordered data sequence.  C5 forwards the command
-to UART1, deasserts READY while recovering, and does not resume forwarding
-until it receives `EPOCH_STARTED`.  The PC discards all old-epoch decoder
-state.  OTA control IDs are reserved but intentionally unimplemented.
+to UART1 and keeps forwarding meanwhile; READY stays under normal flow
+control. The PC drops records of the old epoch and discards all old-epoch
+decoder state. Firmware update is specified in
+[`FIRMWARE_UPDATE.md`](FIRMWARE_UPDATE.md): the C5 updates itself and then
+programs the AG32 over SWD; it needs no UART message.
 
 ## Firmware migration and verification status
 
 The production MCU backend uses GPIO9.1 `capture_ctrl`, GPIO4.4
-`capture_status`, and GPIO9.2 `ahb_ovf`. The service accepts early-camera chunks,
+`capture_status`, GPIO9.2 `ahb_ovf` and GPIO9.3–5 `camera_mask0..2`. The service accepts early-camera chunks,
 ignores reset-induced events during stop, waits for all-camera acknowledgment,
 and prevents a restart until both the FPGA stop handshake and old SPI worker
 ownership finish. FIFO overflow faults the epoch and is counted separately from

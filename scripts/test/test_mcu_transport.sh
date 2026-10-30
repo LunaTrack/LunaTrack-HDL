@@ -17,8 +17,13 @@ compiler_flags=(-std=c++17 -Wall -Wextra -Werror -I src/include)
 echo "PASS: MCU v2 protocol and golden vector"
 
 "$cxx" "${compiler_flags[@]}" tests/mcu/test_transport_service.cpp "${protocol_sources[@]}" \
-    src/transport/transport_service.cpp src/transport/control/control_channel.cpp -o "$output_dir/test_transport_service"
+    src/transport/transport_service.cpp src/transport/control/control_channel.cpp src/log/log_ring.cpp     -o "$output_dir/test_transport_service"
 "$output_dir/test_transport_service"
 echo "PASS: MCU capture lifecycle and transport service"
+
+"$cxx" "${compiler_flags[@]}" tests/mcu/test_capture_config.cpp src/camera/capture_config.cpp src/log/log_ring.cpp \
+    -o "$output_dir/test_capture_config"
+"$output_dir/test_capture_config"
+echo "PASS: MCU capture parameters and log ring"
 
 CXX="$cxx" SDK_CRC_HOST_TEST_OUTPUT_DIR="$output_dir" bash scripts/test/test_sdk_crc_qualification.sh

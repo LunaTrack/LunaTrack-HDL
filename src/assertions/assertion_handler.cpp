@@ -22,6 +22,13 @@ namespace ft::assertions {
     // Flush so the whole report is written before the core parks.
     std::fflush(stdout);
 
+    // Then the reporter, once: a failure while it runs comes back here.
+    if (report != nullptr) {
+        void (*const reporter)(const AssertionInfo& info, void* context) = report;
+        report = nullptr;
+        reporter(info, report_context);
+    }
+
     // In debug builds, break into the attached debugger so the failure can be inspected.
 #ifdef SDK_DEBUG
     asm volatile("ebreak");

@@ -15,7 +15,21 @@ namespace {
 
 // The PLL divider registers can encode dividers up to this value.
 constexpr std::uint32_t PLL_MAX_DIVIDER = 512U;
-constexpr std::uint64_t HZ_PER_MHZ = 1000000ULL;
+constexpr std::uint64_t HZ_PER_KHZ = 1000ULL;
+constexpr std::uint32_t KHZ_PER_MHZ = 1000U;
+
+// Highest XCLK the cameras may get: PCLK is XCLK / 2 and the FPGA constrains it to
+// 14 MHz.
+constexpr std::uint64_t XCLK_MAX_HZ = 28000000ULL;
+
+// The CLKOUT4 divider for a target: the nearest integer, raised by one when that
+// would exceed XCLK_MAX_HZ.
+std::uint64_t choose_xclk_divider(std::uint64_t source_hz, std::uint64_t target_hz) {
+    std::uint64_t divider = (source_hz + target_hz / 2U) / target_hz;
+    if (divider == 0U) divider = 1U;
+    if (source_hz / divider > XCLK_MAX_HZ) ++divider;
+    return divider;
+}
 
 // One CLKOUT divider in register form. The divider is high + low + 2. A bypass
 // encoding (high = low = 0xFF) means the divider is 1. trim is set when high != low,
@@ -122,11 +136,21 @@ private:
 
 } // namespace
 
+std::uint32_t XclkController::predict_khz(std::uint32_t xclk_khz) const {
+    if (this->source_hz == 0U || xclk_khz == 0U) return 0U;
+    const std::uint64_t divider = choose_xclk_divider(this->source_hz, (std::uint64_t) xclk_khz * HZ_PER_KHZ);
+    return (std::uint32_t) ((this->source_hz / divider + HZ_PER_KHZ / 2U) / HZ_PER_KHZ);
+}
+
 XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
+    return this->configure_khz(xclk_mhz * KHZ_PER_MHZ);
+}
+
+XclkStatus XclkController::configure_khz(std::uint32_t xclk_khz) {
     // Validate the request: a zero target or an unreadable SYSCLK cannot produce an XCLK.
     const std::uint32_t sysclk_hz = SYS_GetPLLFreq();
 
-    if (xclk_mhz == 0U || sysclk_hz == 0U) return XclkStatus::INVALID_FREQUENCY;
+    if (xclk_khz == 0U || sysclk_hz == 0U) return XclkStatus::INVALID_FREQUENCY;
 
     FCB_PLL_Typedef pll;
 
@@ -155,7 +179,7 @@ XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
         pll_source_hz = (std::uint64_t) sysclk_hz * sysclk_divider;
 
         // A target above the PLL source cannot be reached by an integer divider of at least 1.
-        const std::uint64_t target_hz = (std::uint64_t) xclk_mhz * HZ_PER_MHZ;
+        const std::uint64_t target_hz = (std::uint64_t) xclk_khz * HZ_PER_KHZ;
 
         if (target_hz == 0U || target_hz > pll_source_hz) {
             return XclkStatus::INVALID_FREQUENCY;
@@ -163,7 +187,7 @@ XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
 
         // Compute the CLKOUT4 divider as source / target, rounded to the nearest integer,
         // then encode it into the register fields.
-        divider = (pll_source_hz + target_hz / 2U) / target_hz;
+        divider = choose_xclk_divider(pll_source_hz, target_hz);
 
         if (divider == 0U || divider > PLL_MAX_DIVIDER || !encode_divider((std::uint32_t) divider, xclk_divider)) {
             return XclkStatus::DIVIDER_OUT_OF_RANGE;
@@ -186,6 +210,7 @@ XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
     const std::uint64_t actual_hz = pll_source_hz / divider;
 
     this->achieved_hz = (std::uint32_t) actual_hz;
+    this->source_hz = pll_source_hz;
     // Only dbg_printf reads this, and dbg_printf compiles to nothing without SDK_DEBUG.
     // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
     [[maybe_unused]] const float actual_xclk_mhz = (float) actual_hz / 1000000.0f;
@@ -198,7 +223,7 @@ XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
                "    Actual XCLK: %.3fMHz\n",
                sysclk_hz,
                (unsigned long long) pll_source_hz,
-               xclk_mhz,
+               xclk_khz,
                (unsigned long long) divider,
                actual_xclk_mhz);
 

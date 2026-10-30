@@ -1,11 +1,19 @@
+# On this MCU every integer-to-pointer cast is a fixed register or SRAM
+# address: the AgRV SDK register macros (SYS->, FLASH, ...), the FPGA SRAM
+# window and the SRAM flash loader's mailbox. performance-no-int-to-ptr and
+# clang-analyzer-optin.core.FixedAddressDereference flag exactly those and
+# nothing else, so both are off. clangd shows them on every SYS-> line, since
+# it sees the SDK headers as ordinary includes.
 Checks: >
   -*,
   bugprone-*,
   clang-analyzer-*,
+  -clang-analyzer-optin.core.FixedAddressDereference,
   modernize-use-nullptr,
   modernize-use-override,
   modernize-use-equals-default,
   performance-*,
+  -performance-no-int-to-ptr,
   readability-identifier-naming
 
 WarningsAsErrors: ""

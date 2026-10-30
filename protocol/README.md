@@ -6,13 +6,21 @@
 [`v2/CONTROL_UDP.md`](v2/CONTROL_UDP.md) defines PC-to-C5 UDP control
 version 2: discovery, key pairing with persistent sessions, HMAC-authenticated
 control packets, ping/pong liveness and no CRC. Its vectors are in
-[`v2/control_golden_vectors.json`](v2/control_golden_vectors.json). AG32 UART
-control remains version 1. The C5 still implements v1 data and control and
-requires a separate migration before connecting to the new MCU.
+[`v2/control_golden_vectors.json`](v2/control_golden_vectors.json). The
+2026-10-25 amendment of v2 adds device and camera configuration
+([`v2/CONFIG_PARAMS.md`](v2/CONFIG_PARAMS.md)), device information and
+actions, firmware update, log and event forwarding, and optional AES-CTR
+encryption of data records. [`uart/CONTROL_UART.md`](uart/CONTROL_UART.md)
+defines C5-to-AG32 UART control version 2, with vectors in
+[`uart/uart_golden_vectors.json`](uart/uart_golden_vectors.json); version 1,
+in `docs/AG32_ESP32C5_TRANSPORT.md`, is what the bring-up firmware runs.
+`npm run test:protocol` checks every vector file. Neither the C5 nor the AG32
+firmware implements the v2 control protocols yet; see
+`docs/PRODUCTION_FIRMWARE_PLAN.md`.
 `src/include/transport/transport_types.hpp`,
 `src/include/transport/protocol/protocol_codec.hpp`, and
 `docs/AG32_ESP32C5_TRANSPORT.md` remain authoritative for current AG32 data
-records and UART framing. The C++ headers expose the native firmware API;
+records. The C++ headers expose the native firmware API;
 the byte-level contract remains shared through the golden vectors. The MCU C++
 protocol test consumes the independent `v2/golden_vectors.json` header vector.
 

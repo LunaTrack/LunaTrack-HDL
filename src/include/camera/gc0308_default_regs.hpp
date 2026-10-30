@@ -2,9 +2,9 @@
 
 #include <cstddef>
 
-#include "hw_test/gc0308_types.hpp"
+#include "camera/gc0308_types.hpp"
 
-namespace ft::hw_test {
+namespace ft::camera {
 
 // GC0308 default register table from espressif/esp32-camera
 // (sensors/private_include/gc0308_settings.h, gc0308_sensor_default_regs),
@@ -51,4 +51,4 @@ inline constexpr RegValue GC0308_DEFAULT_REGS[] = {
 
 inline constexpr std::size_t GC0308_DEFAULT_REG_COUNT = sizeof(GC0308_DEFAULT_REGS) / sizeof(GC0308_DEFAULT_REGS[0]);
 
-} // namespace ft::hw_test
+} // namespace ft::camera

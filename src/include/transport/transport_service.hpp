@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 
+#include "transport/control_handler.hpp"
 #include "transport/internal/control_channel.hpp"
 #include "transport/internal/transport_backend.hpp"
 #include "transport/transport_types.hpp"
@@ -28,12 +29,36 @@ public:
     // Latest status snapshot, refreshed on every poll().
     const TransportStatus& status() const;
 
+    // Binds the application's control handler (HELLO identity, CONFIGURE_CAPTURE,
+    // SET_LOG_LEVEL, unsolicited frames). Call after initialize().
+    void set_control_handler(ControlHandler& handler) {
+        this->control_channel.set_handler(&handler);
+    }
+
+    // Sends one unsolicited frame (a LOG line) and waits until it is out. Only
+    // for the start-up, before poll() runs; poll() sends everything after that.
+    bool send_unsolicited_now(ControlType type, const std::uint8_t* payload, std::uint16_t payload_bytes) {
+        return this->control_channel.send_now(type, payload, payload_bytes);
+    }
+
     // Lifecycle requests from the control channel. Each returns true when the
     // request is accepted or already satisfied, and false when it is refused in
     // the current state.
     bool request_start();
     bool request_stop();
     bool request_restart();
+
+    // Leaves the cameras in mask (bit n is camera n) out of capture for good:
+    // the FPGA neither gates them nor waits for them. For cameras that failed;
+    // only a reset brings them back. With every camera out, START is refused.
+    void exclude_cameras(std::uint8_t mask);
+    // Cameras the service left out itself since the last call: they started no
+    // frame when capture started while the others did.
+    std::uint8_t take_silent_cameras() {
+        const std::uint8_t silent = this->silent_cameras;
+        this->silent_cameras = 0U;
+        return silent;
+    }
 
     // Interrupt entry point for GPIO4 chunk toggles. Called only from GPIO4_isr.
     void on_chunk_interrupt();
@@ -60,7 +85,10 @@ private:
     void start_capture();
     void poll_lifecycle();
     void lower_capture_ctrl();
-    void enter_fault();
+    // Enters FAULT and records why, unless the epoch already has a fault cause.
+    void enter_fault(CaptureFault cause);
+    // Latches a fault for the next poll; called from the ISR and from poll().
+    void latch_fault(CaptureFault cause);
 
     // Record sender. Sends one record at a time, cycling through the camera
     // streams. A stage that fails or times out ends the record through fail_stage().
@@ -86,8 +114,8 @@ private:
     bool poll_wrdone_stage(std::uint32_t now);
     void release_active_chunk();
     void finish_record();
-    void fail_record();
-    void fail_stage(bool cancelled);
+    void fail_record(CaptureFault cause);
+    void fail_stage(bool cancelled, CaptureFault cause);
 
     // Stream and chunk accounting. Chunks are counted by the ISR as they complete
     // and released by the sender after each record is finished or abandoned.
@@ -120,6 +148,10 @@ private:
     bool restart_after_stop = false;
     bool start_ack_pending = false;
 
+    // Cameras out of capture, and those left out at a start, not yet reported.
+    std::uint8_t camera_mask = 0U;
+    std::uint8_t silent_cameras = 0U;
+
     // Record sender state, used only by the main loop.
     ChunkDescriptor                                  active_chunk {};
     std::array<std::uint8_t, TRANSPORT_HEADER_BYTES> active_header {};
@@ -142,13 +174,14 @@ private:
     //
     // The ISR (on_chunk_interrupt() and accept_chunk()) reads lifecycle,
     // stop_requested, and fault_pending. It writes chunk_toggle_levels,
-    // stream_cursors, fault_pending, stop_requested, source_overruns, and
-    // queue_overruns.
+    // stream_cursors, fault_pending, pending_fault, stop_requested,
+    // source_overruns, and queue_overruns.
     volatile StreamCursor  stream_cursors[TRANSPORT_STREAM_COUNT] {};
     std::uint8_t           chunk_toggle_levels = 0U;
     volatile CaptureState  lifecycle = CaptureState::STOPPED;
     volatile bool          stop_requested = false;
     volatile bool          fault_pending = false;
+    volatile CaptureFault  pending_fault = CaptureFault::NONE; // cause of the latched fault_pending
     volatile std::uint32_t source_overruns = 0U;
     volatile std::uint32_t queue_overruns = 0U;
 

@@ -3,6 +3,7 @@
 !.vscode/extensions.json
 !.vscode/settings.json
 .autoenv.zsh
+.envrc
 
 # Test datas for compression
 testdata/tdata_*.avi
@@ -80,3 +81,6 @@ eda/**/*-backups/
 eda/**/gbr/
 eda/**/__pycache__/
 eda/**/.git/
+
+# AG32 release images for the C5 build (scripts/ag32_release.sh)
+/build/

@@ -1,0 +1,10 @@
+# Environment variables
+export AGM_TOOL_PATH=# path to .platformio/packages/tool-agrv_logic/bin/af_cmd.bat
+export YOSYS_PATH=# path to .platformio/packages/tool-agrv_logic/map/bin/yosys.exe
+export PYTHON_BIN=# path to python.exe
+export SV2V_BIN=# path to sv2v.exe
+export UCRT64_BIN=# path to ucrt64/bin
+export MSYS2_BASH=# path to usr/bin/bash.exe
+export PLATFORMIO_CORE_DIR= # path to .platformio
+export PLATFORMIO_PIO=# path to .platformio/penv/Scripts/pio.exe
+export AGRV_RV32_MODEL=# path to .platformio/packages/tool-agrv_logic/etc/arch/rodinia/alta_rv32_top.v

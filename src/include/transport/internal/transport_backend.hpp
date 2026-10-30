@@ -33,6 +33,9 @@ public:
     virtual bool c5_ready() const = 0;
     // Drive CAPTURE_CTRL (GPIO9 bit 1) to the FPGA: true requests capture, false requests stop.
     virtual void set_capture_ctrl(bool enabled) = 0;
+    // Drive the camera mask (GPIO9 bits 3 to 5): bit n set leaves camera n out
+    // of capture, so the FPGA neither gates it nor waits for it.
+    virtual void set_camera_mask(std::uint8_t mask) = 0;
     // Clear the pending GPIO4 interrupt for the chunk-toggle bits in mask.
     virtual void clear_gpio4_interrupt(std::uint8_t mask) = 0;
 
