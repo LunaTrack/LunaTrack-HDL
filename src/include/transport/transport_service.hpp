@@ -52,8 +52,8 @@ public:
     // the FPGA neither gates them nor waits for them. For cameras that failed;
     // only a reset brings them back. With every camera out, START is refused.
     void exclude_cameras(std::uint8_t mask);
-    // Cameras the service left out itself since the last call: they started no
-    // frame when capture started while the others did.
+    // Cameras the service left out itself since the last call: they completed
+    // no chunk within START_TIMEOUT_US of a start while the others did.
     std::uint8_t take_silent_cameras() {
         const std::uint8_t silent = this->silent_cameras;
         this->silent_cameras = 0U;
@@ -84,6 +84,9 @@ private:
     void reset_streams_for_new_epoch();
     void start_capture();
     void poll_lifecycle();
+    // Masks and records the cameras that completed no chunk while another did.
+    // Returns whether any was left out.
+    bool leave_out_silent_cameras();
     void lower_capture_ctrl();
     // Enters FAULT and records why, unless the epoch already has a fault cause.
     void enter_fault(CaptureFault cause);
@@ -147,6 +150,7 @@ private:
     bool capture_ctrl_lowered = false;
     bool restart_after_stop = false;
     bool start_ack_pending = false;
+    bool chunk_check_pending = false; // the RUNNING check for cameras without chunks
 
     // Cameras out of capture, and those left out at a start, not yet reported.
     std::uint8_t camera_mask = 0U;

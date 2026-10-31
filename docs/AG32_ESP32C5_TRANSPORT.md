@@ -159,9 +159,10 @@ The camera mask leaves cameras out of capture: a masked camera gets no capture
 gate, the start acknowledgment does not wait for it and the stop does not wait
 for it to go idle. The lifecycle controller registers the mask once on SYSCLK
 and takes changes at any time, also while STARTING or running. The MCU masks a
-camera that failed its bring-up, and at a start one that delivered no chunk in
-500 ms while others did (camera fault `NO_FRAMES`, CONTROL_UART.md); the mask
-holds until the AG32 resets.
+camera that failed its bring-up, and one that completed no chunk within 500 ms
+of a start while others did (camera fault `NO_FRAMES`, CONTROL_UART.md); the
+mask holds until the AG32 resets. The check runs whether or not the start was
+acknowledged, because a camera can arm on a VSYNC and still deliver no data.
 A STOP or fault during arming is queued until the HIGH request is acknowledged;
 the MCU then issues LOW. It never overlaps capture requests.
 The production FPGA exposes no capture AHB slave registers.

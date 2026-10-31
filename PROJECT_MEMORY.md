@@ -44,8 +44,10 @@ NEAR=3, K=1, FRAME_SIZE=224), `WORKSPACE.md`, `docs/SHARED_IMAGE_CODEC.md`,
   previous bitstream (IR LED PWM pins, batch `timing_batch_ir_pwm`, 173.853 MHz)
   stays in its batch directory. Recheck the source record before flashing after
   any later RTL or pin change.
-- The AG32 masks a camera that failed its bring-up, and at a START one that
-  delivered no chunk in 500 ms while others did (camera fault `NO_FRAMES`);
+- The AG32 masks a camera that failed its bring-up, and one that completed no
+  chunk within 500 ms of a START while others did (camera fault `NO_FRAMES`),
+  whether or not it armed: a camera can give a VSYNC and no data, and the FPGA
+  then acknowledges the START with it (bench, 2026-10-31);
   an unacknowledged START or STOP faults the epoch (`START_TIMEOUT`,
   `STOP_TIMEOUT`) instead of halting. Camera 1 of the bench board answers on
   SCCB but outputs no frames. The C5 treats only a device with no ready
