@@ -388,16 +388,16 @@ and the panic information the panic handler kept.
 
 | Value | Action | Arguments | Behaviour |
 | ---: | --- | --- | --- |
-| 1 | `REBOOT` | none | `ACK`; after 200 ms the C5 sends `EVENT` `CONNECTION_ENDING` `RESTART` and restarts. |
+| 1 | `REBOOT` | none | `ACK`, then `EVENT` `CONNECTION_ENDING` `RESTART`; the C5 restarts after 200 ms. |
 | 2 | `REBOOT_AG32` | none | Stops capture, resets the AG32 through nRST and re-sends the saved capture profile. Answers `ACK` once accepted, since the AG32 bring-up outlasts the retransmissions ([Reliability](#reliability)); `EVENT` `AG32_REBOOTED` follows once `HELLO` succeeded, and an AG32 that stays silent is retried and recorded like at boot (fault 3). On an encrypted connection the C5 then ends the connection with `CONNECTION_ENDING` `REKEY`, since the new AG32 boot repeats its epochs under the data key ([Data encryption](#data-encryption)); the PC reconnects and gets `AG32_REBOOTED` on the new one. |
-| 3 | `ENTER_SETUP` | none | `ACK`, then `CONNECTION_ENDING` `RESTART` and a restart into setup mode. |
-| 4 | `FACTORY_RESET` | `confirm` u32 = `0x4D524643` | `ACK`, then erases Wi-Fi credentials, sessions and all settings (the device key stays), sends `CONNECTION_ENDING` `RESTART` and restarts into setup mode. A wrong `confirm` gets `DENIED`. |
+| 3 | `ENTER_SETUP` | none | `ACK`, then `CONNECTION_ENDING` `RESTART`; the C5 restarts into setup mode. |
+| 4 | `FACTORY_RESET` | `confirm` u32 = `0x4D524643` | `ACK`, then `CONNECTION_ENDING` `RESTART`; the C5 then erases Wi-Fi credentials, sessions and all settings (the device key stays) and restarts into setup mode. A wrong `confirm` gets `DENIED`. |
 | 5 | `LIST_SESSIONS` | none | `ACK` with the session list below. |
 | 6 | `REVOKE_SESSION` | `session_id` 8 bytes | Removes that session, or every session except the current one when `session_id` is zero. Revoking the current session gets `INVALID_PARAM`. |
 | 7 | `LOG_DELIVERED` | `area` u8, `generation` u32 | Marks that area generation as received by the PC, so the C5 stops pushing it on connection. A generation other than the area's current one gets `INVALID_PARAM`. |
 | 8 | `RECORD_NEXT_BOOT` | `arm` u8: 1 arm, 0 disarm | Arming saves the one-shot flag, discards any stored recording and starts erasing the recording area in the background; `DEVICE_INFO` log flags show the progress. Needs capture `STOPPED` (`INVALID_STATE`) and no update running (`UPDATE_ACTIVE`). Disarming keeps the erased area. |
 | 9 | `CLEAR_LOGS` | `confirm` u32 = `0x4D524643` | Erases the fault history, the recording, the previous boot log and the delivered marks; `boot_number` keeps counting. Same state requirements as `RECORD_NEXT_BOOT`. A wrong `confirm` gets `DENIED`. |
-| 10 | `TEST_FAULT` | `kind` u8: 0 panic, 1 watchdog | For testing the fault history: `ACK`; after 200 ms the C5 sends `CONNECTION_ENDING` `RESTART` and crashes on purpose, with an illegal instruction (kind 0) or by blocking interrupts until the interrupt watchdog resets it (kind 1). The next boot records fault 8 or 9. Needs the device setting `DEBUG_ENABLE` (`DENIED` otherwise); another kind gets `INVALID_PARAM`. |
+| 10 | `TEST_FAULT` | `kind` u8: 0 panic, 1 watchdog | For testing the fault history: `ACK`, then `CONNECTION_ENDING` `RESTART`; after 200 ms the C5 crashes on purpose, with an illegal instruction (kind 0) or by blocking interrupts until the interrupt watchdog resets it (kind 1). The next boot records fault 8 or 9. Needs the device setting `DEBUG_ENABLE` (`DENIED` otherwise); another kind gets `INVALID_PARAM`. |
 
 `0x4D524643` is the ASCII bytes `CFRM` read as a little-endian u32. The C5
 answers `ACK` before an action that restarts it, so the PC sees the result; a
@@ -775,8 +775,10 @@ one key.
 - The C5 also ends the connection after 5 s without a verified session packet,
   when another handshake succeeds, in the encryption cases above, and when it
   restarts. A restarting action keeps the connection, and its response cache,
-  until the restart itself, so no other PC can connect in between and a
-  retransmitted request still gets its cached `ACK`.
+  until the restart itself, so a retransmitted request still gets its cached
+  `ACK`. From that `ACK` until the restart the C5 drops every `HANDSHAKE`, so
+  no PC connects in between, broadcasts no `DISCOVERY`, and does not end the
+  connection for idleness, since the PC was told and may stop pinging.
 - When a connection ends, the C5 stops forwarding data, sends
   `STOP_CAPTURE` to the AG32 if capture is not stopped, discards the
   connection and data keys and the response cache, and resumes broadcasting
@@ -784,7 +786,8 @@ one key.
   response.
 - Except after `DISCONNECT`, whose `ACK` already tells the PC, the C5 sends
   `EVENT` `CONNECTION_ENDING` to the ended PC just before it ends the
-  connection or restarts, signed with that connection's key. It is best
+  connection, or right after the `ACK` of a restarting action, signed with
+  that connection's key. It is best
   effort like every `EVENT`; a PC that misses it notices the end by its
   missing `PONG`s.
 
