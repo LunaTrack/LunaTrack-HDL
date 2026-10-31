@@ -234,23 +234,41 @@ module DPCM_QUANT(
             ERR_QUANT_ROM_CONFIGURATION err();
     endgenerate
 
-    // All division/multiplication is constant-folded into one M9K. The
-    // unused -256 input also gets a deterministic, representable entry.
+    // All bin arithmetic is constant-folded into one M9K. The unused -256
+    // input also gets a deterministic, representable entry.
     function automatic logic [9215:0] make_quant_init();
         logic [9215:0] result;
-        integer residual_value, quantized, correction;
+        integer residual_value, magnitude, quantized, correction;
         for (integer address = 0; address < 512; address = address + 1) begin
             residual_value = address < 256 ? address : address - 512;
-            quantized = residual_value < 0 ?
-                -((-residual_value + consts::NEAR) / consts::NEAR_DENOM) :
-                  (residual_value + consts::NEAR) / consts::NEAR_DENOM;
-            correction = residual_value - quantized * consts::NEAR_DENOM;
+            magnitude = consts::quant_magnitude(residual_value < 0 ? -residual_value : residual_value);
+            quantized = residual_value < 0 ? -magnitude : magnitude;
+            correction = residual_value - (residual_value < 0 ?
+                -consts::quant_offset(magnitude) : consts::quant_offset(magnitude));
             result[address*18 +: 18] =
                 {squant'(quantized), (correction_mask_t'(1) << (correction + consts::NEAR))};
         end
         return result;
     endfunction
     localparam logic [9215:0] QUANT_INIT = make_quant_init();
+
+    // The candidates cover corrections -NEAR..NEAR only; an entry outside
+    // that range would have an all-zero mask and reconstruct to 0.
+    function automatic boolean quant_corrections_in_range();
+        integer magnitude;
+        for (integer residual_magnitude = 0; residual_magnitude <= 256; residual_magnitude = residual_magnitude + 1) begin
+            magnitude = consts::quant_magnitude(residual_magnitude);
+            if (magnitude > consts::QUANT_MAX ||
+                residual_magnitude - consts::quant_offset(magnitude) > consts::NEAR ||
+                consts::quant_offset(magnitude) - residual_magnitude > consts::NEAR)
+                return 0;
+        end
+        return 1;
+    endfunction
+    generate
+        if (!quant_corrections_in_range())
+            ERR_QUANT_CORRECTION_RANGE err_correction();
+    endgenerate
 
     u9 residual;
     u8 x_chain[2];
@@ -299,7 +317,8 @@ module DPCM_QUANT(
     assign valid_out = valid_chain[3];
 
     // 1: subtraction/address, 2: synchronous ROM, 3: ROM output FF and
-    // clamped candidates, 4: one-hot selection/result FF. P + D*q = X - c.
+    // clamped candidates, 4: one-hot selection/result FF.
+    // P + sign(q)*offset(|q|) = X - c.
     always_ff @(posedge clk) begin
         residual <= {1'b0, x} - {1'b0, x_hat};
         x_chain[0] <= x;

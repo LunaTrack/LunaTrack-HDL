@@ -31,9 +31,10 @@ channel 1) reads the chunks out.
 The active three-camera codec and AHB writer run entirely on SYSCLK at
 160 MHz. Camera PCLK inputs remain asynchronous and constrained to 14 MHz;
 BUSCLK is intentionally absent. The pipeline is LIFECYCLE, per-camera DVP
-capture, a shared DPCM (MED predictor and NEAR quantizer), RICE3_PIPELINE,
+capture, a shared DPCM (MED predictor and non-uniform quantizer), RICE3_PIPELINE,
 BITPACKER3_PIPELINE, PACKER16_32 and AHB_PIPELINE. Codec constants live in
-`logic/rtl/common.sv` (currently NEAR=3, K=1, FRAME_SIZE=224).
+`logic/rtl/common.sv` (currently the nu3357 quantizer with NEAR=3, K=0,
+FRAME_SIZE=224).
 
 Three M9K blocks are used: the inferred DPCM line buffer, the NEAR
 quantization ROM and the AHB 256x36 FIFO. The bitpacker is a shift pipeline

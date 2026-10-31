@@ -76,6 +76,15 @@ int main(int argc,char** argv) {
         }
         m.raw_mode=0; reset();
         const int minimum=-(1<<(m.sq_size-1)),maximum=(1<<(m.sq_size-1))-1;
+        if(m.rice_k==0) {
+            // K=0: zigzag 0 is the one-bit codeword "1"; zigzag 9 is the smallest escape.
+            const auto zero=codec::rice(0,m.sq_size,0,0,true,m.word_bits);
+            const auto escape=codec::rice(-5,m.sq_size,0,0,true,m.word_bits);
+            const auto longest=codec::rice(4,m.sq_size,0,0,true,m.word_bits);
+            sim::require(zero.data==1 && zero.length==1,"K=0 reference: zigzag 0 must be \"1\"");
+            sim::require(longest.data==1 && longest.length==9,"K=0 reference: zigzag 8 must be 8 zeros and a one");
+            sim::require(escape.data==9 && escape.length==m.word_bits,"K=0 reference: zigzag 9 must escape");
+        }
         for(unsigned epoch=0;epoch<m.channels+1;++epoch) {
             for(int q=minimum;q<=maximum;++q)
                 for(unsigned c=0;c<m.channels;++c) {

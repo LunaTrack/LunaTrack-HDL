@@ -26,12 +26,31 @@ typedef logic boolean; // simple. theres `bool` but thats different from logic
 package consts;
     localparam int FRAME_SIZE = 224; // not actual frame size in bytes. but pixels in row. the camera must be configured to output FRAME_SIZE x FRAME_SIZE pixels per frame
 
-    localparam int NEAR = 3; // maximum absolute reconstruction error
-    localparam int NEAR_DENOM = 2 * NEAR + 1;
-    localparam int SQ_SIZE = $clog2((255 + NEAR) / NEAR_DENOM + 1) + 1;
+    localparam int NEAR = 3; // maximum absolute reconstruction error, not a quantizer step
+    localparam int QUANT_MAX = 38; // largest |q|, for |X - P| = 255
+    localparam int SQ_SIZE = $clog2(QUANT_MAX + 1) + 1;
     localparam int DPCM_QUANT_LATENCY = 4; // subtract, ROM, candidates/output FF, select
 
-    localparam int K = 1; // RICE param K
+    localparam int K = 0; // RICE param K
+
+    // Non-uniform quantizer bins (docs/SHARED_IMAGE_CODEC.md): |X - P| of
+    // 0-1, 2-4 and 5-9 map to |q| 0, 1 and 2, then every 7 values to the next
+    // |q|. The fine bins near zero keep smooth gradients from banding.
+    function automatic int quant_magnitude(input int residual_magnitude);
+        if (residual_magnitude <= 1) return 0;
+        if (residual_magnitude <= 4) return 1;
+        if (residual_magnitude <= 9) return 2;
+        return (residual_magnitude + 11) / 7;
+    endfunction
+
+    // Reconstruction offset of |q|: the bin centre, at most NEAR from any
+    // residual in the bin.
+    function automatic int quant_offset(input int magnitude);
+        if (magnitude == 0) return 0;
+        if (magnitude == 1) return 3;
+        if (magnitude == 2) return 7;
+        return 7 * magnitude - 8;
+    endfunction
 
 endpackage
 

@@ -117,7 +117,7 @@ int main(int argc,char** argv) {
                                 : uint8_t(photos[c][index] ^ (epoch==0 ? (1U<<m.pixel_bits)-1 : 0));
                             int b=line[x];
                             int prediction=codec::med(a,b,previous_b,x==0,y==0);
-                            auto value=codec::quantize(image[index],prediction,m.near_value);
+                            auto value=codec::quantize(image[index],prediction);
                             line[x]=a=value.reconstructed; previous_b=b;
                             bool end=index+1==image.size();
                             residuals[c].push_back({value.q,end});

@@ -292,6 +292,17 @@ each needs its own milestone or decision.
    changes the shared codec in `docs/SHARED_IMAGE_CODEC.md`, the RTL, the
    C++ reference model and the PC `codec` crate together. Measure the
    bandwidth cost on the bench before choosing.
+
+   Chosen on 2026-10-31 (branch `feature/less-banding-quant` in the hdl and
+   PC repositories): the non-uniform `nu3357` quantizer with Rice K=0. Residual
+   magnitudes 0-1, 2-4 and 5-9 get their own bins (errors at most 1, 1 and 2),
+   then the 7-wide step resumes, so the maximum error stays 3 and the RTL keeps
+   its seven candidates and four stages. On the sweep videos (seed 1) it
+   needs 1.924 bpp, against 2.184 bpp for the old uniform quantizer with K=1.
+   The specification is in `docs/SHARED_IMAGE_CODEC.md`; the golden vectors
+   are `testdata/codec_golden_vectors.json`. Accepted on the bench on
+   2026-10-31: banding is almost invisible and capture runs normally. A deband
+   filter on the PC stays an optional later change.
 4. **The PC restarts the epoch every second while one camera sends nothing.**
    The PC stall detector treated the silent DVP1 stream (its camera module is
    dead) as a stall and sent `RESTART_CAPTURE`. Done on 2026-10-30, after the

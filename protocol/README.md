@@ -26,7 +26,7 @@ protocol test consumes the independent `v2/golden_vectors.json` header vector.
 
 The redesigned FPGA produces continuous MSB-first MED/Rice streams with
 in-band frame delimiters, paired into 32-bit SRAM writes. Its codec parameters
-come from `logic/rtl/common.sv` (currently `NEAR=3`, `K=1`, `FRAME_SIZE=224`).
+come from `logic/rtl/common.sv` (currently the nu3357 quantizer with `NEAR=3`, `K=0`, `FRAME_SIZE=224`).
 See the [current transport contract](../docs/AG32_ESP32C5_TRANSPORT.md) for
 halfword byte order, capture handshake, and v2 record layout.
 `docs/SHARED_IMAGE_CODEC.md` describes the codec and stream format. The AG32

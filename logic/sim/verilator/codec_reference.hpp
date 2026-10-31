@@ -20,12 +20,31 @@ struct Quantized {
     int reconstructed;
 };
 
-// Decoder arithmetic is independent of the encoder's correction-mask ROM.
-inline Quantized quantize(int x, int predictor, int near_value) {
+// Non-uniform bins (docs/SHARED_IMAGE_CODEC.md): |X - P| of 0-1, 2-4 and 5-9
+// map to |q| 0, 1 and 2, then every 7 values to the next |q|.
+inline int quant_magnitude(int residual_magnitude) {
+    if (residual_magnitude <= 1) return 0;
+    if (residual_magnitude <= 4) return 1;
+    if (residual_magnitude <= 9) return 2;
+    return (residual_magnitude + 11) / 7;
+}
+
+inline int quant_offset(int magnitude) {
+    static constexpr int FINE_OFFSETS[] = {0, 3, 7};
+    return magnitude < 3 ? FINE_OFFSETS[magnitude] : 7 * magnitude - 8;
+}
+
+// Decoder arithmetic, independent of the encoder's correction-mask ROM.
+inline int reconstruct(int predictor, int q) {
+    const int offset = quant_offset(std::abs(q));
+    return std::clamp(predictor + (q < 0 ? -offset : offset), 0, 255);
+}
+
+inline Quantized quantize(int x, int predictor) {
     const int residual = x - predictor;
-    const int magnitude = (std::abs(residual) + near_value) / (2 * near_value + 1);
+    const int magnitude = quant_magnitude(std::abs(residual));
     const int q = residual < 0 ? -magnitude : magnitude;
-    return {q, std::clamp(predictor + q * (2 * near_value + 1), 0, 255)};
+    return {q, reconstruct(predictor, q)};
 }
 
 struct Codeword {

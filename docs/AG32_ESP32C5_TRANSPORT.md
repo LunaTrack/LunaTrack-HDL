@@ -124,9 +124,10 @@ The source path is DVP -> shared DPCM/MED/NEAR -> Rice -> bitpacker ->
 runs on SYSCLK. DPCM is unchanged by the downstream redesign.
 
 `logic/rtl/common.sv` defines the codec configuration. The current values are
-`FRAME_SIZE=224`, `NEAR=3`, and `K=1`; readers must use the configuration of the
-selected image rather than assume these values are permanent. `SQ_SIZE` is
-derived from `NEAR`. Cameras must provide `FRAME_SIZE` x `FRAME_SIZE` pixels.
+`FRAME_SIZE=224`, the non-uniform quantizer with maximum error `NEAR=3`, and
+`K=0`; readers must use the configuration of the selected image rather than
+assume these values are permanent. `SQ_SIZE` is derived from the largest
+quantized residual. Cameras must provide `FRAME_SIZE` x `FRAME_SIZE` pixels.
 
 Rice emits the last residual followed by an in-band delimiter consisting of
 two 16-bit codewords, `16'h0000` and `16'h0001`, in that order. The bitpacker
@@ -159,9 +160,10 @@ The camera mask leaves cameras out of capture: a masked camera gets no capture
 gate, the start acknowledgment does not wait for it and the stop does not wait
 for it to go idle. The lifecycle controller registers the mask once on SYSCLK
 and takes changes at any time, also while STARTING or running. The MCU masks a
-camera that failed its bring-up, and at a start one that delivered no chunk in
-500 ms while others did (camera fault `NO_FRAMES`, CONTROL_UART.md); the mask
-holds until the AG32 resets.
+camera that failed its bring-up, and one that completed no chunk within 500 ms
+of a start while others did (camera fault `NO_FRAMES`, CONTROL_UART.md); the
+mask holds until the AG32 resets. The check runs whether or not the start was
+acknowledged, because a camera can arm on a VSYNC and still deliver no data.
 A STOP or fault during arming is queued until the HIGH request is acknowledged;
 the MCU then issues LOW. It never overlaps capture requests.
 The production FPGA exposes no capture AHB slave registers.

@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const {
+  QUANTIZERS,
   quantize,
+  reconstruct,
   signedBits,
   riceCode,
   encodeFrame,
@@ -10,7 +12,9 @@ const {
   selectFrames,
   parseCli,
   summarize,
+  main,
 } = require('./quantization_sweep.js');
+const { build: buildGoldenVectors } = require('./codec_golden_vectors.js');
 const path = require('node:path');
 
 const width = 224;
@@ -247,9 +251,80 @@ function checkCli() {
   assert.throws(() => parseCli(['--mode', 'normal', '--k', '2', '--max-bits', '16', '--near', '2', '--shot-noise', '0.0000001']));
   assert.throws(() => parseCli(['--mode', 'normal', '--k', '2', '--max-bits', '16', '--near', '2', '--read-noise', '-1']));
   assert.deepEqual(parseCli(['--help']), { help: true });
+
+  assert.equal(normal.quantizer, 'uniform');
+  const nonUniform = parseCli(['--mode', 'normal', '--k', '0', '--max-bits', '16', '--near', '3', '--quantizer', 'nu3357']);
+  assert.equal(nonUniform.quantizer, 'nu3357');
+  assert.throws(() => parseCli(['--mode', 'normal', '--k', '0', '--max-bits', '16', '--near', '2', '--quantizer', 'nu3357']));
+  assert.throws(() => parseCli(['--mode', 'normal', '--k', '0', '--max-bits', '16', '--near', '3', '--quantizer', 'log']));
+}
+
+function checkNonUniform() {
+  const bins = [[0, 0, 1, 0], [1, 2, 4, 3], [2, 5, 9, 7]];
+  for (let q = 3; q <= 38; q++) bins.push([q, 7 * q - 11, Math.min(255, 7 * q - 5), 7 * q - 8]);
+  for (const [q, low, high, offset] of bins) {
+    assert.equal(QUANTIZERS.nu3357.offset(q), offset, `offset(${q})`);
+    for (let m = low; m <= high; m++) assert.equal(QUANTIZERS.nu3357.magnitude(m), q, `magnitude(${m})`);
+  }
+  assert.equal(bins.at(-1)[2], 255);
+
+  // Every bin keeps |X - recon| <= 3, and the fine bins keep the tighter bound.
+  for (let x = 0; x < 256; x++) {
+    for (let predictor = 0; predictor < 256; predictor++) {
+      const { q, reconstructed } = quantize(x, predictor, 3, 'nu3357');
+      const error = Math.abs(reconstructed - x);
+      assert.ok(error <= (Math.abs(q) <= 1 ? 1 : Math.abs(q) === 2 ? 2 : 3), `error at X=${x} P=${predictor}`);
+      assert.equal(Math.sign(q), Math.abs(x - predictor) <= 1 ? 0 : Math.sign(x - predictor));
+      assert.equal(reconstruct(predictor, q, 3, 'nu3357'), reconstructed);
+    }
+  }
+  assert.deepEqual(quantize(0, 2, 3, 'nu3357'), { q: -1, reconstructed: 0 });
+  assert.deepEqual(quantize(255, 253, 3, 'nu3357'), { q: 1, reconstructed: 255 });
+  assert.equal(signedBits(3, 'nu3357'), 7);
+  assert.equal(signedBits(3), 7);
+  assert.doesNotThrow(() => encodeFrame(new Uint8Array(pixelCount), { near: 3, k: 0, maxBits: 16, quantizer: 'nu3357' }));
+  assert.throws(() => encodeFrame(new Uint8Array(pixelCount), { near: 2, k: 0, maxBits: 16, quantizer: 'nu3357' }));
+
+  // K=0: zigzag z below 9 is z zeros and a one; 9 and up is the 16-bit escape.
+  assert.deepEqual(riceCode(0, 0, 16, 7), { data: 1, length: 1, escape: false });
+  assert.deepEqual(riceCode(4, 0, 16, 7), { data: 1, length: 9, escape: false });
+  assert.deepEqual(riceCode(-5, 0, 16, 7), { data: 9, length: 16, escape: true });
+  assert.deepEqual(riceCode(38, 0, 16, 7), { data: 76, length: 16, escape: true });
+}
+
+// The recorded bin table and bitstream digests must match the model.
+function checkGoldenVectors() {
+  const vectors = require('./codec_golden_vectors.json');
+  assert.deepEqual(vectors, buildGoldenVectors());
+  assert.equal(vectors.stream.bits, vectors.frames.reduce((sum, f) => sum + f.totalBits + 32, 0));
+}
+
+// The plan's reference rate: 1.924 bpp on the three local videos with seed 1.
+// The videos are not in Git, so this check is skipped without them.
+function checkDatasetRate() {
+  const videos = require('node:fs').readdirSync(__dirname).filter(name => /^tdata_eye.*\.avi$/i.test(name));
+  if (videos.length !== 3 || require('node:child_process').spawnSync('ffprobe', ['-version']).status !== 0) {
+    console.log('SKIP dataset rate check: needs testdata/tdata_eye*.avi and FFmpeg');
+    return;
+  }
+  const outputDir = require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'nu3357-'));
+  const log = console.table;
+  console.table = () => {};
+  try {
+    const report = main(['--mode', 'sweep-k', '--k-range', '0:0', '--max-bits', '16', '--near', '3',
+      '--quantizer', 'nu3357', '--seed', '1', '--output-dir', outputDir]);
+    assert.equal(report.rows[0].averageBpp.toFixed(3), '1.924');
+    assert.equal(report.rows[0].maxAbsoluteError, 3);
+  } finally {
+    console.table = log;
+    require('node:fs').rmSync(outputDir, { recursive: true, force: true });
+  }
 }
 
 checkQuantizer();
+checkNonUniform();
+checkGoldenVectors();
+checkDatasetRate();
 checkRice();
 checkFrame();
 checkRandomAndNoise();
