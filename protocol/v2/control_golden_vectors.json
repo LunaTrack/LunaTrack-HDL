@@ -1,6 +1,6 @@
 {
   "control_version": 2,
-  "description": "Byte-exact vectors for protocol/v2/CONTROL_UDP.md. Connection 1 pairs in key mode; connection 2 reconnects in session mode.",
+  "description": "Byte-exact vectors for protocol/v2/CONTROL_UDP.md. Connection 1 pairs in key mode and ends with DISCONNECT; connection 2 reconnects in session mode and is taken over by other-pc.",
   "inputs": {
     "key_utf8": "FV2TESTKEYABCDEFGHJKMNPQRS",
     "device_id_hex": "0102030405060708",
@@ -9,11 +9,14 @@
     "pc_nonce_1_hex": "101112131415161718191a1b1c1d1e1f",
     "c5_nonce_2_hex": "202122232425262728292a2b2c2d2e2f",
     "pc_nonce_2_hex": "303132333435363738393a3b3c3d3e3f",
+    "c5_nonce_3_hex": "404142434445464748494a4b4c4d4e4f",
+    "pc_nonce_3_hex": "505152535455565758595a5b5c5d5e5f",
     "conn_id_1": 287454020,
     "conn_id_2": 1432778632,
     "data_port": 47532,
     "c5_name": "facial-c5",
-    "pc_name": "test-pc"
+    "pc_name": "test-pc",
+    "other_pc_name": "other-pc"
   },
   "derived": {
     "session_key_hex": "3a757bf9bfcfc67d03a6a3081126f330bbc2664d9ae87b0500bef86bc42676b3",
@@ -143,6 +146,16 @@
       "hex": "43c502090001080000000a004433221107010c000000a9858e990eb207eacf89eaa8d0344cb5"
     },
     {
+      "name": "disconnect_1",
+      "description": "DISCONNECT txid 9 on connection 1",
+      "hex": "43c5020d000109000000040044332211bc75e11275752962d1da14fa2b5adc8b"
+    },
+    {
+      "name": "ack_disconnect_1",
+      "description": "ACK txid 9 for DISCONNECT; the C5 then ends connection 1",
+      "hex": "43c502800101090000000500443322110d1b5a021a55d31b2ebae8021447636861"
+    },
+    {
       "name": "discovery_2",
       "description": "DISCOVERY txid 9, active 0, c5_nonce_2",
       "hex": "43c5022000010900000023000102030405060708202122232425262728292a2b2c2d2e2f000966616369616c2d6335"
@@ -161,6 +174,21 @@
       "name": "ping_2",
       "description": "PING txid 2 on connection 2",
       "hex": "43c5022200010200000004008877665547f6144f599268415079050609ec33d5"
+    },
+    {
+      "name": "handshake_reject_in_use",
+      "description": "rejected HANDSHAKE response to other-pc while connection 2 is active: reason IN_USE, reason_text is the holder pc_name test-pc, zero trailer",
+      "hex": "43c502210301010000001700000d0000000000000000000000000007746573742d706300000000000000000000000000000000"
+    },
+    {
+      "name": "handshake_takeover_request",
+      "description": "key-mode HANDSHAKE from other-pc with the TAKEOVER flag, txid 1, after a PROBE for c5_nonce_3 (the IN_USE reject consumed the earlier nonce) and a fresh pc_nonce_3; trailer keyed by the device key",
+      "hex": "43c502211001010000003b000102030405060708404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f0000000000000000acb9086f746865722d706373c7b7046e9f29567e9b798186118fb3"
+    },
+    {
+      "name": "event_connection_ending_2",
+      "description": "EVENT, C5 txid 1 on connection 2 (no LOG or LOG_DATA came first): CONNECTION_ENDING, reason TAKEN_OVER, by other-pc",
+      "hex": "43c502840001010000000f00887766550801086f746865722d706315b11dbbae72dd67202e0d151b500a54"
     }
   ],
   "encrypted_record": {

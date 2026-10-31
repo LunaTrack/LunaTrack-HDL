@@ -22,6 +22,13 @@ logs: `LOG_READ`, `LOG_DATA`, the `DEVICE_ACTION`s `LOG_DELIVERED`,
 and fault codes 8 to 10. The stores behind them are described in
 [`../../docs/DIAGNOSTIC_LOGS.md`](../../docs/DIAGNOSTIC_LOGS.md).
 
+A third amendment on 2026-10-31 added the connection lifecycle: the
+`DISCONNECT` request, the `TAKEOVER` handshake flag and reason 13 `IN_USE`,
+so that a held device refuses a second PC unless it forces a takeover, and
+`EVENT` `CONNECTION_ENDING`, which tells a PC why its connection ends. See
+[Handshake flow](#handshake-flow) and
+[Liveness and connection end](#liveness-and-connection-end).
+
 Camera data uses [`DATA_RECORD.md`](DATA_RECORD.md) records. They are
 plaintext unless the connection negotiated encryption (see
 [Data encryption](#data-encryption)), are never authenticated, and are
@@ -48,8 +55,9 @@ rebuilds and checks them.
 - **Secrets never go on the air.** The device key, the session key, the
   connection key and the data key are never transmitted. Session ids,
   connection ids, nonces and update tokens are public identifiers.
-- **One active PC.** A C5 serves one PC connection at a time. A valid
-  handshake from any PC ends the previous connection.
+- **One active PC.** A C5 serves one PC connection at a time. While it is
+  held, a handshake from another PC is refused with `IN_USE` unless that PC
+  sets `TAKEOVER`, which ends the previous connection.
 
 ## Ports and addressing
 
@@ -98,7 +106,8 @@ Flags:
 | 1 | `NACK` | Set together with `RESPONSE` on `NACK` and on a rejected `HANDSHAKE`. |
 | 2 | `MODE` | `HANDSHAKE` request only: 0 = key mode, 1 = session mode. |
 | 3 | `ENCRYPT_DATA` | `HANDSHAKE` request only: the PC asks for encrypted data records. |
-| 4–7 | — | Zero. |
+| 4 | `TAKEOVER` | `HANDSHAKE` request only: end another PC's connection to this C5 (see [Handshake flow](#handshake-flow)). |
+| 5–7 | — | Zero. |
 
 Version 1 receivers reject version 2 datagrams by the version byte.
 
@@ -117,6 +126,7 @@ Version 1 receivers reject version 2 datagrams by the version byte.
 | `0x0A` | `UPDATE_BEGIN` | PC → C5 | connection |
 | `0x0B` | `UPDATE_STATUS` | PC → C5 | connection |
 | `0x0C` | `LOG_READ` | PC → C5 | connection |
+| `0x0D` | `DISCONNECT` | PC → C5 | connection |
 | `0x20` | `DISCOVERY` | C5 → PC | none |
 | `0x21` | `HANDSHAKE` | PC → C5 request, C5 → PC response | proof / connection / zero |
 | `0x22` | `PING` / `PONG` | PC → C5 request, C5 → PC response | connection |
@@ -178,7 +188,8 @@ so an answer sent to the shared port could reach the wrong instance.
 | 50 | 1+L | `pc_name`, L ≤ 32 |
 
 The txid is 1. The `MODE` flag selects the credential that signs the trailer.
-The `ENCRYPT_DATA` flag asks for encrypted data records.
+The `ENCRYPT_DATA` flag asks for encrypted data records. The `TAKEOVER` flag
+lets the handshake end another PC's connection.
 
 ### `HANDSHAKE` response (C5 → PC)
 
@@ -193,7 +204,9 @@ The `ENCRYPT_DATA` flag asks for encrypted data records.
 
 An accepted response has flags `RESPONSE` and reason `OK`. A rejected response
 has flags `RESPONSE | NACK` and a zero trailer. Bits 1–7 of `data_flags` are
-zero.
+zero. In an `IN_USE` reject, `reason_text` is the `pc_name` of the PC holding
+the connection; this is the one `reason_text` the PC may interpret, as the
+holder's name.
 
 ### Session requests (PC → C5)
 
@@ -213,6 +226,7 @@ Every session request body starts with the 4-byte `conn_id`.
 | `UPDATE_BEGIN` | [update body](#update_begin) | `ACK` with port and token |
 | `UPDATE_STATUS` | none | `ACK` with [update status](#update_status-result) |
 | `LOG_READ` | [read body](#log_read) | `ACK` with a [log chunk](#log-chunk) |
+| `DISCONNECT` | none | `ACK` |
 
 Any request may instead receive a `NACK`.
 
@@ -227,11 +241,13 @@ Any request may instead receive a `NACK`.
 
 `capture_state` uses the MCU `CaptureState` values: `STOPPED` 0, `STARTING`
 1, `RUNNING` 2, `STOPPING` 3, `FAULT` 4. `ACK` result bytes are empty for
-`STOP_CAPTURE` and for every `DEVICE_ACTION` except `LIST_SESSIONS`.
+`STOP_CAPTURE`, `DISCONNECT` and every `DEVICE_ACTION` except
+`LIST_SESSIONS`.
 
 `NACK` `detail` is the zero-based index of the offending configure entry for
 `INVALID_PARAM`, `INVALID_STATE` and `FAILED` on a configure request, and
-`0xFF` otherwise. `reason_text` is for people; receivers must not parse it.
+`0xFF` otherwise. `reason_text` is for people; receivers must not parse it
+(the one exception is the `IN_USE` handshake reject).
 
 ### Configure requests
 
@@ -372,16 +388,16 @@ and the panic information the panic handler kept.
 
 | Value | Action | Arguments | Behaviour |
 | ---: | --- | --- | --- |
-| 1 | `REBOOT` | none | `ACK`, then the C5 restarts after 200 ms. The connection ends unannounced. |
-| 2 | `REBOOT_AG32` | none | Stops capture, resets the AG32 through nRST and re-sends the saved capture profile. Answers `ACK` once accepted, since the AG32 bring-up outlasts the retransmissions ([Reliability](#reliability)); `EVENT` `AG32_REBOOTED` follows once `HELLO` succeeded, and an AG32 that stays silent is retried and recorded like at boot (fault 3). On an encrypted connection the C5 then ends the connection, since the new AG32 boot repeats its epochs under the data key ([Data encryption](#data-encryption)); the PC reconnects and gets `AG32_REBOOTED` on the new one. |
-| 3 | `ENTER_SETUP` | none | `ACK`, then the C5 restarts into setup mode. |
-| 4 | `FACTORY_RESET` | `confirm` u32 = `0x4D524643` | `ACK`, then erases Wi-Fi credentials, sessions and all settings (the device key stays) and restarts into setup mode. A wrong `confirm` gets `DENIED`. |
+| 1 | `REBOOT` | none | `ACK`; after 200 ms the C5 sends `EVENT` `CONNECTION_ENDING` `RESTART` and restarts. |
+| 2 | `REBOOT_AG32` | none | Stops capture, resets the AG32 through nRST and re-sends the saved capture profile. Answers `ACK` once accepted, since the AG32 bring-up outlasts the retransmissions ([Reliability](#reliability)); `EVENT` `AG32_REBOOTED` follows once `HELLO` succeeded, and an AG32 that stays silent is retried and recorded like at boot (fault 3). On an encrypted connection the C5 then ends the connection with `CONNECTION_ENDING` `REKEY`, since the new AG32 boot repeats its epochs under the data key ([Data encryption](#data-encryption)); the PC reconnects and gets `AG32_REBOOTED` on the new one. |
+| 3 | `ENTER_SETUP` | none | `ACK`, then `CONNECTION_ENDING` `RESTART` and a restart into setup mode. |
+| 4 | `FACTORY_RESET` | `confirm` u32 = `0x4D524643` | `ACK`, then erases Wi-Fi credentials, sessions and all settings (the device key stays), sends `CONNECTION_ENDING` `RESTART` and restarts into setup mode. A wrong `confirm` gets `DENIED`. |
 | 5 | `LIST_SESSIONS` | none | `ACK` with the session list below. |
 | 6 | `REVOKE_SESSION` | `session_id` 8 bytes | Removes that session, or every session except the current one when `session_id` is zero. Revoking the current session gets `INVALID_PARAM`. |
 | 7 | `LOG_DELIVERED` | `area` u8, `generation` u32 | Marks that area generation as received by the PC, so the C5 stops pushing it on connection. A generation other than the area's current one gets `INVALID_PARAM`. |
 | 8 | `RECORD_NEXT_BOOT` | `arm` u8: 1 arm, 0 disarm | Arming saves the one-shot flag, discards any stored recording and starts erasing the recording area in the background; `DEVICE_INFO` log flags show the progress. Needs capture `STOPPED` (`INVALID_STATE`) and no update running (`UPDATE_ACTIVE`). Disarming keeps the erased area. |
 | 9 | `CLEAR_LOGS` | `confirm` u32 = `0x4D524643` | Erases the fault history, the recording, the previous boot log and the delivered marks; `boot_number` keeps counting. Same state requirements as `RECORD_NEXT_BOOT`. A wrong `confirm` gets `DENIED`. |
-| 10 | `TEST_FAULT` | `kind` u8: 0 panic, 1 watchdog | For testing the fault history: `ACK`, then after 200 ms the C5 crashes on purpose, with an illegal instruction (kind 0) or by blocking interrupts until the interrupt watchdog resets it (kind 1). The next boot records fault 8 or 9. Needs the device setting `DEBUG_ENABLE` (`DENIED` otherwise); another kind gets `INVALID_PARAM`. The connection ends unannounced. |
+| 10 | `TEST_FAULT` | `kind` u8: 0 panic, 1 watchdog | For testing the fault history: `ACK`; after 200 ms the C5 sends `CONNECTION_ENDING` `RESTART` and crashes on purpose, with an illegal instruction (kind 0) or by blocking interrupts until the interrupt watchdog resets it (kind 1). The next boot records fault 8 or 9. Needs the device setting `DEBUG_ENABLE` (`DENIED` otherwise); another kind gets `INVALID_PARAM`. |
 
 `0x4D524643` is the ASCII bytes `CFRM` read as a little-endian u32. The C5
 answers `ACK` before an action that restarts it, so the PC sees the result; a
@@ -528,6 +544,7 @@ that grow (`RECORDING` while it is recorded, `CURRENT_BOOT`), `total` and bit
 | 5 | `CONFIG_CHANGED` | domain u8: 0 capture, 1 device; sent after a change that did not come from this connection |
 | 6 | `UPDATE_PROGRESS` | `UPDATE_STATUS` result bytes |
 | 7 | `ENCRYPTION_POLICY` | previous `DATA_ENCRYPTION` u8, new u8 |
+| 8 | `CONNECTION_ENDING` | `reason` u8, `pc_name` (1+L, L ≤ 32; the new PC's name for `reason` 1 `TAKEN_OVER`, empty otherwise); sent just before the C5 ends this connection, see [Liveness and connection end](#liveness-and-connection-end) |
 
 `LOG`, `LOG_DATA` and `EVENT` carry flags 0 and attempt 1. Their txid is one
 C5 counter that starts at 1 for each connection and is independent of the
@@ -553,7 +570,8 @@ recovered by `STATUS` and `DEVICE_INFO`, and a lost `LOG_DATA` chunk by
 | 9 | `INVALID_STATE` | `NACK`: not allowed in the current capture or update state |
 | 10 | `INVALID_PARAM` | `NACK`: bad parameter, value or argument |
 | 11 | `DENIED` | `NACK`: needs `DEBUG_ENABLE` or a confirmation |
-| 12 | `UPDATE_ACTIVE` | `NACK`: an update is in progress |
+| 12 | `UPDATE_ACTIVE` | `NACK`: an update is in progress; `HANDSHAKE`: a takeover is refused while an update is in progress |
+| 13 | `IN_USE` | `HANDSHAKE`: another PC holds the connection and the request did not set `TAKEOVER` |
 
 ## Keys and trailers
 
@@ -658,8 +676,13 @@ trailer verifies, and ignores further copies.
       has not been consumed, else `STALE_NONCE`;
     - in session mode, `session_id` is in its session store, else
       `UNKNOWN_SESSION`;
-    - the handshake trailer verifies, else `BAD_PROOF`.
-4. On success the C5 consumes `c5_nonce`, ends any previous connection, issues
+    - the handshake trailer verifies, else `BAD_PROOF`;
+    - if a connection is active, the [in-use rules](#in-use-and-takeover)
+      allow this handshake, else `UPDATE_ACTIVE` or `IN_USE`. The request
+      was verified, so these two rejects consume `c5_nonce` as an acceptance
+      does; a captured request cannot be replayed later.
+4. On success the C5 consumes `c5_nonce`, ends any previous connection (with
+   the notice described under [In-use and takeover](#in-use-and-takeover)), issues
    a new random `session_id` in key mode and persists it, picks a random
    nonzero `conn_id`, derives `conn_key`, decides `data_flags` (below),
    records the PC control endpoint and `data_port`, stops broadcasting, and
@@ -676,6 +699,38 @@ handshake succeeds.
 The C5 keeps 8 stored sessions and evicts the least recently used one when
 full. `DEVICE_ACTION` `REVOKE_SESSION` removes sessions explicitly.
 
+### In-use and takeover
+
+While a connection is active, a handshake that passed every other check is
+decided in this order:
+
+1. A session-mode handshake with the `session_id` of the active connection is
+   accepted without `TAKEOVER`. This is the same PC reclaiming a connection it
+   lost, for example after a Wi-Fi drop or an application restart. A key-mode
+   handshake never matches, since it carries no `session_id`. Unless the
+   handshake comes from the old connection's PC control endpoint, the old
+   connection gets `EVENT` `CONNECTION_ENDING` `REPLACED`, so that two
+   application instances, or PCs that share a copied session, do not reclaim
+   the device from each other in turn.
+2. While an update is in progress (`UPDATE_STATUS` state 1, 2 or 3), any other
+   handshake is rejected with `UPDATE_ACTIVE`, even with `TAKEOVER`.
+3. Without `TAKEOVER`, it is rejected with `IN_USE`, and `reason_text` is the
+   holder's `pc_name`.
+4. With `TAKEOVER`, the C5 sends `EVENT` `CONNECTION_ENDING` `TAKEN_OVER`,
+   carrying the new PC's `pc_name`, to the holder, then accepts.
+
+The C5 answers `IN_USE` only to a handshake whose trailer verified, so a party
+without the device key or a stored session cannot ask who holds the device;
+`DISCOVERY` carries just the `active` byte. The name is not secret, though: the
+reject and the holder's own handshake carry it in clear. An `IN_USE` reject is
+unauthenticated like every reject, so the PC treats it as advisory, shows the
+name as unverified, and may still retry with `TAKEOVER`.
+
+The PC never sets `TAKEOVER` on its own: after `IN_USE` it asks the user, and
+an automatic connection instead waits until `DISCOVERY` reports `active` 0.
+Since the reject consumed `c5_nonce`, the retry with `TAKEOVER` first sends
+`PROBE` for a fresh one, and uses a fresh `pc_nonce`.
+
 ## Data encryption
 
 The C5 sets `data_flags` bit 0 (encrypted) in the accepted handshake response
@@ -688,8 +743,8 @@ according to its `DATA_ENCRYPTION` device setting:
 | 2 required | encrypted | encrypted |
 
 The choice holds for the whole connection. A PC that cannot decrypt, or that
-asked for encryption and received plaintext, ends the connection by not
-pinging. The PC should store per paired device that it requires encryption and
+asked for encryption and received plaintext, ends the connection with
+`DISCONNECT`. The PC should store per paired device that it requires encryption and
 refuse a connection that comes up unencrypted, so that a downgrade needs a
 deliberate change on the PC as well.
 
@@ -712,13 +767,42 @@ one key.
 - The PC sends `PING` every 1 s. `PING` is never retransmitted; the next
   `PING` supersedes it. After three consecutive missing `PONG`s the PC treats
   the C5 as offline and reconnects with `PROBE` and a session-mode handshake.
-- The C5 ends the connection after 5 s without a verified session packet,
+- The PC ends its connection with `DISCONNECT`, for example when the user
+  disconnects or the application exits. The C5 answers `ACK` and then ends
+  the connection. A retransmission after that end finds no connection and is
+  dropped, so the PC waits about 300 ms for the `ACK` and then considers the
+  connection ended either way.
+- The C5 also ends the connection after 5 s without a verified session packet,
   when another handshake succeeds, in the encryption cases above, and when it
-  restarts.
+  restarts. A restarting action keeps the connection, and its response cache,
+  until the restart itself, so no other PC can connect in between and a
+  retransmitted request still gets its cached `ACK`.
 - When a connection ends, the C5 stops forwarding data, sends
   `STOP_CAPTURE` to the AG32 if capture is not stopped, discards the
   connection and data keys and the response cache, and resumes broadcasting
-  `DISCOVERY`. The ended PC is not notified.
+  `DISCOVERY` at once. A state-changing request still pending gets no
+  response.
+- Except after `DISCONNECT`, whose `ACK` already tells the PC, the C5 sends
+  `EVENT` `CONNECTION_ENDING` to the ended PC just before it ends the
+  connection or restarts, signed with that connection's key. It is best
+  effort like every `EVENT`; a PC that misses it notices the end by its
+  missing `PONG`s.
+
+  | `reason` | Name | When | PC reaction |
+  | ---: | --- | --- | --- |
+  | 1 | `TAKEN_OVER` | another PC's handshake set `TAKEOVER`; `pc_name` names it | stays disconnected and does not reconnect by itself; shows who took over |
+  | 2 | `RESTART` | the C5 restarts after the `ACK` of `REBOOT`, `ENTER_SETUP`, `FACTORY_RESET` or `TEST_FAULT` | treats the device as offline and reconnects as usual |
+  | 3 | `REKEY` | an encrypted connection must end: the AG32 rebooted, or an epoch or sequence would repeat under the data key | reconnects at once |
+  | 4 | `IDLE` | 5 s without a verified session packet | reconnects at once |
+  | 5 | `REPLACED` | a handshake with this connection's session from another endpoint | stays disconnected and does not reconnect by itself |
+
+  The PC reads `pc_name` only for `TAKEN_OVER` and ignores it otherwise; an
+  unknown `reason` is handled like `IDLE`. The PC also ignores
+  `CONNECTION_ENDING` for a connection it has already given up, for example
+  its own previous connection after it reconnected.
+
+  A PC that missed `TAKEN_OVER` and reconnects with its own session gets
+  `IN_USE`, so two PCs do not take the device back and forth.
 
 ## Reliability
 
@@ -732,7 +816,8 @@ At most one state-changing request (`CONFIGURE_CAPTURE`, `CONFIGURE_DEVICE`,
 a fresh UART transaction id and does not reply to duplicates until the AG32
 answers. A different state-changing request that arrives while one is pending
 receives `NACK` `BUSY`. `PING`, `STATUS`, `DEVICE_INFO`, `UPDATE_STATUS` and
-`LOG_READ` are answered while a state change is pending.
+`LOG_READ` are answered while a state change is pending. `DISCONNECT` is
+answered and ends the connection even while a state change is pending.
 
 A sequence gap, duplicate, reordering or CRC failure in the data stream makes
 the PC send `RESTART_CAPTURE` and discard old-epoch decoder state, as in
@@ -747,5 +832,5 @@ The ESP32-C5 firmware implements this version, amendment included (production
 plan milestones M3 to M5 in
 [`../../docs/PRODUCTION_FIRMWARE_PLAN.md`](../../docs/PRODUCTION_FIRMWARE_PLAN.md)).
 The PC repo's protocol crate, client and simulator follow the amended text
-since milestone M6. Neither implements the second amendment yet (milestone
-M7).
+since milestone M6, and both follow the second amendment since milestone M7.
+Neither implements the third amendment yet (milestone M8).
