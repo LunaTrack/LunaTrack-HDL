@@ -1366,6 +1366,42 @@ int main() {
     for (unsigned int index = 0U; index < 4U; ++index) late_service.poll();
     assert(late_service.status().capture_state == CaptureState::FAULT);
     assert(late_service.status().fault == ft::transport::CaptureFault::START_TIMEOUT);
+    // A camera that armed but completes no chunk: the FPGA acknowledges, and at
+    // the start deadline the camera is masked and reported while capture runs.
+    FakeBackend      armed_backend;
+    TransportService armed_service(armed_backend);
+    armed_service.initialize();
+    static_cast<void>(armed_backend.take_uart_tx()); // the start delimiter
+    assert(armed_service.request_start());
+    armed_service.poll();
+    assert(armed_service.status().capture_state == CaptureState::RUNNING);
+    armed_backend.chunk_event(0U);
+    armed_backend.chunk_event(2U);
+    armed_service.on_chunk_interrupt();
+    armed_backend.advance(ft::transport::START_TIMEOUT_US - 1U);
+    armed_service.poll();
+    assert(armed_backend.camera_mask() == 0U);
+    armed_backend.advance(2U);
+    armed_service.poll();
+    assert(armed_service.status().capture_state == CaptureState::RUNNING);
+    assert(armed_backend.camera_mask() == 0x02U);
+    assert(armed_service.take_silent_cameras() == 0x02U);
+    // The check runs once per start.
+    armed_backend.advance(ft::transport::START_TIMEOUT_US + 1U);
+    armed_service.poll();
+    assert(armed_service.take_silent_cameras() == 0U);
+    // With no chunk from any camera, no camera is to blame.
+    FakeBackend      quiet_backend;
+    TransportService quiet_service(quiet_backend);
+    quiet_service.initialize();
+    static_cast<void>(quiet_backend.take_uart_tx()); // the start delimiter
+    assert(quiet_service.request_start());
+    quiet_service.poll();
+    quiet_backend.advance(ft::transport::START_TIMEOUT_US + 1U);
+    quiet_service.poll();
+    assert(quiet_service.status().capture_state == CaptureState::RUNNING);
+    assert(quiet_backend.camera_mask() == 0U);
+    assert(quiet_service.take_silent_cameras() == 0U);
     // With every camera left out, START is refused.
     FakeBackend      none_backend;
     TransportService none_service(none_backend);

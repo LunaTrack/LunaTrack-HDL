@@ -255,7 +255,9 @@ for its next `HELLO`; the C5 still sends `HELLO` and the saved profile.
 A camera that delivers no chunk within 500 ms of a start while the others
 do is left out of capture until the AG32 resets: the AG32 reports it with
 `CAMERA_FAULT` `NO_FRAMES`, sets its camera status fault bit and waits another
-500 ms for the remaining cameras; the start then completes without it. A
+500 ms for the remaining cameras; the start then completes without it. If the
+camera armed (gave a VSYNC) without delivering data, the start was already
+acknowledged and capture simply runs on without it. A
 camera that failed its bring-up is left out from the start. `START_CAPTURE`
 with every camera left out gets `NACK` `INVALID_STATE`.
 
@@ -289,7 +291,7 @@ Camera fault codes:
 | 2 | `SCCB_TIMEOUT`: the bus did not complete a transaction |
 | 3 | `MUX_FAILED`: the TCA9546A did not accept the channel |
 | 4 | `VERIFY_FAILED`: a written register did not read back |
-| 5 | `NO_FRAMES`: the camera answers on SCCB but started no frame when capture started (no VSYNC or PCLK); it is left out of capture |
+| 5 | `NO_FRAMES`: the camera answers on SCCB but completed no chunk within 500 ms of a start (no VSYNC, PCLK or data) while others did; it is left out of capture |
 
 ## C5 behaviour
 

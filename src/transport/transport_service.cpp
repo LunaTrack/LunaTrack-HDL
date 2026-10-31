@@ -62,6 +62,7 @@ void TransportService::initialize() {
     // No restart is pending, no start acknowledgment is outstanding, and no record is in flight.
     this->restart_after_stop = false;
     this->start_ack_pending = false;
+    this->chunk_check_pending = false;
     this->send_stage = SendStage::IDLE;
 
     // Every camera stream starts at sequence 0, slot 0, with no chunks owned by the MCU.
@@ -157,6 +158,23 @@ bool TransportService::request_start() {
         return false;
 
     this->start_capture();
+    return true;
+}
+
+bool TransportService::leave_out_silent_cameras() {
+    std::uint8_t silent = 0U;
+    for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream)
+        if (this->stream_cursors[stream].next_sequence == 0U) silent = (std::uint8_t) (silent | (1U << stream));
+    silent = (std::uint8_t) (silent & ~(unsigned) this->camera_mask);
+
+    // Only while some camera runs; with none, the cameras are not to blame.
+    if (silent == 0U || (silent | this->camera_mask) == ALL_CAMERAS) return false;
+
+    LOG_WARNING("cameras of mask 0x%X completed no chunk in %u ms; capture goes on without them",
+                (unsigned) silent,
+                (unsigned) (START_TIMEOUT_US / 1000U));
+    this->exclude_cameras(silent);
+    this->silent_cameras = (std::uint8_t) (this->silent_cameras | silent);
     return true;
 }
 
@@ -274,6 +292,7 @@ void TransportService::start_capture() {
     this->pending_fault = CaptureFault::NONE;
     this->status_report.fault = CaptureFault::NONE;
     this->start_ack_pending = true;
+    this->chunk_check_pending = true;
     this->start_deadline_us = this->backend->now_us() + START_TIMEOUT_US;
 
     // Raise CAPTURE_CTRL. The FPGA acknowledges through capture_status, which
@@ -605,20 +624,9 @@ void TransportService::poll_lifecycle() {
         if (deadline_expired(this->backend->now_us(), this->start_deadline_us)) {
             // The FPGA reports only that not every camera armed. A camera arms
             // on its first VSYNC after the gate opens and only then completes
-            // chunks, so the one with none is the camera that did not.
-            std::uint8_t silent = 0U;
-            for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream)
-                if (this->stream_cursors[stream].next_sequence == 0U) silent = (std::uint8_t) (silent | (1U << stream));
-            silent = (std::uint8_t) (silent & ~(unsigned) this->camera_mask);
-
-            // Some cameras run: capture goes on without the silent ones, which
-            // the FPGA stops waiting for once they are masked.
-            if (silent != 0U && (silent | this->camera_mask) != ALL_CAMERAS) {
-                LOG_WARNING("cameras of mask 0x%X started no frame in %u ms; capture goes on without them",
-                            (unsigned) silent,
-                            (unsigned) (START_TIMEOUT_US / 1000U));
-                this->exclude_cameras(silent);
-                this->silent_cameras = (std::uint8_t) (this->silent_cameras | silent);
+            // chunks, so the one with none is the camera that did not. The FPGA
+            // stops waiting for it once it is masked.
+            if (this->leave_out_silent_cameras()) {
                 this->start_deadline_us = this->backend->now_us() + START_TIMEOUT_US;
                 return;
             }
@@ -631,6 +639,15 @@ void TransportService::poll_lifecycle() {
             this->enter_fault(CaptureFault::START_TIMEOUT);
         }
         return;
+    }
+
+    // RUNNING: a camera can arm on a VSYNC and still complete no chunk, so the
+    // FPGA acknowledged without it. At the start deadline it is left out the
+    // same way, once, before the PC's stall detection would restart capture.
+    if (this->capture_state() == CaptureState::RUNNING && this->chunk_check_pending
+        && deadline_expired(this->backend->now_us(), this->start_deadline_us)) {
+        this->chunk_check_pending = false;
+        static_cast<void>(this->leave_out_silent_cameras());
     }
 
     // Stop completion needs a stop request with CAPTURE_CTRL already lowered.
