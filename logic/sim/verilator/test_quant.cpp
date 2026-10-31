@@ -18,7 +18,6 @@ public:
         simulation.eval();
         const auto& model = simulation.model;
         sim::require(model.latency > 0, "Quantizer latency must be positive");
-        sim::require(model.near_denom == 2 * model.near_value + 1, "Quantizer NEAR denominator mismatch");
         sim::require(model.sq_size > 1 && model.sq_size < 16, "Unsupported quantizer residual width");
         pipeline.resize(model.latency);
     }
@@ -64,13 +63,14 @@ private:
         model.sel_in = (pixel + predictor + sent++) % 3;
         Expected input;
         simulation.tick([&] {
-            input = {valid, codec::quantize(model.x, model.predictor, model.near_value), pixel, model.sel_in};
+            input = {valid, codec::quantize(model.x, model.predictor), pixel, model.sel_in};
             if (!valid) return;
-            const int decoded = static_cast<int>(predictor) + input.value.q * static_cast<int>(model.near_denom);
+            const int offset = codec::quant_offset(std::abs(input.value.q));
+            const int decoded = static_cast<int>(predictor) + (input.value.q < 0 ? -offset : offset);
             clipped_low = clipped_low || decoded < 0;
             clipped_high = clipped_high || decoded > 255;
             const int correction = static_cast<int>(pixel) - decoded;
-            if (corrections.empty()) corrections.resize(model.near_denom);
+            if (corrections.empty()) corrections.resize(2 * model.near_value + 1);
             sim::require(std::abs(correction) <= static_cast<int>(model.near_value), "Quantizer reference correction out of range");
             corrections[correction + static_cast<int>(model.near_value)] = true;
         }, [&] {
@@ -83,8 +83,11 @@ private:
             sim::require(static_cast<int32_t>(model.quantized) == expected.value.q, where + ": signed residual mismatch");
             sim::require(model.reconstructed == expected.value.reconstructed && model.sel_out == expected.sel,
                          where + ": reconstruction/tag mismatch");
-            sim::require(std::abs(static_cast<int>(model.reconstructed) - static_cast<int>(expected.pixel)) <=
-                         static_cast<int>(model.near_value), where + ": NEAR error bound exceeded");
+            const int error = std::abs(static_cast<int>(model.reconstructed) - static_cast<int>(expected.pixel));
+            sim::require(error <= static_cast<int>(model.near_value), where + ": NEAR error bound exceeded");
+            // The fine bins near zero carry a tighter bound than NEAR.
+            const int magnitude = std::abs(expected.value.q);
+            sim::require(magnitude > 2 || error <= (magnitude <= 1 ? 1 : 2), where + ": fine-bin error bound exceeded");
             ++checked;
         });
     }

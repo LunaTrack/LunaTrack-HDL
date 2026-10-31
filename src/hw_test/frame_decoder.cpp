@@ -8,16 +8,17 @@ namespace ft::hw_test {
 namespace {
 
 // Remaining codec constants from logic/rtl/common.sv and docs/SHARED_IMAGE_CODEC.md.
-constexpr int           NEAR_DENOM = 7;
-constexpr unsigned      RICE_K = 1U;
+constexpr unsigned      RICE_K = 0U;
 constexpr unsigned      WORD_BITS = 16U;
 constexpr unsigned      DELIMITER_BITS = 32U;
 constexpr std::uint32_t DELIMITER = 0x00000001U;
 
 // Quotients from 9 (16 - SQ_SIZE) up use the escape, so a valid escape never
-// holds a zigzag below 18, and a normal codeword never has 9 leading zeros.
+// holds a zigzag below 9, and a normal codeword never has 9 leading zeros.
 constexpr unsigned ESCAPE_QUOTIENT = 9U;
 constexpr unsigned ESCAPE_MIN_ZIGZAG = ESCAPE_QUOTIENT << RICE_K;
+// Largest zigzag the quantizer produces: |q| = 38 for a residual of 255.
+constexpr unsigned ESCAPE_MAX_ZIGZAG = 76U;
 constexpr unsigned ESCAPE_VALUE_BITS = 7U;
 constexpr unsigned ESCAPE_VALUE_MASK = (1U << ESCAPE_VALUE_BITS) - 1U;
 
@@ -42,6 +43,15 @@ int predict(int left, int above, int above_left, std::uint32_t x, std::uint32_t 
     if (above_left <= min_of(left, above)) return max_of(left, above);
 
     return left + above - above_left;
+}
+
+// Reconstruction offset of the non-uniform quantizer bins: |q| 0, 1 and 2
+// give 0, 3 and 7, then each |q| adds 7.
+int dequantize(int quantized) {
+    const int magnitude = quantized < 0 ? -quantized : quantized;
+    const int offset = magnitude == 0 ? 0 : magnitude == 1 ? 3 : magnitude == 2 ? 7 : 7 * magnitude - 8;
+
+    return quantized < 0 ? -offset : offset;
 }
 
 int unzigzag(unsigned zigzag) {
@@ -109,7 +119,7 @@ FrameStats FrameDecoder::decode_frame(bool print_rows) {
 
             zigzag = window & ESCAPE_VALUE_MASK;
 
-            if (zigzag < ESCAPE_MIN_ZIGZAG) {
+            if (zigzag < ESCAPE_MIN_ZIGZAG || zigzag > ESCAPE_MAX_ZIGZAG) {
                 stats.end = FrameEnd::CORRUPT;
                 break;
             }
@@ -142,7 +152,7 @@ FrameStats FrameDecoder::decode_frame(bool print_rows) {
         const int above_left = x > 0U ? this->above[x - 1U] : 0;
         const int predictor = predict(left, this->above[x], above_left, x, y);
 
-        const std::uint8_t value = clamp_pixel(predictor + unzigzag(zigzag) * NEAR_DENOM);
+        const std::uint8_t value = clamp_pixel(predictor + dequantize(unzigzag(zigzag)));
 
         this->current[x] = value;
 

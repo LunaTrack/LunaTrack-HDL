@@ -124,9 +124,10 @@ The source path is DVP -> shared DPCM/MED/NEAR -> Rice -> bitpacker ->
 runs on SYSCLK. DPCM is unchanged by the downstream redesign.
 
 `logic/rtl/common.sv` defines the codec configuration. The current values are
-`FRAME_SIZE=224`, `NEAR=3`, and `K=1`; readers must use the configuration of the
-selected image rather than assume these values are permanent. `SQ_SIZE` is
-derived from `NEAR`. Cameras must provide `FRAME_SIZE` x `FRAME_SIZE` pixels.
+`FRAME_SIZE=224`, the non-uniform quantizer with maximum error `NEAR=3`, and
+`K=0`; readers must use the configuration of the selected image rather than
+assume these values are permanent. `SQ_SIZE` is derived from the largest
+quantized residual. Cameras must provide `FRAME_SIZE` x `FRAME_SIZE` pixels.
 
 Rice emits the last residual followed by an in-band delimiter consisting of
 two 16-bit codewords, `16'h0000` and `16'h0001`, in that order. The bitpacker

@@ -18,6 +18,7 @@ const HELP = `Usage: node testdata/quantization_sweep.js --mode MODE [options]
  sweep-near:     --near-range START:END[:STEP] --max-bits N --k K
  normal:         --k K --max-bits N --near NEAR             (per-dataset results)
 Ranges are inclusive; comma-separated lists also work.
+ --quantizer NAME     uniform (default, step 2*NEAR+1) or nu3357 (bins 0-1, 2-4, 5-9, then 7 wide; NEAR must be 3)
  --input-dir DIR      Directory with exactly three tdata_eye*.avi (default: testdata)
  --output-dir DIR     Reports and PGM frames (default: testdata/quantization/MODE)
  --shot-noise VALUE   Poisson scale in pixel units/event (0 or >=0.000001)
@@ -56,7 +57,7 @@ function range(value, name, max) {
 }
 
 function parseCli(argv) {
-    const names = ['mode', 'k', 'near', 'max-bits', 'k-range', 'near-range', 'input-dir',
+    const names = ['mode', 'k', 'near', 'max-bits', 'k-range', 'near-range', 'quantizer', 'input-dir',
         'output-dir', 'shot-noise', 'read-noise', 'seed', 'ffmpeg', 'ffprobe'];
     const options = Object.fromEntries(names.map(name => [name, { type: 'string' }]));
     options.reconstruct = { type: 'boolean' };
@@ -66,6 +67,9 @@ function parseCli(argv) {
     const mode = v.mode;
     if (!['sweep-max-bits', 'sweep-k', 'sweep-near', 'normal'].includes(mode))
         throw new Error('--mode must be sweep-max-bits, sweep-k, sweep-near or normal');
+    const quantizer = v.quantizer ?? 'uniform';
+    if (!Object.hasOwn(QUANTIZERS, quantizer))
+        throw new Error(`--quantizer must be ${Object.keys(QUANTIZERS).join(' or ')}`);
     const allowed = {
         'sweep-max-bits': ['k', 'near'], 'sweep-k': ['k-range', 'max-bits', 'near'],
         'sweep-near': ['near-range', 'max-bits', 'k'], normal: ['k', 'max-bits', 'near'],
@@ -79,7 +83,8 @@ function parseCli(argv) {
     };
     const result = {
         mode,
-        k: mode === 'sweep-k' ? undefined : integer(v.k, '--k', 0, 8),
+        quantizer,
+        k:mode === 'sweep-k' ? undefined : integer(v.k, '--k', 0, 8),
         near: mode === 'sweep-near' ? undefined : integer(v.near, '--near', 0, 255),
         maxBits: mode === 'sweep-max-bits' ? undefined : integer(v['max-bits'], '--max-bits', 8, 32),
         kRange: mode === 'sweep-k' ? range(v['k-range'], '--k-range', 8) : undefined,
@@ -97,25 +102,52 @@ function parseCli(argv) {
     return result;
 }
 
-function signedBits(near) {
-    return Math.ceil(Math.log2(Math.floor((255 + near) / (2 * near + 1)) + 1)) + 1;
+// Each quantizer maps the residual magnitude to |q| and |q| back to the
+// reconstruction offset; the sign of q is the sign of the residual.
+const QUANTIZERS = {
+    uniform: {
+        description: 'sign(X-P)*floor((abs(X-P)+NEAR)/(2*NEAR+1)); offset |q|*(2*NEAR+1)',
+        maxQ: near => Math.floor((255 + near) / (2 * near + 1)),
+        magnitude: (m, near) => Math.floor((m + near) / (2 * near + 1)),
+        offset: (q, near) => q * (2 * near + 1),
+    },
+    // Fine bins near zero, where banding shows, then the uniform 7-wide step.
+    nu3357: {
+        description: '|q| 0, 1, 2 for |X-P| 0-1, 2-4, 5-9, then floor((|X-P|+11)/7); offset 0, 3, 7, then 7|q|-8',
+        nearValues: [3],
+        maxQ: () => 38,
+        magnitude: m => m <= 1 ? 0 : m <= 4 ? 1 : m <= 9 ? 2 : Math.floor((m + 11) / 7),
+        offset: q => q === 0 ? 0 : q === 1 ? 3 : q === 2 ? 7 : 7 * q - 8,
+    },
+};
+
+function signedBits(near, quantizer = 'uniform') {
+    return Math.ceil(Math.log2(QUANTIZERS[quantizer].maxQ(near) + 1)) + 1;
 }
 
-function validateCodec({ near, k, maxBits }) {
+function validateCodec({ near, k, maxBits, quantizer = 'uniform' }) {
     integer(String(near), 'NEAR', 0, 255);
     integer(String(k), 'K', 0, 8);
     integer(String(maxBits), 'max-bits', 8, 32);
-    const sqSize = signedBits(near);
+    const allowedNear = QUANTIZERS[quantizer].nearValues;
+    if (allowedNear && !allowedNear.includes(near))
+        throw new Error(`Quantizer ${quantizer} requires NEAR=${allowedNear.join(' or ')}`);
+    const sqSize = signedBits(near, quantizer);
     if (k >= sqSize) throw new Error(`K=${k} must be below SQ_SIZE=${sqSize} for NEAR=${near}`);
     if (maxBits < sqSize) throw new Error(`max-bits=${maxBits} cannot hold the ${sqSize}-bit escape for NEAR=${near}`);
     return sqSize;
 }
 
-function quantize(x, predictor, near) {
+function reconstruct(predictor, q, near, quantizer = 'uniform') {
+    const offset = QUANTIZERS[quantizer].offset(Math.abs(q), near);
+    return Math.max(0, Math.min(255, predictor + (q < 0 ? -offset : offset)));
+}
+
+function quantize(x, predictor, near, quantizer = 'uniform') {
     const residual = x - predictor;
-    const magnitude = Math.floor((Math.abs(residual) + near) / (2 * near + 1));
+    const magnitude = QUANTIZERS[quantizer].magnitude(Math.abs(residual), near);
     const q = residual < 0 && magnitude !== 0 ? -magnitude : magnitude;
-    return { q, reconstructed: Math.max(0, Math.min(255, predictor + q * (2 * near + 1))) };
+    return { q, reconstructed: reconstruct(predictor, q, near, quantizer) };
 }
 
 function riceCode(q, k, maxBits, sqSize) {
@@ -127,8 +159,8 @@ function riceCode(q, k, maxBits, sqSize) {
     return { data: zigzag, length: maxBits, escape: true };
 }
 
-function encodeFrame(pixels, { near, k, maxBits }) {
-    const sqSize = validateCodec({ near, k, maxBits });
+function encodeFrame(pixels, { near, k, maxBits, quantizer = 'uniform' }, onCode) {
+    const sqSize = validateCodec({ near, k, maxBits, quantizer });
     if (!(pixels instanceof Uint8Array) || pixels.length !== PIXELS)
         throw new Error(`Expected ${WIDTH}x${WIDTH} 8-bit pixels`);
     const reconstructed = new Uint8Array(PIXELS);
@@ -143,8 +175,9 @@ function encodeFrame(pixels, { near, k, maxBits }) {
         else if (c >= Math.max(a, b)) predictor = Math.min(a, b);
         else if (c <= Math.min(a, b)) predictor = Math.max(a, b);
         else predictor = a + b - c;
-        const result = quantize(pixels[i], predictor, near);
+        const result = quantize(pixels[i], predictor, near, quantizer);
         const code = riceCode(result.q, k, maxBits, sqSize);
+        onCode?.(code);
         reconstructed[i] = line[col] = a = result.reconstructed;
         c = b;
         totalBits += code.length;
@@ -327,7 +360,8 @@ function main(argv = process.argv.slice(2)) {
     const datasets = extractDatasets(options);
     const rows = [], frameResults = [];
     for (const config of configurations) {
-        const settings = { k: config.k, near: config.near, maxBits: config.maxBits, sqSize: signedBits(config.near) };
+        const settings = { quantizer: config.quantizer, k: config.k, near: config.near, maxBits: config.maxBits,
+            sqSize: signedBits(config.near, config.quantizer) };
         try { validateCodec(config); } catch (error) {
             rows.push({ ...settings, valid: false, reason: error.message });
             continue;
@@ -340,7 +374,7 @@ function main(argv = process.argv.slice(2)) {
                 let reconstructedImage;
                 if (options.reconstruct) {
                     const output = path.join(options.outputDir, 'reconstructed',
-                        `near${config.near}_k${config.k}_bits${config.maxBits}`, `${frame.stem}.pgm`);
+                        `${config.quantizer}_near${config.near}_k${config.k}_bits${config.maxBits}`, `${frame.stem}.pgm`);
                     writePgm(output, result.reconstructed);
                     reconstructedImage = relative(options.outputDir, output);
                 }
@@ -376,8 +410,8 @@ function main(argv = process.argv.slice(2)) {
         metrics: { bpp: 'Rice codeword bits / pixels; excludes padding and transport',
             medianBpp: 'median of per-frame bpp', escapeRatio: 'escaped pixels / total pixels',
             compressionRatio: '8 / averageBpp', errorPercent: 'absolute error / 255 * 100' },
-        codec: { quantization: 'sign(X-P)*floor((abs(X-P)+NEAR)/(2*NEAR+1))',
-            reconstruction: 'clamp(P+q*(2*NEAR+1),0,255)', riceThreshold: 'maxBits-SQ_SIZE',
+        codec: { quantizer: options.quantizer, quantization: QUANTIZERS[options.quantizer].description,
+            reconstruction: 'clamp(P+sign(q)*offset(|q|),0,255)', riceThreshold: 'maxBits-SQ_SIZE',
             note: 'Parameter study, not hardware qualification; active RTL constants are defined in logic/rtl/common.sv.',
             sources: ['logic/rtl/common.sv', 'logic/rtl/spatial_dpcm.sv', 'logic/rtl/rice.sv'].map(name =>
                 ({ file: name, sha256: digest(fs.readFileSync(path.join(ROOT, name))) })) },
@@ -387,7 +421,7 @@ function main(argv = process.argv.slice(2)) {
         rows, frameResults,
     };
     fs.writeFileSync(path.join(options.outputDir, 'report.json'), JSON.stringify(report, null, 2) + '\n');
-    const columns = ['datasetIndex', 'dataset', 'frameIndices', 'k', 'near', 'maxBits', 'sqSize', 'valid',
+    const columns = ['datasetIndex', 'dataset', 'frameIndices', 'quantizer', 'k', 'near', 'maxBits', 'sqSize', 'valid',
         'averageBpp', 'medianBpp', 'escapeRatio', 'compressionRatio', 'averageAbsoluteError', 'maxAbsoluteError',
         'averageErrorPercent', 'maxErrorPercent', 'cleanAverageAbsoluteError', 'cleanMaxAbsoluteError',
         'cleanAverageErrorPercent', 'cleanMaxErrorPercent', 'reason'];
@@ -414,4 +448,4 @@ function main(argv = process.argv.slice(2)) {
 if (require.main === module) {
     try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
-module.exports = { quantize, signedBits, riceCode, encodeFrame, random, poisson, addNoise, selectFrames, parseCli, summarize, main };
+module.exports = { QUANTIZERS, quantize, reconstruct, signedBits, riceCode, encodeFrame, random, poisson, addNoise, selectFrames, parseCli, summarize, main };

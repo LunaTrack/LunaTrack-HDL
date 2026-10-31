@@ -16,6 +16,17 @@ module RICE3_PIPELINE(
     logic [consts::SQ_SIZE-consts::K-1:0] quotient;
     assign quotient = zigzag[consts::SQ_SIZE-1:consts::K];
 
+    // The terminating one followed by the K low bits of the zigzag. With K=0
+    // there are no low bits, and zigzag[K-1:0] would be an invalid range.
+    u16 rice_tail;
+    generate
+        if (consts::K == 0) begin : rice_tail_k0
+            assign rice_tail = 16'd1;
+        end else begin : rice_tail_k
+            assign rice_tail = (16'd1 << consts::K) | u16'(zigzag[consts::K-1:0]);
+        end
+    endgenerate
+
     u2 marker_remaining[3];
     logic [2:0] marker_grant;
     wire marker_pending = |marker_grant;
@@ -73,7 +84,7 @@ module RICE3_PIPELINE(
         end else begin
             codeword.sel <= zigzag_sel;
             if (quotient < Q_THRESH) begin
-                codeword.d <= (16'd1 << consts::K) | u16'(zigzag[consts::K-1:0]);
+                codeword.d <= rice_tail;
                 codeword.length <= size16'(quotient) + size16'(1 + consts::K);
             end else begin
                 codeword.d <= u16'(zigzag);

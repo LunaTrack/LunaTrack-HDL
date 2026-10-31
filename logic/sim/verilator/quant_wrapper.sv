@@ -8,12 +8,11 @@ module quant_wrapper(
     output logic signed [31:0] quantized,
     output logic [7:0] reconstructed,
     output logic [1:0] sel_out,
-    output logic [31:0] near_value, near_denom, latency, sq_size
+    output logic [31:0] near_value, latency, sq_size
 );
     squant res_q;
     assign quantized = 32'($signed(res_q));
     assign near_value = consts::NEAR;
-    assign near_denom = consts::NEAR_DENOM;
     assign latency = consts::DPCM_QUANT_LATENCY;
     assign sq_size = consts::SQ_SIZE;
 

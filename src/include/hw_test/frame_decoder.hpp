@@ -40,8 +40,8 @@ struct FrameStats {
 };
 
 // Software decoder for one camera stream of the shared codec
-// (docs/SHARED_IMAGE_CODEC.md): Rice codes with K = 1 and 16-bit escapes, MED
-// prediction on reconstructed neighbors, step 7 dequantization, and the
+// (docs/SHARED_IMAGE_CODEC.md): Rice codes with K = 0 and 16-bit escapes, MED
+// prediction on reconstructed neighbors, non-uniform dequantization, and the
 // 0x0000 0x0001 frame delimiter. The data is a run of AHB words as the FPGA wrote
 // them, so each halfword is bytes [lo, hi], read from bit 15 down to bit 0.
 class FrameDecoder {

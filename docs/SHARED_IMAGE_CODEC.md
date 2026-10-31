@@ -19,10 +19,10 @@ DVP capture (PCLK) -> PIXEL_CDC -> PIXEL_ARBITER -> LINEBUF_FETCHER -> MED
 | Constant | Value | Meaning |
 | --- | --- | --- |
 | `FRAME_SIZE` | 224 | Camera must output 224 x 224 pixels per frame |
-| `NEAR` | 3 | Maximum absolute reconstruction error |
-| `NEAR_DENOM` | 7 | `2*NEAR + 1`, the quantizer step |
+| `NEAR` | 3 | Maximum absolute reconstruction error (not a quantizer step) |
+| `QUANT_MAX` | 38 | Largest `abs(q)`, reached at `abs(X - P) = 255` |
 | `SQ_SIZE` | 7 | Signed width of the quantized residual |
-| `K` | 1 | Rice parameter |
+| `K` | 0 | Rice parameter |
 
 Changing a constant changes the stream format. Receivers must be built for the
 same values.
@@ -39,20 +39,35 @@ C (above-left), never the original pixels:
 
 For pixel X and predictor P the residual is `r = X - P`:
 
+The quantizer is non-uniform. Small residuals get narrow bins, so smooth
+gradients keep their slope instead of banding into 7-wide steps:
+
+| `abs(q)` | `abs(r)` | Reconstruction offset | Maximum error |
+| --- | --- | --- | --- |
+| 0 | 0-1 | 0 | 1 |
+| 1 | 2-4 | 3 | 1 |
+| 2 | 5-9 | 7 | 2 |
+| 3 to 38 | `7*abs(q) - 11` to `7*abs(q) - 5` | `7*abs(q) - 8` | 3 |
+
 ```
-q = sign(r) * floor((abs(r) + NEAR) / NEAR_DENOM)
-reconstruction = clamp(P + NEAR_DENOM * q, 0, 255)
+abs(q) = 0, 1 or 2 for abs(r) <= 1, <= 4 or <= 9, else floor((abs(r) + 11) / 7)
+q = sign(r) * abs(q)
+reconstruction = clamp(P + sign(q) * offset(abs(q)), 0, 255)
 ```
 
-so `|X - reconstruction| <= NEAR`. The line buffer stores the reconstruction.
-A receiver must update its context with reconstructed values.
+so `|X - reconstruction| <= NEAR`; the clamp only moves the value toward X.
+The line buffer stores the reconstruction. A receiver must update its context
+with reconstructed values. The sweep tool calls this quantizer `nu3357`, and
+`testdata/codec_golden_vectors.json` holds its bin table, codewords and
+bitstream digests, which the JS tests and the PC codec crate check.
 
 Hardware: the quantizer uses one M9K ROM (512 x 18) addressed by the 9-bit
 two's-complement residual. Each word holds `q` and a one-hot mask of the
-correction `r - NEAR_DENOM*q`. In parallel the pipeline forms the seven clamped
-candidates `X - c` for `c` in `-NEAR..NEAR`; the registered mask selects the
-one equal to `clamp(P + NEAR_DENOM*q)`. Division and multiplication exist only in
-the ROM initialization function. The quantizer has four stages: subtract,
+correction `r - sign(q)*offset(abs(q))`, which is within `-NEAR..NEAR` for every
+bin (an elaboration-time check enforces it). In parallel the pipeline forms the
+seven clamped candidates `X - c` for `c` in `-NEAR..NEAR`; the registered mask
+selects the one equal to `clamp(P + sign(q)*offset(abs(q)))`. The bin
+arithmetic exists only in the ROM initialization function. The quantizer has four stages: subtract,
 ROM read, ROM output and candidate registers, selection. The registered result
 feeds the line-buffer write directly. When a MED sample and the matching A-context
 commit fall on the same edge, the new reconstruction is forwarded into MED.
@@ -64,9 +79,15 @@ commit fall on the same edge, the new reconstruction is forwarded into MED.
 With `quotient = zigzag >> K` and `Q_THRESH = 16 - SQ_SIZE = 9`:
 
 - `quotient < 9`: codeword is `quotient` zeros, a one, then the low `K` bits of
-  `zigzag`; its length is `quotient + 1 + K`.
+  `zigzag`; its length is `quotient + 1 + K`. With `K = 0` there are no low
+  bits: the codeword is `zigzag` zeros and a one, `zigzag + 1` bits.
 - Otherwise: a 16-bit escape holding the raw zigzag value in the low 7 bits
   (at least nine leading zeros, so it cannot be mistaken for a normal code).
+  With `K = 0` the smallest escape is zigzag 9, which has 12 leading zeros.
+
+Outside the delimiter the longest run of zeros is 18 bits: an escape whose
+value ends in six zeros (zigzag 64) followed by the escape of zigzag 9. The
+delimiter has 31, so a receiver can resynchronize on a run of 31 zeros.
 
 After the last residual of a frame (`frame_end`), `RICE3_PIPELINE` emits an
 in-band delimiter for that camera: the 16-bit words `16'h0000` and then
