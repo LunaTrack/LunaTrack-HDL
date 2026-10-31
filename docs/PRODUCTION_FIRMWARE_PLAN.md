@@ -301,8 +301,9 @@ each needs its own milestone or decision.
    needs 1.924 bpp, against 2.184 bpp for the old uniform quantizer with K=1.
    The specification is in `docs/SHARED_IMAGE_CODEC.md`; the golden vectors
    are `testdata/codec_golden_vectors.json`. Accepted on the bench on
-   2026-10-31: banding is almost invisible and capture runs normally. A deband
-   filter on the PC stays an optional later change.
+   2026-10-31: banding is almost invisible and capture runs normally. No
+   deband filter on the PC for now; it is added only if banding is found to
+   hurt tracking.
 4. **The PC restarts the epoch every second while one camera sends nothing.**
    The PC stall detector treated the silent DVP1 stream (its camera module is
    dead) as a stall and sent `RESTART_CAPTURE`. Done on 2026-10-30, after the
