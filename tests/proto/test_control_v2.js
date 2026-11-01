@@ -23,11 +23,12 @@ const RESPONSE = 0x01;
 const NACK = 0x02;
 const MODE = 0x04;
 const ENCRYPT_DATA = 0x08;
+const TAKEOVER = 0x10;
 const TYPE = {
   STATUS: 0x02, CONFIGURE_CAPTURE: 0x03, START_CAPTURE: 0x04, STOP_CAPTURE: 0x05,
   RESTART_CAPTURE: 0x06, CONFIGURE_DEVICE: 0x07, DEVICE_INFO: 0x08, DEVICE_ACTION: 0x09,
-  UPDATE_BEGIN: 0x0a, UPDATE_STATUS: 0x0b, LOG_READ: 0x0c, DISCOVERY: 0x20, HANDSHAKE: 0x21, PING: 0x22,
-  PROBE: 0x23, ACK: 0x80, NACK: 0x81, EPOCH_STARTED: 0x82, LOG: 0x83, EVENT: 0x84, LOG_DATA: 0x85
+  UPDATE_BEGIN: 0x0a, UPDATE_STATUS: 0x0b, LOG_READ: 0x0c, DISCONNECT: 0x0d, DISCOVERY: 0x20, HANDSHAKE: 0x21,
+  PING: 0x22, PROBE: 0x23, ACK: 0x80, NACK: 0x81, EPOCH_STARTED: 0x82, LOG: 0x83, EVENT: 0x84, LOG_DATA: 0x85
 };
 const ACTION = { LOG_DELIVERED: 7 };
 const AREA = { RECORDING: 1 };
@@ -35,7 +36,9 @@ const MAX_LOG_PART_BYTES = 242;
 const MAX_CHUNK_DATA_BYTES = 237;
 const PART_MORE = 0x80;
 const CHUNK_END = 0x01;
-const REASON = { DENIED: 11 };
+const REASON = { DENIED: 11, IN_USE: 13 };
+const EVENT = { CONNECTION_ENDING: 8 };
+const ENDING = { TAKEN_OVER: 1 };
 const OP = { GET: 0, SET: 1 };
 const LABEL_HANDSHAKE = Buffer.from('FV2HS');
 const LABEL_MESSAGE = Buffer.from('FV2MS');
@@ -118,7 +121,7 @@ function packet(type, flags, attempt, txid, body, trailer) {
 // Splits a trailer-carrying datagram and checks the framing rules.
 function split(datagram) {
   if (datagram.length < HEADER_BYTES || datagram.readUInt16LE(0) !== MAGIC || datagram[2] !== VERSION ||
-      datagram[5] === 0 || (datagram[4] & ~0x0f) !== 0) return null;
+      datagram[5] === 0 || (datagram[4] & ~0x1f) !== 0) return null;
   const bodyBytes = datagram.readUInt16LE(10);
   if (bodyBytes > MAX_BODY_BYTES || datagram.length !== HEADER_BYTES + bodyBytes + TRAILER_BYTES) return null;
   return {
@@ -191,6 +194,8 @@ const c5Nonce1 = hex('c5_nonce_1_hex');
 const pcNonce1 = hex('pc_nonce_1_hex');
 const c5Nonce2 = hex('c5_nonce_2_hex');
 const pcNonce2 = hex('pc_nonce_2_hex');
+const c5Nonce3 = hex('c5_nonce_3_hex');
+const pcNonce3 = hex('pc_nonce_3_hex');
 const conn1 = u32(input.conn_id_1);
 const conn2 = u32(input.conn_id_2);
 
@@ -201,8 +206,8 @@ const dataKey2 = hmac(connKey2, LABEL_DATA).subarray(0, 16);
 
 const m1 = { key: connKey1, label: LABEL_MESSAGE };
 const m2 = { key: connKey2, label: LABEL_MESSAGE };
-const handshakeBody = (c5Nonce, pcNonce, session) => Buffer.concat([
-  deviceId, c5Nonce, pcNonce, session, u16(input.data_port), str(input.pc_name)
+const handshakeBody = (c5Nonce, pcNonce, session, pcName = input.pc_name) => Buffer.concat([
+  deviceId, c5Nonce, pcNonce, session, u16(input.data_port), str(pcName)
 ]);
 const discoveryBody = c5Nonce => Buffer.concat([deviceId, c5Nonce, Buffer.from([0]), str(input.c5_name)]);
 const acceptBody = (conn, dataFlags) => Buffer.concat([
@@ -293,6 +298,10 @@ const messageList = [
     packet(TYPE.DEVICE_ACTION, 0, 1, 8,
       Buffer.concat([conn1, Buffer.from([ACTION.LOG_DELIVERED, AREA.RECORDING]), u32(12)]), m1),
     'DEVICE_ACTION txid 8: LOG_DELIVERED for RECORDING generation 12'],
+  ['disconnect_1', packet(TYPE.DISCONNECT, 0, 1, 9, conn1, m1), 'DISCONNECT txid 9 on connection 1'],
+  ['ack_disconnect_1',
+    packet(TYPE.ACK, RESPONSE, 1, 9, Buffer.concat([conn1, Buffer.from([TYPE.DISCONNECT])]), m1),
+    'ACK txid 9 for DISCONNECT; the C5 then ends connection 1'],
   ['discovery_2', packet(TYPE.DISCOVERY, 0, 1, 9, discoveryBody(c5Nonce2)),
     'DISCOVERY txid 9, active 0, c5_nonce_2'],
   ['handshake_session_request',
@@ -301,7 +310,23 @@ const messageList = [
     'session-mode HANDSHAKE (MODE and ENCRYPT_DATA flags), txid 1; trailer keyed by session_key'],
   ['handshake_session_accept', packet(TYPE.HANDSHAKE, RESPONSE, 1, 1, acceptBody(conn2, 1), m2),
     'accepted session-mode response, same session_id, conn_id_2, data_flags 1; trailer keyed by conn_key_2'],
-  ['ping_2', packet(TYPE.PING, 0, 1, 2, conn2, m2), 'PING txid 2 on connection 2']
+  ['ping_2', packet(TYPE.PING, 0, 1, 2, conn2, m2), 'PING txid 2 on connection 2'],
+  ['handshake_reject_in_use',
+    packet(TYPE.HANDSHAKE, RESPONSE | NACK, 1, 1,
+      Buffer.concat([Buffer.from([0, REASON.IN_USE]), Buffer.alloc(8), u32(0), Buffer.from([0]), str(input.pc_name)]),
+      'zero'),
+    'rejected HANDSHAKE response to other-pc while connection 2 is active: reason IN_USE, reason_text is the ' +
+      'holder pc_name test-pc, zero trailer'],
+  ['handshake_takeover_request',
+    packet(TYPE.HANDSHAKE, TAKEOVER, 1, 1, handshakeBody(c5Nonce3, pcNonce3, Buffer.alloc(8), input.other_pc_name),
+      { key, label: LABEL_HANDSHAKE }),
+    'key-mode HANDSHAKE from other-pc with the TAKEOVER flag, txid 1, after a PROBE for c5_nonce_3 (the IN_USE ' +
+      'reject consumed the earlier nonce) and a fresh pc_nonce_3; trailer keyed by the device key'],
+  ['event_connection_ending_2',
+    packet(TYPE.EVENT, 0, 1, 1,
+      Buffer.concat([conn2, Buffer.from([EVENT.CONNECTION_ENDING, ENDING.TAKEN_OVER]), str(input.other_pc_name)]), m2),
+    'EVENT, C5 txid 1 on connection 2 (no LOG or LOG_DATA came first): CONNECTION_ENDING, reason TAKEN_OVER, ' +
+      'by other-pc']
 ];
 const expected = Object.fromEntries(messageList.map(([name, bytes]) => [name, bytes]));
 
@@ -359,7 +384,8 @@ assert(verify(golden.handshake_session_request, sessionKey, LABEL_HANDSHAKE));
 assert(!verify(golden.handshake_session_request, key, LABEL_HANDSHAKE), 'session mode is not signed by the key');
 for (const name of ['handshake_key_accept', 'ping_1', 'pong_1', 'start_1', 'start_1_retransmit', 'epoch_started_1',
   'configure_1', 'ack_configure_1', 'stop_1', 'ack_stop_1', 'configure_device_1', 'nack_configure_device_1',
-  'log_1', 'event_1', 'log_part_0', 'log_part_1', 'log_data_1', 'log_read_1', 'ack_log_read_1', 'log_delivered_1']) {
+  'log_1', 'event_1', 'log_part_0', 'log_part_1', 'log_data_1', 'log_read_1', 'ack_log_read_1', 'log_delivered_1',
+  'disconnect_1', 'ack_disconnect_1']) {
   assert(verify(golden[name], connKey1, LABEL_MESSAGE), name);
   assert(!verify(golden[name], connKey2, LABEL_MESSAGE), `${name} must not verify on connection 2`);
   assert(!verify(golden[name], connKey1, LABEL_HANDSHAKE), `${name} must not verify as a handshake`);
@@ -368,6 +394,17 @@ assert(verify(golden.handshake_session_accept, connKey2, LABEL_MESSAGE));
 assert(verify(golden.ping_2, connKey2, LABEL_MESSAGE));
 assert(!verify(golden.handshake_reject_bad_proof, connKey1, LABEL_MESSAGE), 'rejects are unauthenticated');
 assert.notEqual(golden.start_1.toString('hex'), golden.start_1_retransmit.toString('hex'));
+assert(verify(golden.event_connection_ending_2, connKey2, LABEL_MESSAGE));
+assert(!verify(golden.event_connection_ending_2, connKey1, LABEL_MESSAGE),
+  'the ending notice uses the key of the connection it ends');
+assert(verify(golden.handshake_takeover_request, key, LABEL_HANDSHAKE));
+assert.equal(golden.handshake_takeover_request[4], TAKEOVER);
+assert(!verify(golden.handshake_reject_in_use, connKey2, LABEL_MESSAGE), 'rejects are unauthenticated');
+
+// An IN_USE reject names the holder in reason_text.
+const inUse = split(golden.handshake_reject_in_use).body;
+assert.equal(inUse[1], REASON.IN_USE);
+assert.equal(inUse.subarray(16, 16 + inUse[15]).toString('utf8'), input.pc_name);
 
 // Every header or body byte is covered by the trailer.
 for (let offset = 0; offset < golden.ping_1.length - TRAILER_BYTES; offset += 1) {
@@ -387,7 +424,7 @@ const wrongVersion = Buffer.from(golden.ping_1);
 wrongVersion[2] = 1;
 assert.equal(split(wrongVersion), null);
 const reservedFlag = Buffer.from(golden.ping_1);
-reservedFlag[4] = 0x10;
+reservedFlag[4] = 0x20;
 assert.equal(split(reservedFlag), null);
 
 // The largest body fits; one byte more is rejected.
