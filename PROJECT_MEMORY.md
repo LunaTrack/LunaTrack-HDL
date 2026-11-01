@@ -17,7 +17,7 @@ newline-conversion problem. Historical results and provenance remain unchanged.
 Archived history lives in [PROJECT_MEMORY_ARCHIVE.md](PROJECT_MEMORY_ARCHIVE.md).
 Open it only to investigate why an old decision was made; it is stale.
 
-## Current checkpoint — 2026-10-18
+## Current checkpoint — 2026-11-02
 
 Current sources of truth: `logic/rtl/*.sv` (constants in `logic/rtl/common.sv`:
 the nu3357 quantizer with NEAR=3 as its maximum error, K=0, FRAME_SIZE=224),
@@ -35,6 +35,11 @@ the nu3357 quantizer with NEAR=3 as its maximum error, K=0, FRAME_SIZE=224),
 - All firmware environments link with `linker/sram_fpga_reserved.ld`, which
   keeps the upper 64 KiB of SRAM (`0x20010000`) exclusive to the FPGA writer.
   It was previously named `bench_flash_rodata.ld` and used only by the bench.
+- Production firmware milestones M1 to M8 of `docs/PRODUCTION_FIRMWARE_PLAN.md`
+  are done, bench-passed and merged to `main` in all three repositories. M8
+  (2026-11-01) added the connection lifecycle: `DISCONNECT`, the `IN_USE`
+  refusal, the `TAKEOVER` flag and `EVENT` `CONNECTION_ENDING`. The open work is
+  the PC UI for the existing backend, listed in the PC repository's `plan.md`.
 - The local `logic/board.bin` (untracked, provenance in
   `logic/board.bin.source.json`) was promoted on 2026-10-31 from batch
   `timing_batch_nu3357`, candidate `seed777_advanced_aggressive_timing_high`
@@ -83,8 +88,8 @@ the nu3357 quantizer with NEAR=3 as its maximum error, K=0, FRAME_SIZE=224),
 - PC-to-C5 UDP control version 2 (`protocol/v2/CONTROL_UDP.md`, vectors in
   `protocol/v2/control_golden_vectors.json`, checked by
   `tests/proto/test_control_v2.js`) replaces control v1 with discovery, key
-  pairing, persistent sessions, HMAC-authenticated packets and no CRC. AG32
-  The C5 firmware implements v2 with the amendment below (M3), and since M6
+  pairing, persistent sessions, HMAC-authenticated packets and no CRC. The C5
+  firmware implements v2 with the amendment below (M3), and since M6
   (2026-10-27) so do the PC repository's protocol crate, client and
   simulator.
 - Production firmware specification (2026-10-25, plan in
@@ -140,11 +145,12 @@ products, simulation captures and dependencies stay untracked. Git policy
 `PLL_CLKOUT4` drives only `dvp0_xclk` (package pin 88) into an external PCB
 buffer that fans out to the three cameras; there is no RTL XCLK fanout. The
 runtime divider in `src/clock/xclk_controller.cpp` derives the PLL source from
-the live `CLKOUT0` SYSCLK divider. The CRC-32 software implementation in
-`src/transport/protocol/protocol_codec.cpp` is the protocol reference and stays
-while the CRC0/DMA hardware path is qualified. The transport target is at
-least 40 Mbps sustained lossless AG32 to C5; hardware acceptance (CRC0
-byte order, SPI/DMA throughput, C5 reception, camera bring-up) remains open.
+the live `CLKOUT0` SYSCLK divider. Records use the CRC0/DMA hardware path in
+`src/transport/io/sdk_transport_backend.cpp`, qualified in bring-up stage 5;
+`src/hw_test/link_test.cpp` holds the independent software CRC-32 reference.
+The transport target of at least 40 Mbps sustained lossless was met in bring-up
+(`docs/HW_TEST_BRINGUP.md`): 48 to 50 Mbps at the PC with SPI1 at 26.7 MHz.
+Normal capture needs much less: the bring-up estimate is 8 Mbps for three cameras.
 
 **MCU interrupt sharing.** The AG32 is single-core and `GPIO4_isr` (into
 `TransportService::on_chunk_interrupt`) is the only interrupt that touches

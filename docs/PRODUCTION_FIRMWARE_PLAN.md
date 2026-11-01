@@ -1,26 +1,26 @@
 # Production firmware plan: specification and milestones
 
-**Status (2026-10-31):** M1 to M7 are done, on the hdl and C5
-`feature/production-firmware` branches and the PC `feature/camera-exclusion`
-branch. The open issues after M6 that are left (banding, the PC UI) are later
-work. Part A below is the summary; the normative texts are `protocol/v2/CONTROL_UDP.md`,
+**Status (2026-11-02):** M1 to M8 are done and merged to main in all three
+repositories, so no firmware milestone is open. Of the open issues after M6,
+only the PC UI (issue 5) is left. Part A below is the summary; the normative texts are `protocol/v2/CONTROL_UDP.md`,
 `protocol/v2/CONFIG_PARAMS.md`, `protocol/v2/DATA_RECORD.md`,
 `protocol/uart/CONTROL_UART.md`, `docs/FIRMWARE_UPDATE.md` and, in the C5
 repository, `docs/SUPERVISOR.md`. Where they differ from this plan, they win.
 
 ## Context
 
-Board bring-up passed stages 0–7. The production firmware still has gaps.
+Board bring-up passed stages 0–7. When this plan was written, the production
+firmware still had the gaps below; the milestones closed them.
 
-- The AG32 runs with the transport disabled.
-- The C5 `main/` is only a skeleton.
-- `CONFIGURE_CAPTURE` returns NACK.
-- Several features the product needs are unspecified: camera tuning, generic device configuration, wireless update of both chips, a setup mode with fault fallback, optional encryption of camera data, and access to AG32 logs.
+- The AG32 ran with the transport disabled.
+- The C5 `main/` was only a skeleton.
+- `CONFIGURE_CAPTURE` returned NACK.
+- Several features the product needs were unspecified: camera tuning, generic device configuration, wireless update of both chips, a setup mode with fault fallback, optional encryption of camera data, and access to AG32 logs.
 
 This plan settles those specifications first, then implements them in milestones across the three repos.
 
 Decisions already made:
-- PC control v2 is **amended in place**. Nothing deployed speaks it yet; only the PC crate and simulator do.
+- PC control v2 is **amended in place**. Nothing deployed spoke it at the time; only the PC crate and simulator did.
 - Camera data uses **AES-128-CTR** (confidentiality only, size unchanged).
 - The setup SoftAP uses **WPA2 with the device key as the password**. The device key is a random word passphrase.
 
@@ -38,10 +38,10 @@ Hardware facts that shape the design (netlist and bring-up doc):
   | 17 | `PWM_E0` | DVP0 |
   | 18 | `PWM_E1` | DVP1 |
 
-  None of the three pins is mapped in `board.ve` yet.
+  M2b mapped the three pins in `board.ve`.
 - XCLK is one PLL output shared by all three cameras through a buffer, so it is a global setting. Changing it rewrites the PLL and briefly moves SYSCLK onto HSI.
 - The AG32 log goes only to UART0 on J1, not to the C5. The C5 can see AG32 logs only over UART1.
-- The C5 module is an ESP32-C5-WROOM-1U. Its flash size is unknown; it is checked in M3 below.
+- The C5 module is an ESP32-C5-WROOM-1U. Its flash size was unknown at first; all boards are N16R8, with 16 MB (A5).
 - The C5 BOOT button SW3 is on GPIO28 and can be read as an input after boot.
 
 ## Part A — Specifications (written as docs before any code)
@@ -272,14 +272,14 @@ Reuse: `components/udp_forwarder` (`send_discovery`, zero-copy `forward`), `comp
 
 ## Open issues after M6
 
-Found on 2026-10-27 when the PC app first ran against the C5. None blocks M6;
-each needs its own milestone or decision.
+Found on 2026-10-27 when the PC app first ran against the C5. None blocked M6.
+Issues 1 to 4 are closed; issue 5 is open.
 
-1. **Long log lines are cut at 200 bytes.** Specified in M7: a `LOG` line of
+1. **Long log lines are cut at 200 bytes.** Done in M7: a `LOG` line of
    up to 512 bytes goes out in parts of up to 242 bytes, and the PC joins
    them. AG32 lines stay within one 233-byte UART frame and show a cut with
    `...`.
-2. **Persistent boot and warning logs.** Specified in M7
+2. **Persistent boot and warning logs.** Done in M7
    ([`DIAGNOSTIC_LOGS.md`](DIAGNOSTIC_LOGS.md)): every line stays in PSRAM for
    this boot and the previous one, flash is written only for faults and for a
    one-shot recording of a boot the user arms, and the C5 pushes undelivered
@@ -317,7 +317,8 @@ each needs its own milestone or decision.
    left to the UI milestone.
 5. **The PC app needs UI for the M6 backend:** a setting to turn data
    encryption off, camera configuration, device settings, device info,
-   sessions, and firmware update. This is the PC plan's open UI item.
+   sessions, and firmware update, plus the warning for a camera left out of
+   capture (issue 4). This is the PC plan's open UI item.
 
 ## Verification
 

@@ -11,9 +11,9 @@ UART control v2 (`protocol/uart/CONTROL_UART.md`) since milestone M2 of
 `docs/PRODUCTION_FIRMWARE_PLAN.md`.
 
 Data records use version 2: an 18-byte header and a 1,400-byte payload, with
-frame ID and frame flags removed. SPI commands, UART control version 1, CRC
-algorithms, SRAM regions, and chunk sizes retain their contracts. C5 and PC
-receivers must migrate to the [v2 data record](../protocol/v2/DATA_RECORD.md).
+frame ID and frame flags removed; see the
+[v2 data record](../protocol/v2/DATA_RECORD.md). SPI commands, CRC algorithms,
+SRAM regions, and chunk sizes retain their contracts.
 
 ## Electrical and peripheral contract
 
@@ -291,11 +291,10 @@ hw-test firmware (the C5 repo, `feature/hw-test`) implements this path.
 
 ## COBS UART control messages
 
-This section describes UART control version 1, which the current AG32
-firmware and the C5 bring-up firmware implement. The production firmware
-moves to version 2, specified in
-[`../protocol/uart/CONTROL_UART.md`](../protocol/uart/CONTROL_UART.md): same
-framing, larger payloads, a richer `HELLO`, `CONFIGURE_CAPTURE`, and
+This section describes UART control version 1, for its history. The production
+AG32 and C5 firmware implement version 2, specified in
+[`../protocol/uart/CONTROL_UART.md`](../protocol/uart/CONTROL_UART.md), which
+wins where the two differ: same framing, larger payloads, a richer `HELLO`, `CONFIGURE_CAPTURE`, and
 unsolicited `LOG` and `EVENT` frames.
 
 Each message is COBS-encoded and terminated with a `0x00` byte.  The decoded
@@ -319,15 +318,16 @@ messages use a stop-and-wait contract with one outstanding state-changing
 transaction. Duplicates of a pending or most recently completed command
 return the same eventual/remembered response instead of starting another
 epoch. Historical replay after a later state-changing command is not
-supported. `CONFIGURE_CAPTURE` currently returns NACK: SCCB exposure setup
-requires camera bring-up and is not implemented yet.
+supported. In version 1, `CONFIGURE_CAPTURE` returned NACK; version 2
+implements it.
 `START_CAPTURE`
 and `RESTART_CAPTURE` reset all stream sequences and return `EPOCH_STARTED`
 with the new epoch. The MCU implements the START/STOP handshake above and waits
 for the appropriate FPGA acknowledgment.
 
-The PC must request `RESTART_CAPTURE` via reliable UDP control when it detects
-a missing, duplicate, or reordered data sequence.  C5 forwards the command
+The PC requests `RESTART_CAPTURE` via reliable UDP control on sustained loss; a
+single missing, duplicate, or reordered record costs at most the affected frame.
+C5 forwards the command
 to UART1 and keeps forwarding meanwhile; READY stays under normal flow
 control. The PC drops records of the old epoch and discards all old-epoch
 decoder state. Firmware update is specified in
@@ -354,8 +354,8 @@ with the hw-test firmware: CRC0 and its DMA, the WRDMA and WR_DONE framing,
 READY flow control and the UART1 control link (stage 5), and the C5 forwarding
 v2 records over 5 GHz Wi-Fi to a PC checker without loss (stage 6). The
 production C5 firmware (PC control v2 handshake and session control, AG32
-control forwarding) and the PC application's v2 data receiver remain migration
-work.
+control forwarding) and the PC application's v2 data receiver have since been
+implemented (`docs/PRODUCTION_FIRMWARE_PLAN.md`, M3 to M6).
 
 The current FPGA functional verification covers the real lifecycle/DVP path,
 continuous entropy streams, halfword pairing, AHB stalls/reset, and the SDK
