@@ -35,11 +35,17 @@ the nu3357 quantizer with NEAR=3 as its maximum error, K=0, FRAME_SIZE=224),
 - All firmware environments link with `linker/sram_fpga_reserved.ld`, which
   keeps the upper 64 KiB of SRAM (`0x20010000`) exclusive to the FPGA writer.
   It was previously named `bench_flash_rodata.ld` and used only by the bench.
-- Production firmware milestones M1 to M8 of `docs/PRODUCTION_FIRMWARE_PLAN.md`
+- Production firmware milestones M1 to M9 of `docs/PRODUCTION_FIRMWARE_PLAN.md`
   are done, bench-passed and merged to `main` in all three repositories. M8
   (2026-11-01) added the connection lifecycle: `DISCONNECT`, the `IN_USE`
   refusal, the `TAKEOVER` flag and `EVENT` `CONNECTION_ENDING`. The open work is
   the PC UI for the existing backend, listed in the PC repository's `plan.md`.
+- M9 (2026-11-02, bench-passed) lets `SAVE` name a target or single
+  parameters, the fourth amendment of `protocol/v2/CONTROL_UDP.md`. The saved
+  capture profile can now hold only some targets; the AG32 boots with factory
+  defaults for the rest. `ROI_SCALE`, `ROI_X` and `ROI_Y` are always saved
+  together. A target has at most 18 saved entries, so `push_profile` sends them
+  in one `SET` and the AG32 checks the window against the scale of that request.
 - The local `logic/board.bin` (untracked, provenance in
   `logic/board.bin.source.json`) was promoted on 2026-10-31 from batch
   `timing_batch_nu3357`, candidate `seed777_advanced_aggressive_timing_high`

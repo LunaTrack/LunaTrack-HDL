@@ -39,7 +39,7 @@ const CHUNK_END = 0x01;
 const REASON = { DENIED: 11, IN_USE: 13 };
 const EVENT = { CONNECTION_ENDING: 8 };
 const ENDING = { TAKEN_OVER: 1 };
-const OP = { GET: 0, SET: 1 };
+const OP = { GET: 0, SET: 1, SAVE: 2 };
 const LABEL_HANDSHAKE = Buffer.from('FV2HS');
 const LABEL_MESSAGE = Buffer.from('FV2MS');
 const LABEL_DATA = Buffer.from('FV2DK');
@@ -311,6 +311,12 @@ const messageList = [
   ['handshake_session_accept', packet(TYPE.HANDSHAKE, RESPONSE, 1, 1, acceptBody(conn2, 1), m2),
     'accepted session-mode response, same session_id, conn_id_2, data_flags 1; trailer keyed by conn_key_2'],
   ['ping_2', packet(TYPE.PING, 0, 1, 2, conn2, m2), 'PING txid 2 on connection 2'],
+  ['save_2',
+    packet(TYPE.CONFIGURE_CAPTURE, 0, 1, 3, configureBody(conn2, OP.SAVE, [entry(0xff, 2, 0), entry(0x14, 1, 0)]), m2),
+    'CONFIGURE_CAPTURE txid 3, SAVE every parameter of camera 2 and the window of camera 1'],
+  ['ack_save_2',
+    packet(TYPE.ACK, RESPONSE, 1, 3, Buffer.concat([conn2, Buffer.from([TYPE.CONFIGURE_CAPTURE, OP.SAVE, 0])]), m2),
+    'ACK txid 3 for the SAVE, count 0'],
   ['handshake_reject_in_use',
     packet(TYPE.HANDSHAKE, RESPONSE | NACK, 1, 1,
       Buffer.concat([Buffer.from([0, REASON.IN_USE]), Buffer.alloc(8), u32(0), Buffer.from([0]), str(input.pc_name)]),
@@ -392,6 +398,8 @@ for (const name of ['handshake_key_accept', 'ping_1', 'pong_1', 'start_1', 'star
 }
 assert(verify(golden.handshake_session_accept, connKey2, LABEL_MESSAGE));
 assert(verify(golden.ping_2, connKey2, LABEL_MESSAGE));
+assert(verify(golden.save_2, connKey2, LABEL_MESSAGE));
+assert(verify(golden.ack_save_2, connKey2, LABEL_MESSAGE));
 assert(!verify(golden.handshake_reject_bad_proof, connKey1, LABEL_MESSAGE), 'rejects are unauthenticated');
 assert.notEqual(golden.start_1.toString('hex'), golden.start_1_retransmit.toString('hex'));
 assert(verify(golden.event_connection_ending_2, connKey2, LABEL_MESSAGE));

@@ -29,6 +29,11 @@ so that a held device refuses a second PC unless it forces a takeover, and
 [Handshake flow](#handshake-flow) and
 [Liveness and connection end](#liveness-and-connection-end).
 
+A fourth amendment on 2026-11-02 lets `SAVE` name what it persists, so that one
+camera's settings can become boot defaults without the unsaved values of the
+others. A `SAVE` without entries still persists the whole domain. See
+[Configure requests](#configure-requests).
+
 Camera data uses [`DATA_RECORD.md`](DATA_RECORD.md) records. They are
 plaintext unless the connection negotiated encryption (see
 [Data encryption](#data-encryption)), are never authenticated, and are
@@ -276,20 +281,26 @@ defaults are in [`CONFIG_PARAMS.md`](CONFIG_PARAMS.md).
 | --- | --- | --- |
 | `GET` | parameters to read; `value` ignored and sent as 0 (a string entry sends L = 0). `param` `0xFF` reads every parameter of that target. | none |
 | `SET` | parameters with new values | Validates every entry first and applies none if any is invalid. Applied values are volatile until `SAVE`. |
-| `SAVE` | none | Persists every current value of that command's domain as the boot default. |
+| `SAVE` | none, or entries naming what to persist; `value` ignored and sent as 0 (a string entry sends L = 0). `param` `0xFF` names every saved parameter of that target. | Persists the current values as boot defaults: without entries every one of that command's domain, with entries only those named, while every other saved value stays as stored. Validates every entry first and persists none if any is invalid. |
 | `RESET` | none, or `param` `0xFF` entries naming targets | Restores the factory defaults of all, or of the named targets, and applies them. Volatile until `SAVE`. |
 
 The `ACK` result of a configure request is `op` u8, `count` u8 and the
 entries, in request order, with the values now in effect (a wildcard `GET`
 expands into one entry per parameter). Applied values can differ from
 requested ones: for example, the achieved XCLK after divider rounding or an
-exposure rounded to whole rows. `SAVE` and `RESET` without entries answer with
-`count` 0.
+exposure rounded to whole rows. `SAVE`, with or without entries, and `RESET`
+without entries answer with `count` 0.
+
+Naming any of `ROI_SCALE`, `ROI_X` and `ROI_Y` in a `SAVE` persists all three
+for that camera. The range of the window depends on the scale, so a window
+saved without its scale could be refused when the profile is applied at boot.
 
 A configure request fails with:
 
 - `INVALID_PARAM`: an unknown parameter, a wrong target or entry form, a value
-  out of range, a `SET` of a read-only parameter, or a malformed entry list.
+  out of range, a `SET` of a read-only parameter, a `SAVE` naming a parameter
+  that is not saved (read-only, `RAW_REG`, `CONFIRM`), or a malformed entry
+  list.
 - `INVALID_STATE`: a `SET` or `RESET` that would change a parameter marked
   *stopped* while capture is not `STOPPED`. The PC stops capture, configures,
   and restarts.
@@ -297,7 +308,8 @@ A configure request fails with:
   lowering `DATA_ENCRYPTION` without the confirmation entry.
 - `FAILED`: the AG32 could not apply an entry (an SCCB error). Entries before
   `detail` may have been applied; a `GET` shows the current values.
-- `TIMEOUT`: the AG32 did not answer.
+- `TIMEOUT`: the AG32 did not answer. A capture `SAVE` reads the values from
+  the AG32 first, so it then persists nothing.
 
 Every configure request is state-changing for the purposes of
 [Reliability](#reliability), including `GET`, so that its reply reflects the
@@ -835,5 +847,6 @@ The ESP32-C5 firmware implements this version, amendment included (production
 plan milestones M3 to M5 in
 [`../../docs/PRODUCTION_FIRMWARE_PLAN.md`](../../docs/PRODUCTION_FIRMWARE_PLAN.md)).
 The PC repo's protocol crate, client and simulator follow the amended text
-since milestone M6, and both follow the second amendment since milestone M7.
-Neither implements the third amendment yet (milestone M8).
+since milestone M6, the second amendment since milestone M7, the third since
+milestone M8 and the fourth since milestone M9. The C5 follows each amendment
+from the same milestone.

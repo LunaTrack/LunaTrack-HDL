@@ -176,6 +176,16 @@
       "hex": "43c5022200010200000004008877665547f6144f599268415079050609ec33d5"
     },
     {
+      "name": "save_2",
+      "description": "CONFIGURE_CAPTURE txid 3, SAVE every parameter of camera 2 and the window of camera 1",
+      "hex": "43c502030001030000001200887766550202ff020000000014010000000033f68760f618d5d93c922950dc5c3e22"
+    },
+    {
+      "name": "ack_save_2",
+      "description": "ACK txid 3 for the SAVE, count 0",
+      "hex": "43c50280010103000000070088776655030200be8ffd96c6146848fcdc6fbd6141c128"
+    },
+    {
       "name": "handshake_reject_in_use",
       "description": "rejected HANDSHAKE response to other-pc while connection 2 is active: reason IN_USE, reason_text is the holder pc_name test-pc, zero trailer",
       "hex": "43c502210301010000001700000d0000000000000000000000000007746573742d706300000000000000000000000000000000"
