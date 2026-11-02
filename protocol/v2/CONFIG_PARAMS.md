@@ -15,13 +15,15 @@ encoding and parameter numbers.
 - On every AG32 boot (a new `boot_id` in `HELLO`) the C5 sends the saved
   capture profile with `SET` before it allows `START_CAPTURE`.
 - `SET` and `RESET` change only the values in effect. `SAVE` writes them to
-  NVS as the boot defaults, so a tuning slider never wears the flash.
+  NVS as the boot defaults, so a tuning slider never wears the flash. It can
+  name a target or single parameters and then leaves every other saved value
+  alone ([configure requests](CONTROL_UDP.md#configure-requests)).
 - A factory reset (`DEVICE_ACTION` `FACTORY_RESET`) erases the saved values
   of both domains.
 
 ## Conventions
 
-- Parameter number `0x00` is reserved. `0xFF` is the wildcard of `GET` and
+- Parameter number `0x00` is reserved. `0xFF` is the wildcard of `GET`, `SAVE` and
   `RESET` entries and is not a parameter.
 - **Target** is *global* (`0xFF`), *camera* (0–2) or *string* (`0xFE`, string
   form, global).
@@ -123,6 +125,10 @@ Set camera 2 to manual exposure of 8 ms with gain 2×, as a
 
 Read everything of camera 0: `00 01 FF 00 00 00 00 00`.
 
-Require encryption from now on and save it, as two `CONFIGURE_DEVICE`
+Make the settings of camera 2 and the window of camera 1 boot defaults, leaving
+everything else as saved: `02 02 FF 02 00 00 00 00 14 01 00 00 00 00` (`ROI_X`
+also persists `ROI_SCALE` and `ROI_Y` of camera 1).
+
+Require encryption from now on and save only that, as two `CONFIGURE_DEVICE`
 requests: `01 01 01 FF 02 00 00 00` (raising needs no confirmation), then
-`02 00`.
+`02 01 01 FF 00 00 00 00`.
