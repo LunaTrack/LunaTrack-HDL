@@ -106,7 +106,7 @@ int Application::run() {
     log::ring().set_uart0_mirror(true);
 #endif
     // Hashes the flash image once, at boot, so HELLO answers at once later.
-    LOG_INFO("facial_v2 AG32 %s, reset cause %u", firmware_identity(), (unsigned) reset_cause);
+    LOG_INFO("LunaTrack AG32 %s, reset cause %u", firmware_identity(), (unsigned) reset_cause);
 
     // The cameras run from the XCLK of the default configuration (24.615 MHz from
     // the 320 MHz PLL for a 24 MHz request). Without it they cannot run.

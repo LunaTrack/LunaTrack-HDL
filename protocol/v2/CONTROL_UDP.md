@@ -34,6 +34,11 @@ camera's settings can become boot defaults without the unsaved values of the
 others. A `SAVE` without entries still persists the whole domain. See
 [Configure requests](#configure-requests).
 
+A fifth amendment on 2026-11-04 keeps with each stored session the `pc_name` of
+its last handshake, and `LIST_SESSIONS` reports it. The list no longer fits one
+response, so the request names its first entry and the result is one page. See
+[`DEVICE_ACTION`](#device_action).
+
 Camera data uses [`DATA_RECORD.md`](DATA_RECORD.md) records. They are
 plaintext unless the connection negotiated encryption (see
 [Data encryption](#data-encryption)), are never authenticated, and are
@@ -404,7 +409,7 @@ and the panic information the panic handler kept.
 | 2 | `REBOOT_AG32` | none | Stops capture, resets the AG32 through nRST and re-sends the saved capture profile. Answers `ACK` once accepted, since the AG32 bring-up outlasts the retransmissions ([Reliability](#reliability)); `EVENT` `AG32_REBOOTED` follows once `HELLO` succeeded, and an AG32 that stays silent is retried and recorded like at boot (fault 3). On an encrypted connection the C5 then ends the connection with `CONNECTION_ENDING` `REKEY`, since the new AG32 boot repeats its epochs under the data key ([Data encryption](#data-encryption)); the PC reconnects and gets `AG32_REBOOTED` on the new one. |
 | 3 | `ENTER_SETUP` | none | `ACK`, then `CONNECTION_ENDING` `RESTART`; the C5 restarts into setup mode. |
 | 4 | `FACTORY_RESET` | `confirm` u32 = `0x4D524643` | `ACK`, then `CONNECTION_ENDING` `RESTART`; the C5 then erases Wi-Fi credentials, sessions and all settings (the device key stays) and restarts into setup mode. A wrong `confirm` gets `DENIED`. |
-| 5 | `LIST_SESSIONS` | none | `ACK` with the session list below. |
+| 5 | `LIST_SESSIONS` | `first` u8: index of the first entry wanted | `ACK` with one page of the session list below. |
 | 6 | `REVOKE_SESSION` | `session_id` 8 bytes | Removes that session, or every session except the current one when `session_id` is zero. Revoking the current session gets `INVALID_PARAM`. |
 | 7 | `LOG_DELIVERED` | `area` u8, `generation` u32 | Marks that area generation as received by the PC, so the C5 stops pushing it on connection. A generation other than the area's current one gets `INVALID_PARAM`. |
 | 8 | `RECORD_NEXT_BOOT` | `arm` u8: 1 arm, 0 disarm | Arming saves the one-shot flag, discards any stored recording and starts erasing the recording area in the background; `DEVICE_INFO` log flags show the progress. Needs capture `STOPPED` (`INVALID_STATE`) and no update running (`UPDATE_ACTIVE`). Disarming keeps the erased area. |
@@ -415,9 +420,17 @@ and the panic information the panic handler kept.
 answers `ACK` before an action that restarts it, so the PC sees the result; a
 retransmission after the restart is lost with the connection.
 
-`LIST_SESSIONS` result: `total` u8, then `total` entries of `session_id` (8
-bytes), `idle_s` u32 (seconds since its last handshake) and `current` u8 (1
-for the session of this connection). The C5 stores at most 8 sessions.
+`LIST_SESSIONS` result: `total` u8 (all stored sessions), `count` u8 (entries in
+this page), then `count` entries of `session_id` (8 bytes), `idle_s` u32 (seconds
+since its last handshake), `current` u8 (1 for the session of this connection)
+and `pc_name` (1+L, L ≤ 32; the name in its last handshake, empty when that
+handshake gave none or the session predates this field). The C5 stores at most 8
+sessions.
+
+A page holds as many whole entries as fit the response, and always at least one
+when `first` is below `total`; `first` at or above `total` gets `count` 0. The PC
+asks again from `first` + `count` until it has `total` entries. Eight sessions
+with full names take two pages.
 
 ### `UPDATE_BEGIN`
 
@@ -848,5 +861,5 @@ plan milestones M3 to M5 in
 [`../../docs/PRODUCTION_FIRMWARE_PLAN.md`](../../docs/PRODUCTION_FIRMWARE_PLAN.md)).
 The PC repo's protocol crate, client and simulator follow the amended text
 since milestone M6, the second amendment since milestone M7, the third since
-milestone M8 and the fourth since milestone M9. The C5 follows each amendment
-from the same milestone.
+milestone M8, the fourth since milestone M9 and the fifth since milestone M10.
+The C5 follows each amendment from the same milestone.

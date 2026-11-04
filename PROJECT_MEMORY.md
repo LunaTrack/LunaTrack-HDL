@@ -46,6 +46,11 @@ the nu3357 quantizer with NEAR=3 as its maximum error, K=0, FRAME_SIZE=224),
   defaults for the rest. `ROI_SCALE`, `ROI_X` and `ROI_Y` are always saved
   together. A target has at most 18 saved entries, so `push_profile` sends them
   in one `SET` and the AG32 checks the window against the scale of that request.
+- M10 (2026-11-04, branch `feature/session-names`, not yet bench-tested) keeps with
+  each stored session the `pc_name` of its last handshake, the fifth amendment of
+  `protocol/v2/CONTROL_UDP.md`. `LIST_SESSIONS` now takes `first` and answers one
+  page, because eight full names do not fit the 256-byte body limit. An empty name
+  means the name is unknown.
 - The local `logic/board.bin` (untracked, provenance in
   `logic/board.bin.source.json`) was promoted on 2026-10-31 from batch
   `timing_batch_nu3357`, candidate `seed777_advanced_aggressive_timing_high`
