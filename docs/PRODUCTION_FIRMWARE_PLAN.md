@@ -226,7 +226,7 @@ A power loss during AG32 programming heals on the next boot, because the C5 stil
 Single panics, Wi-Fi drops, one-off FAULTs and PC loss stay recoverable: restart the AG32 or reconnect.
 
 **SETUP mode:**
-- SoftAP on 2.4 GHz for phone compatibility. SSID `facial-v2-XXXX` (from the device_id), WPA2 with the device key as the password. Captive-portal DNS, and an HTTP server at 192.168.4.1 serving an embedded, gzipped HTML page plus a JSON API.
+- SoftAP on 2.4 GHz for phone compatibility. SSID `<device name>-Setup`, `LunaTrack-XXXX-Setup` with no stored name (from the device_id), WPA2 with the device key as the password. Captive-portal DNS, and an HTTP server at 192.168.4.1 serving an embedded, gzipped HTML page plus a JSON API.
 - **Pages:** status and fault cause, versions, boot history; Wi-Fi (scan list of both bands, SSID and password, STA band, test connect); device (name, show or regenerate the key — regenerating revokes every session and changes the AP password); logs (C5 and AG32 ring, polled); firmware upload; reboot to normal; factory reset.
 - **Entry:** a fault, no credentials, the `DEVICE_ACTION ENTER_SETUP` command, or SW3 (GPIO28) held 3 s.
 - **Timeout:** if the cause was transient (STA failure with stored credentials, or an AG32 or camera fault) and no client has joined for 10 min, reboot and try normal mode again.

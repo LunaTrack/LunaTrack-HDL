@@ -104,7 +104,7 @@ The C5 handles device parameters alone. All are global except the string.
 | `0x08` | `STATUS_LED_BRIGHTNESS` | global | 0–255 | 32 | Brightness of the status LED in its idle and streaming states. |
 | `0x09` | `STATUS_LED_CAPTURE_OFF` | global | 0–1 | 0 | 1 = the status LED is dark while capture is `RUNNING`, so it does not light the scene. Booting, connecting, update, setup mode and failsafe indications ignore this setting and the brightness. |
 | `0x0A` | `DEBUG_ENABLE` | global | 0–1 | 0 | Allows `RAW_REG` and `DEVICE_ACTION` `TEST_FAULT`. |
-| `0x20` | `DEVICE_NAME` | string | 1–32 UTF-8 bytes | `facial-v2-XXXX` | Name in `DISCOVERY`; `XXXX` is the last two `device_id` bytes in hexadecimal. |
+| `0x20` | `DEVICE_NAME` | string | 1–32 UTF-8 bytes | `LunaTrack-XXXX` | Name in `DISCOVERY`; `XXXX` is the last two `device_id` bytes in hexadecimal. |
 | `0x7F` | `CONFIRM` | global | `0x4D524643` | — | Confirmation entry, not a setting. It must appear in a `SET` that lowers `DATA_ENCRYPTION`; it is ignored otherwise, also with another value, and is not echoed. |
 
 Wi-Fi credentials and the device key are deliberately absent: control is not
