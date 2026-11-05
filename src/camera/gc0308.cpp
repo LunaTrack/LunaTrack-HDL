@@ -34,7 +34,8 @@ constexpr RegValue PAGE0_OVERRIDES[] = {
     { 0x25U, 0x0FU },
     // sync_mode: HSYNC high valid (high during pixels), VSYNC low valid, PCLK allowed
     // around VSYNC and HSYNC (bits 4 and 5) and not gated in blanking (bit 3 clear),
-    // so PCLK runs all the time. "Valid" means the level during the frame: with
+    // so PCLK runs in blanking, and only the subsampler gates it (P1:0x53 bit 7),
+    // while pixels are out. "Valid" means the level during the frame: with
     // VSYNC high valid (0x33) VSYNC stayed high (2.77 V average) and dvp.sv, which
     // treats VSYNC high as blanking, captured nothing. Low valid makes VSYNC high only
     // between frames, where dvp.sv resets its counters and arms capture on PCLK edges.
@@ -61,9 +62,13 @@ constexpr RegValue PAGE0_OVERRIDES[] = {
 };
 
 constexpr RegValue PAGE1_OVERRIDES[] = {
-    // Bayer_mode: bit 7 clear so PCLK is not gated while subsampling; the low bits
-    // keep the 0x03 tail-pixel limit the sensor reports after the default table.
-    { 0x53U, 0x03U },
+    // Bayer_mode: bit 7 gates PCLK on the pixels the subsampler skips. dvp.sv takes one
+    // pixel per PCLK edge while HSYNC is high, so with it clear each kept pixel takes two
+    // edges: a row fills after 112 of them, 224 sensor columns left of centre over 448
+    // sensor rows, a vertically squeezed image. esp32-camera sets it too. It has no
+    // effect at 1:1. The low bits keep the 0x03 tail-pixel limit the sensor reports
+    // after the default table.
+    { 0x53U, 0x83U },
     // Subsample 1/2 in rows and columns, SUBMODE 0x03 and no N1/N2 offsets, as in Linux.
     { 0x54U, 0x22U },
     { 0x55U, 0x03U },
