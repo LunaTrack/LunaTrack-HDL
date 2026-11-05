@@ -237,7 +237,8 @@ The `hw-test` firmware runs stage 2 after the stage 1 clock report:
      read a wandering 1.7 to 2.8 MHz, 0x03 (PCLK 10 mA, data 4 mA) a steady 10 MHz,
      0x17 (stronger data) 3.9 to 7 MHz. After the short was removed, 0x15 reads a
      steady 10 MHz.
-   - P1:0x53 = 0x03: PCLK not gated while subsampling (bit 7 clear).
+   - P1:0x53 = 0x83: PCLK gated on the pixels the subsampler skips (bit 7 set). The
+     first setting, 0x03, left it running; see stage 3.
    - Output size as the mainline Linux driver does it: the sensor window stays
      648x488, the subsampler halves it (P1:0x54 = 0x22, P1:0x55 = 0x03,
      P1:0x56..0x59 = 0) and the crop window (0x46 = 0x80, y0 8, x0 48, 224x224)
@@ -262,7 +263,7 @@ Pass criteria:
 | Default table | only a few registers differ on read-back (status or self-clearing registers); note which | |
 | Settings | 0 differ on both pages, immediately and after 300 ms | |
 | Report | 0x24=0xB1, 0x25=0x0F, 0x26=0x32, 0x28=0x00, sensor window 648x488, P1:0x54=0x22, crop on at x 48 y 8, 224x224 | |
-| PCLK2 at TP24 | steady 10 MHz on the S3 counter, about 1.44 V DC | Pass (console test 2026-10-23) |
+| PCLK2 at TP24 | steady 10 MHz on the S3 counter, about 1.44 V DC, with P1:0x53 = 0x03 (`w` on page 1); the 0x83 default gates PCLK at 1/2 subsampling, so the count is lower | Pass (console test 2026-10-23, at 0x03) |
 | +2V8 and current | +2V8 at 2.8 V with the camera running; note the input current increase | |
 
 The S3 counter is a pessimistic receiver for the 2.8 V camera signals: its input
@@ -334,9 +335,11 @@ How to read the frame report:
   `c 2` each saw `capture_status` go HIGH, and `s 10 0`, `s 10 1` and `s 10 2`
   ran without errors or `ahb_ovf`.
 - If PCLK keeps running while the subsampler skips pixels (P1:0x53 bit 7 clear),
-  each skipped pixel would also be clocked in. The row would then fill after 112
-  output pixels, each followed by a skipped one, and the PNG would show the left
-  half of the view stretched to twice its width.
+  each skipped pixel is also clocked in. The row fills after 112 output pixels,
+  each followed by a skipped one, and the image shows the left half of the view
+  stretched to twice its width. Bring-up ran this way with 0x03 and the visual
+  check missed it; the PC app later showed it as a vertically squeezed, off-centre
+  image at the wide `ROI_SCALE`. P1:0x53 is now 0x83.
 
 Pass criteria:
 
