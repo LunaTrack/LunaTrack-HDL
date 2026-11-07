@@ -142,6 +142,11 @@ std::uint32_t XclkController::predict_khz(std::uint32_t xclk_khz) const {
     return (std::uint32_t) ((this->source_hz / divider + HZ_PER_KHZ / 2U) / HZ_PER_KHZ);
 }
 
+std::uint32_t XclkController::predict_hz(std::uint32_t xclk_khz) const {
+    if (this->source_hz == 0U || xclk_khz == 0U) return 0U;
+    return (std::uint32_t) (this->source_hz / choose_xclk_divider(this->source_hz, (std::uint64_t) xclk_khz * HZ_PER_KHZ));
+}
+
 XclkStatus XclkController::configure(std::uint32_t xclk_mhz) {
     return this->configure_khz(xclk_mhz * KHZ_PER_MHZ);
 }

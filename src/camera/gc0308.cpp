@@ -44,7 +44,8 @@ constexpr RegValue PAGE0_OVERRIDES[] = {
     // clk_div_mode: no division, as in Linux. PCLK is one per two MCLK cycles: a
     // 20 MHz XCLK measured a steady 10 MHz at TP24, and 0x11 gave 5 MHz. The 24.615
     // MHz XCLK gives about 12.3 MHz, under the 14 MHz FPGA constraint and 13 SYSCLK
-    // cycles per pixel for the dvp.sv handshake (11 needed).
+    // cycles per pixel for the dvp.sv handshake (11 needed); turbo's 27.826 MHz
+    // gives 13.9 MHz and 11.5 cycles.
     { 0x28U, 0x00U },
     // PAD_drv: the datasheet default, sync 8 mA, data 6 mA, PCLK 4 mA. The table
     // writes 0x00 (all weakest). PCLK readings that depended on these drive settings

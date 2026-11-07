@@ -21,9 +21,16 @@ echo "PASS: MCU v2 protocol and golden vector"
 "$output_dir/test_transport_service"
 echo "PASS: MCU capture lifecycle and transport service"
 
-"$cxx" "${compiler_flags[@]}" tests/mcu/test_capture_config.cpp src/camera/capture_config.cpp src/log/log_ring.cpp \
+"$cxx" "${compiler_flags[@]}" tests/mcu/test_capture_config.cpp src/camera/capture_config.cpp src/camera/camera_timing.cpp src/log/log_ring.cpp \
     -o "$output_dir/test_capture_config"
-"$output_dir/test_capture_config"
-echo "PASS: MCU capture parameters and log ring"
+# The timing vectors are checked into testdata for the PC simulator; set
+# UPDATE_TIMING_VECTORS=1 to rewrite them after a reviewed timing change.
+"$output_dir/test_capture_config" "$output_dir/camera_timing_vectors.json"
+if [[ ${UPDATE_TIMING_VECTORS:-0} == 1 ]]; then
+    cp "$output_dir/camera_timing_vectors.json" testdata/camera_timing_vectors.json
+fi
+cmp "$output_dir/camera_timing_vectors.json" testdata/camera_timing_vectors.json \
+    || { echo "testdata/camera_timing_vectors.json is stale; rerun with UPDATE_TIMING_VECTORS=1" >&2; exit 1; }
+echo "PASS: MCU capture parameters, camera timing and log ring"
 
 CXX="$cxx" SDK_CRC_HOST_TEST_OUTPUT_DIR="$output_dir" bash scripts/test/test_sdk_crc_qualification.sh

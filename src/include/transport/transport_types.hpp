@@ -90,7 +90,13 @@ enum class ControlReason : std::uint8_t { UNSUPPORTED = 5U, BUSY = 6U, FAILED = 
 constexpr std::uint8_t CONTROL_NO_DETAIL = 0xFFU;
 
 // Unsolicited EVENT codes.
-enum class ControlEvent : std::uint8_t { BOOTED = 1U, CAPTURE_STATE = 2U, CAPTURE_FAULT = 3U, CAMERA_FAULT = 4U };
+enum class ControlEvent : std::uint8_t {
+    BOOTED = 1U,
+    CAPTURE_STATE = 2U,
+    CAPTURE_FAULT = 3U,
+    CAMERA_FAULT = 4U,
+    CAMERA_TIMING_MARGIN = 5U // the drift watchdog raised a camera's Hb
+};
 
 // Capture lifecycle reported in TransportStatus. FAULT is latched until RESTART.
 enum class CaptureState : std::uint8_t { STOPPED = 0U, STARTING = 1U, RUNNING = 2U, STOPPING = 3U, FAULT = 4U };

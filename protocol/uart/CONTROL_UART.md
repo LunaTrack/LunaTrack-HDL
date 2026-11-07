@@ -247,6 +247,7 @@ rare; at 921,600 baud a full 240-byte frame takes about 2.7 ms on the wire.
 | 2 | `CAPTURE_STATE` | `capture_state` u8, `capture_epoch` u16; sent when the state changes other than in reply to a request, for example on a fault |
 | 3 | `CAPTURE_FAULT` | fault code u8, `capture_epoch` u16 |
 | 4 | `CAMERA_FAULT` | camera u8, camera fault code u8 |
+| 5 | `CAMERA_TIMING_MARGIN` | camera u8, Hb in effect u16, margin steps u8; the drift watchdog lengthened the camera's row ([`../../docs/CAMERA_TIMING.md`](../../docs/CAMERA_TIMING.md#drift-watchdog)) |
 
 `BOOTED` is the first frame after start-up other than the start-up's `LOG`
 lines, sent once the cameras are brought up and requests are served. It lets the C5 notice an AG32 restart without waiting

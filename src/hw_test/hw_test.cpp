@@ -21,8 +21,8 @@ using transport::GPIO9_AHB_OVF;
 using transport::GPIO9_CAPTURE_CTRL;
 
 // The production application requests this XCLK; the test checks the same value.
-// The 320 MHz PLL divides it to 24.615 MHz (divider 13), so PCLK is about 12.3 MHz.
-constexpr std::uint32_t XCLK_MHZ = 24U;
+// The 640 MHz PLL divides it to 24.615 MHz (divider 26), so PCLK is about 12.3 MHz.
+constexpr std::uint32_t XCLK_KHZ = 24615U;
 
 // C5 READY is GPIO3 bit 0 (package pin 44), an input to the AG32.
 constexpr std::uint8_t GPIO3_C5_READY = 0x01U;
@@ -77,12 +77,12 @@ void HwTest::run() {
     this->report_clocks();
 
     // The cameras cannot run without XCLK, so a failure here ends the test.
-    const clock::XclkStatus xclk_status = this->xclk_controller.configure(XCLK_MHZ);
+    const clock::XclkStatus xclk_status = this->xclk_controller.configure_khz(XCLK_KHZ);
     ASSERT_MSG(xclk_status == clock::XclkStatus::OK, "failed to configure camera XCLK");
 
-    // XclkController::configure() moved SYSCLK through HSI and back; confirm it returned.
+    // XclkController::configure_khz() moved SYSCLK through HSI and back; confirm it returned.
     std::printf("SYSCLK after XCLK setup: %u Hz\n", (unsigned) SYS_GetSysClkFreq());
-    std::printf("XCLK requested %u MHz, set to %u Hz\n", (unsigned) XCLK_MHZ, (unsigned) this->xclk_controller.xclk_hz());
+    std::printf("XCLK requested %u kHz, set to %u Hz\n", (unsigned) XCLK_KHZ, (unsigned) this->xclk_controller.xclk_hz());
 
     this->run_camera_stage();
 

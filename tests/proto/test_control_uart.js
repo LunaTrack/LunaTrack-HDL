@@ -202,9 +202,9 @@ badLength.writeUInt16LE(crc16Ccitt(badLength.subarray(0, 8)), 8);
 assert.equal(parse(Buffer.concat([cobsEncode(badLength), Buffer.from([0])])), null);
 assert.equal(parse(golden.hello.subarray(0, golden.hello.length - 1)), null);
 
-// The largest wildcard GET reply of one camera fits in one frame: 21 parameters
-// (0x10-0x21 and 0x40-0x42, RAW_REG excluded) plus request type, op and count.
-assert(1 + 2 + 21 * 6 <= MAX_PAYLOAD);
+// The largest wildcard GET reply of one camera fits in one frame: 26 parameters
+// (0x10-0x23 and 0x40-0x45, RAW_REG excluded) plus request type, op and count.
+assert(1 + 2 + 26 * 6 <= MAX_PAYLOAD);
 // The C5 splits a SET into at most 39 entries per frame.
 assert.equal(Math.floor((MAX_PAYLOAD - 2) / 6), 39);
 

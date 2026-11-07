@@ -68,7 +68,7 @@ The ACK echoes the entries with their **applied** values. For example, the achie
 
 | Param | Target | Live? | Meaning |
 |---|---|---|---|
-| `XCLK_KHZ` | global | stopped | Requested XCLK. The reply gives the achieved value (320 MHz / N). Limited so PCLK = XCLK/2 ≤ 14 MHz. |
+| `XCLK_KHZ` | global | stopped | Requested XCLK. The reply gives the achieved value (640 MHz / N). Limited so PCLK = XCLK/2 ≤ 14 MHz. |
 | `LED_PWM_HZ` | global | live | IR PWM frequency, within the MT9284 EN-dimming range. |
 | `LED_POLICY` | global | live | 0 off, 1 on only while capturing (default), 2 always. |
 | `LED_DUTY` | cam | live | 0–1000 ‰ on that camera's IR channel (cam0→E0, cam1→E1, cam2→F). Clamped by a compile-time eye-safety cap. |

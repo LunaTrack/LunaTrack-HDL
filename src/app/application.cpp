@@ -108,8 +108,8 @@ int Application::run() {
     // Hashes the flash image once, at boot, so HELLO answers at once later.
     LOG_INFO("LunaTrack AG32 %s, reset cause %u", firmware_identity(), (unsigned) reset_cause);
 
-    // The cameras run from the XCLK of the default configuration (24.615 MHz from
-    // the 320 MHz PLL for a 24 MHz request). Without it they cannot run.
+    // The cameras run from the XCLK of the default configuration (24.615 MHz,
+    // 640 MHz PLL / 26). Without it they cannot run.
     const camera::CaptureConfig defaults {};
     const clock::XclkStatus     xclk_status = this->xclk_controller.configure_khz((std::uint32_t) defaults.global.xclk_khz);
     ASSERT_MSG(xclk_status == clock::XclkStatus::OK, "failed to configure camera XCLK");
@@ -142,6 +142,7 @@ int Application::run() {
         this->transport_service.poll();
         this->exclude_failed_cameras();
         this->camera_service.poll();
+        this->capture_control.poll_watchdog(uptime_ms());
         this->capture_control.update_leds(this->transport_service.status().capture_state);
         this->ir_led.poll(uptime_ms());
     }
