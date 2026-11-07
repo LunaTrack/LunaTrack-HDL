@@ -64,6 +64,7 @@ typedef struct packed {
     squant res_q;
     boolean valid;
     boolean frame_end;
+    boolean frame_bad; // with frame_end: end the frame with the long delimiter
     u2 sel;
 } res_t;
 

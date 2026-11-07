@@ -28,6 +28,7 @@ module PIXEL_CDC(
             pixel_sync.x <= pixel.x;
             pixel_sync.yeq0 <= pixel.yeq0;
             pixel_sync.frame_end <= pixel.frame_end;
+            pixel_sync.frame_bad <= pixel.frame_bad;
         end
 endmodule
 
@@ -420,14 +421,17 @@ module DPCM3_PIPELINE(
     u8 quant_data;
     fsize quant_x, writeback_x;
     boolean quant_frame_end, writeback_frame_end;
+    boolean quant_frame_bad, writeback_frame_bad;
     u8 quant_input_data, quant_input_predictor;
     fsize quant_input_x;
-    boolean quant_input_frame_end, quant_input_valid;
+    boolean quant_input_frame_end, quant_input_frame_bad, quant_input_valid;
     u2 quant_input_sel;
     fsize writeback_x_chain[consts::DPCM_QUANT_LATENCY];
     logic [consts::DPCM_QUANT_LATENCY-1:0] writeback_end_chain;
+    logic [consts::DPCM_QUANT_LATENCY-1:0] writeback_bad_chain;
     assign writeback_x = writeback_x_chain[consts::DPCM_QUANT_LATENCY-1];
     assign writeback_frame_end = writeback_end_chain[consts::DPCM_QUANT_LATENCY-1];
+    assign writeback_frame_bad = writeback_bad_chain[consts::DPCM_QUANT_LATENCY-1];
 
     // Use fixed field accesses instead of packed-pixel variable part selects.
     // Snapshot the selected live pixel before quantizer arithmetic. The last
@@ -438,16 +442,19 @@ module DPCM3_PIPELINE(
                 quant_data = pixels[0].data;
                 quant_x = pixels[0].x;
                 quant_frame_end = pixels[0].frame_end;
+                quant_frame_bad = pixels[0].frame_bad;
             end
             2'd1: begin
                 quant_data = pixels[1].data;
                 quant_x = pixels[1].x;
                 quant_frame_end = pixels[1].frame_end;
+                quant_frame_bad = pixels[1].frame_bad;
             end
             default: begin
                 quant_data = pixels[2].data;
                 quant_x = pixels[2].x;
                 quant_frame_end = pixels[2].frame_end;
+                quant_frame_bad = pixels[2].frame_bad;
             end
         endcase
     end
@@ -460,12 +467,15 @@ module DPCM3_PIPELINE(
         quant_input_sel <= sel2;
         quant_input_x <= quant_x;
         quant_input_frame_end <= quant_frame_end;
+        quant_input_frame_bad <= quant_frame_bad;
         // Match all quantizer stages for WRBACK/residual metadata.
         writeback_x_chain[0] <= quant_input_x;
         for (integer i = 1; i < consts::DPCM_QUANT_LATENCY; i = i + 1)
             writeback_x_chain[i] <= writeback_x_chain[i-1];
         writeback_end_chain <=
             {writeback_end_chain[consts::DPCM_QUANT_LATENCY-2:0], quant_input_frame_end};
+        writeback_bad_chain <=
+            {writeback_bad_chain[consts::DPCM_QUANT_LATENCY-2:0], quant_input_frame_bad};
     end
 
     MED_PREDICTOR med_predictor(
@@ -529,6 +539,7 @@ module DPCM3_PIPELINE(
 
     always_ff @(posedge clk) begin
         res_out.frame_end <= writeback_frame_end;
+        res_out.frame_bad <= writeback_frame_bad;
         res_out.res_q <= res_q;
         res_out.sel <= sel3;
     end

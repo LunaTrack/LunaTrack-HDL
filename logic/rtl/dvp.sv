@@ -10,6 +10,9 @@ typedef struct packed {
 	fsize x;
 	boolean yeq0;
     boolean frame_end;
+    // With frame_end: a HREF line of this frame had more or fewer than
+    // FRAME_SIZE PCLK edges, so the frame is shifted or incomplete.
+    boolean frame_bad;
 
     logic req_valid;
 } pixel_t;
@@ -47,6 +50,8 @@ module DVP_CAPTURE(
     fsize y;
     boolean href_prev;
     boolean row_full;
+    // Set by a line with a wrong PCLK edge count; cleared in VSYNC blanking.
+    boolean frame_bad;
 
     assign active = capture_gate_ff3;
 
@@ -57,6 +62,7 @@ module DVP_CAPTURE(
             pixel.req_valid <= 0;
             row_full <= 0;
             href_prev <= 0;
+            frame_bad <= 0;
             capture_gate_ff1 <= 0;
             capture_gate_ff2 <= 0;
             capture_gate_ff3 <= 0;
@@ -70,6 +76,7 @@ module DVP_CAPTURE(
                 pixel.req_valid <= 0;
                 row_full <= 0;
                 href_prev <= 0;
+                frame_bad <= 0;
                 capture_gate_ff3 <= 0;
             end else begin
                 // VSYNC blanking clears HREF history so the frame's first row is not miscounted.
@@ -79,17 +86,25 @@ module DVP_CAPTURE(
                     x <= 0;
                     y <= 0;
                     row_full <= 0;
+                    frame_bad <= 0;
                     capture_gate_ff3 <= capture_gate_ff2;
                 end else if (!dvp.HSYNC) begin
                     // x clears while HREF is low; y advances on the HREF falling edge.
+                    // A line that ends before FRAME_SIZE pixels is short.
                     x <= 0;
                     row_full <= 0;
-                    if (href_prev && capture_gate_ff3) y <= y + 1;
+                    if (href_prev && capture_gate_ff3) begin
+                        y <= y + 1;
+                        if (!row_full) frame_bad <= 1;
+                    end
                 end else if (capture_gate_ff3 && !row_full) begin
-                    // Accept the first FRAME_SIZE pixels of a row; extra pixels are dropped.
+                    // Accept the first FRAME_SIZE pixels of a row.
                     pixel.req_valid <= ~pixel.req_valid;
                     if (x == consts::FRAME_SIZE - 1) row_full <= 1;
                     else x <= x + 1;
+                end else if (capture_gate_ff3) begin
+                    // A pixel after a full row: the line is too long; it is dropped.
+                    frame_bad <= 1;
                 end
             end
         end
@@ -102,5 +117,7 @@ module DVP_CAPTURE(
         pixel.x <= x;
         pixel.yeq0 <= y == 0;
         pixel.frame_end <= (x == consts::FRAME_SIZE - 1) && (y == consts::FRAME_SIZE - 1);
+        // Errors of earlier lines only: the last line ends after frame_end.
+        pixel.frame_bad <= frame_bad;
     end
 endmodule

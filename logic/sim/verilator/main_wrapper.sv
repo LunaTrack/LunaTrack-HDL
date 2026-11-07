@@ -8,7 +8,7 @@ module main_wrapper(
     output logic [1:0] htrans,
     output logic [2:0] hsize, hburst, interrupts,
     output u32 haddr, hwdata,
-    output logic residual_valid, residual_end,
+    output logic residual_valid, residual_end, residual_bad,
     output int signed residual_q,
     output u2 residual_sel,
     output int unsigned channels, frame_size, near_value, sq_size, rice_k,
@@ -85,6 +85,7 @@ module main_wrapper(
     assign active = dut.main.dvp_active_vec;
     assign residual_valid = dut.main.residual.valid;
     assign residual_end = dut.main.residual.frame_end;
+    assign residual_bad = dut.main.residual.frame_bad;
     assign residual_q = 32'($signed(dut.main.residual.res_q));
     assign residual_sel = dut.main.residual.sel;
     for (genvar c=0;c<$size(dut.main.pixels);c++) assign req[c]=dut.main.pixels[c].req_valid;
