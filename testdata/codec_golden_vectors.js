@@ -42,7 +42,8 @@ const FRAMES = [
 
 // MSB-first bit string packed into 16-bit halfwords stored little-endian,
 // the stream layout of the AHB words and the PC decoder. Each frame ends with
-// the delimiter words 0x0000 0x0001; the last partial halfword is zero padded.
+// the delimiter words 0x0000 0x0001, or 0x0000 0x0000 0x0001 when the FPGA saw a
+// sensor line of the wrong length; the last partial halfword is zero padded.
 class StreamWriter {
     constructor() { this.bits = []; }
     put(data, length) {
@@ -81,6 +82,16 @@ function build() {
             reconstructionSha256: sha256(result.reconstructed) };
     });
     const bytes = stream.bytes();
+    // The same two frames, the first one flagged bad: a decoder drops it and
+    // still recovers the second one.
+    const badStream = new StreamWriter();
+    FRAMES.forEach((frame, index) => {
+        encodeFrame(frame.pixels, CODEC, code => badStream.put(code.data, code.length));
+        badStream.put(0x0000, 16);
+        if (index === 0) badStream.put(0x0000, 16);
+        badStream.put(0x0001, 16);
+    });
+    const badBytes = badStream.bytes();
     return {
         description: 'Golden vectors of the active codec. Regenerate with node testdata/codec_golden_vectors.js --write.',
         codec: { ...CODEC, sqSize, maxQ, quantization: quantizer.description,
@@ -93,6 +104,10 @@ function build() {
         stream: { frames: FRAMES.map(frame => frame.name), bits: stream.bits.length, bytes: bytes.length,
             first32Hex: bytes.subarray(0, 32).toString('hex'), sha256: sha256(bytes),
             completeHalfwordsSha256: sha256(bytes.subarray(0, 2 * Math.floor(stream.bits.length / 16))) },
+        badFrameStream: { frames: FRAMES.map(frame => frame.name), badFrames: [FRAMES[0].name],
+            delimiter: '0x0000 0x0001', badDelimiter: '0x0000 0x0000 0x0001',
+            bits: badStream.bits.length, bytes: badBytes.length, sha256: sha256(badBytes),
+            completeHalfwordsSha256: sha256(badBytes.subarray(0, 2 * Math.floor(badStream.bits.length / 16))) },
         samples: [[0, 0], [1, 0], [0, 2], [128, 124], [140, 128], [100, 109], [255, 0], [0, 255], [3, 0], [252, 255]]
             .map(([x, p]) => ({ x, p, ...quantize(x, p, CODEC.near, CODEC.quantizer) })),
     };

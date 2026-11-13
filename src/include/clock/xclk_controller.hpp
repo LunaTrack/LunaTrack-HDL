@@ -31,8 +31,11 @@ public:
     // touching the PLL; 0 before the first configure().
     std::uint32_t predict_khz(std::uint32_t xclk_khz) const;
 
+    // The same in Hz, exactly as xclk_hz() would report it after that configure.
+    std::uint32_t predict_hz(std::uint32_t xclk_khz) const;
+
     // XCLK in Hz after the last successful configure(), from the rounded divider;
-    // 0 before the first one. With the 320 MHz PLL a 24 MHz request gives 24.615 MHz.
+    // 0 before the first one. With the 640 MHz PLL a 24,615 kHz request gives 24.615 MHz.
     std::uint32_t xclk_hz() const {
         return this->achieved_hz;
     }

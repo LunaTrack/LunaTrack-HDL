@@ -39,6 +39,12 @@ its last handshake, and `LIST_SESSIONS` reports it. The list no longer fits one
 response, so the request names its first entry and the result is one page. See
 [`DEVICE_ACTION`](#device_action).
 
+A sixth amendment on 2026-11-07 adds turbo mode: the capture parameters
+`TURBO_ENABLE`, `FPS_TARGET`, `FPS_UNLOCK` and the read-only `FRAME_RATE`,
+`FRAME_RATE_MAX` and `READOUT_MODE`
+([`CONFIG_PARAMS.md`](CONFIG_PARAMS.md)), the minimums 5 for `VBLANK_ROWS`
+and 84 for `HBLANK_PIXELS`, and the `EVENT` `CAMERA_TIMING_MARGIN`.
+
 Camera data uses [`DATA_RECORD.md`](DATA_RECORD.md) records. They are
 plaintext unless the connection negotiated encryption (see
 [Data encryption](#data-encryption)), are never authenticated, and are
@@ -570,6 +576,7 @@ that grow (`RECORDING` while it is recorded, `CURRENT_BOOT`), `total` and bit
 | 6 | `UPDATE_PROGRESS` | `UPDATE_STATUS` result bytes |
 | 7 | `ENCRYPTION_POLICY` | previous `DATA_ENCRYPTION` u8, new u8 |
 | 8 | `CONNECTION_ENDING` | `reason` u8, `pc_name` (1+L, L ≤ 32; the new PC's name for `reason` 1 `TAKEN_OVER`, empty otherwise); sent just before the C5 ends this connection, see [Liveness and connection end](#liveness-and-connection-end) |
+| 9 | `CAMERA_TIMING_MARGIN` | camera u8, Hb in effect u16, margin steps u8; the AG32's drift watchdog lengthened that camera's row, so its frame rate may be lower ([`../../docs/CAMERA_TIMING.md`](../../docs/CAMERA_TIMING.md#drift-watchdog)) |
 
 `LOG`, `LOG_DATA` and `EVENT` carry flags 0 and attempt 1. Their txid is one
 C5 counter that starts at 1 for each connection and is independent of the

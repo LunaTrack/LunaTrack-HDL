@@ -91,7 +91,9 @@ private:
     void       set_fault(std::size_t camera, CameraFault fault);
     void       bring_up(std::size_t camera, const CaptureConfig& config, std::uint32_t xclk_hz);
 
-    static constexpr std::size_t QUEUE_CAPACITY = 160U;
+    // A configure request plans at most 3 x (25 timing + 22 parameter) operations
+    // plus 39 raw writes (CaptureControl::OPS_MAX).
+    static constexpr std::size_t QUEUE_CAPACITY = 256U;
 
     SccbBus                               bus {};
     Gc0308                                sensor { this->bus };

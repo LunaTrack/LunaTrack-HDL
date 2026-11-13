@@ -11,6 +11,7 @@ module RICE3_PIPELINE(
     uquant zigzag;
     boolean zigzag_valid;
     boolean zigzag_frame_end;
+    boolean zigzag_frame_bad;
     u2 zigzag_sel;
     
     logic [consts::SQ_SIZE-consts::K-1:0] quotient;
@@ -27,12 +28,15 @@ module RICE3_PIPELINE(
         end
     endgenerate
 
-    u2 marker_remaining[3];
+    // Delimiter words still to emit, as a right-shifting thermometer: a good
+    // frame ends with 3'b011 (0x0000 0x0001), a bad one with 3'b111
+    // (0x0000 0x0000 0x0001). The last word is the one emitted at 3'b001.
+    logic [2:0] marker_remaining[3];
     logic [2:0] marker_grant;
     wire marker_pending = |marker_grant;
     wire marker_emit = !zigzag_valid && marker_pending;
     wire u2 marker_sel = {marker_grant[2], marker_grant[1]};
-    wire marker_last = (marker_grant[0] && marker_remaining[0][0]) || (marker_grant[1] && marker_remaining[1][0]) || (marker_grant[2] && marker_remaining[2][0]);
+    wire marker_last = (marker_grant[0] && !marker_remaining[0][1]) || (marker_grant[1] && !marker_remaining[1][1]) || (marker_grant[2] && !marker_remaining[2][1]);
 
     // Static priority is independent of metadata on invalid residual cycles.
     assign marker_grant[0] = marker_remaining[0] != 0;
@@ -46,16 +50,16 @@ module RICE3_PIPELINE(
             marker_remaining[2] <= 0;
         end else if (zigzag_valid && zigzag_frame_end) begin
             unique case (zigzag_sel)
-                2'd0: marker_remaining[0] <= 2;
-                2'd1: marker_remaining[1] <= 2;
-                2'd2: marker_remaining[2] <= 2;
+                2'd0: marker_remaining[0] <= {zigzag_frame_bad, 2'b11};
+                2'd1: marker_remaining[1] <= {zigzag_frame_bad, 2'b11};
+                2'd2: marker_remaining[2] <= {zigzag_frame_bad, 2'b11};
             endcase
         end else if (!zigzag_valid) begin
-            // 2 -> 1 -> 0, without an arithmetic decrement.
+            // 111 -> 011 -> 001 -> 000, without an arithmetic decrement.
             unique case (1'b1)
-                marker_grant[0]: marker_remaining[0] <= {1'b0, marker_remaining[0][1]};
-                marker_grant[1]: marker_remaining[1] <= {1'b0, marker_remaining[1][1]};
-                marker_grant[2]: marker_remaining[2] <= {1'b0, marker_remaining[2][1]};
+                marker_grant[0]: marker_remaining[0] <= {1'b0, marker_remaining[0][2:1]};
+                marker_grant[1]: marker_remaining[1] <= {1'b0, marker_remaining[1][2:1]};
+                marker_grant[2]: marker_remaining[2] <= {1'b0, marker_remaining[2][2:1]};
             endcase
         end
 
@@ -73,6 +77,7 @@ module RICE3_PIPELINE(
     always_ff @(posedge clk) begin
         zigzag <= (residual.res_q << 1) ^ {consts::SQ_SIZE{residual.res_q[consts::SQ_SIZE-1]}};
         zigzag_frame_end <= residual.frame_end;
+        zigzag_frame_bad <= residual.frame_bad;
         zigzag_sel <= residual.sel;
 
         // Recompute idle payload as before, avoiding a wide hold/enable mux.

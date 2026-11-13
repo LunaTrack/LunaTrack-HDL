@@ -728,6 +728,21 @@
     "sha256": "7f3a23c390557a4e115655c648b7c79168c8160073aa066f3e98e6cb53a738a6",
     "completeHalfwordsSha256": "3aad3ff129ca8aaad4b36073fa949c3b5807059144edc3f0fa21c6008f91ce2e"
   },
+  "badFrameStream": {
+    "frames": [
+      "ramp",
+      "noise"
+    ],
+    "badFrames": [
+      "ramp"
+    ],
+    "delimiter": "0x0000 0x0001",
+    "badDelimiter": "0x0000 0x0000 0x0001",
+    "bits": 852185,
+    "bytes": 106524,
+    "sha256": "2102c19bbbf0e55be1016fc3b63e8511a249e345996651a4d5486b0118bcd12e",
+    "completeHalfwordsSha256": "6b5e257213dfb1fc030718b2908a9b9bb34115f349d90f7c79a41eb0a2dc2d86"
+  },
   "samples": [
     {
       "x": 0,

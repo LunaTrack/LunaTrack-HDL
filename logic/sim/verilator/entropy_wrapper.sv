@@ -1,7 +1,7 @@
 module entropy_wrapper(
     input logic clk, nrst, raw_mode,
     input int signed residual_q,
-    input logic residual_valid, residual_frame_end,
+    input logic residual_valid, residual_frame_end, residual_frame_bad,
     input u2 residual_sel,
     input u16 raw_data,
     input size16 raw_length,
@@ -17,7 +17,7 @@ module entropy_wrapper(
     var16_t rice_word, raw_word, pack_input;
     packed16_t packed_out;
     assign residual = '{res_q:squant'(residual_q), valid:residual_valid,
-                        frame_end:residual_frame_end, sel:residual_sel};
+                        frame_end:residual_frame_end, frame_bad:residual_frame_bad, sel:residual_sel};
     assign raw_word = '{d:raw_data, length:raw_length, valid:raw_valid, sel:raw_sel};
     assign pack_input = raw_mode ? raw_word : rice_word;
     assign rice_data = rice_word.d;

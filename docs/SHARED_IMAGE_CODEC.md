@@ -93,6 +93,21 @@ After the last residual of a frame (`frame_end`), `RICE3_PIPELINE` emits an
 in-band delimiter for that camera: the 16-bit words `16'h0000` and then
 `16'h0001`, interleaved at lowest priority with other cameras' residuals.
 
+### Frame integrity
+
+`dvp.sv` checks every sensor line of a frame: a HREF line with fewer or more
+than `FRAME_SIZE` PCLK edges sets a `frame_bad` flag, cleared at VSYNC. Extra
+pixels are dropped and a short line leaves its missing columns out, so the
+frame keeps its geometry but its content is shifted or stale. The flag travels
+with `frame_end` through the DPCM to `RICE3_PIPELINE`, which then ends the frame
+with the long delimiter `16'h0000 16'h0000 16'h0001` (47 zeros and a one)
+instead of `16'h0000 16'h0001`. A receiver drops a frame that ends with the long
+delimiter; a run of at least 47 zeros before the one marks it.
+
+Limits: the last line ends after `frame_end`, so an overlong last line is not
+seen; a frame that never reaches its last pixel emits no delimiter at all, and
+its residuals run into the next frame, which the receiver discards by size.
+
 ## Bit packing
 
 `BITPACKER3_PIPELINE` accepts one codeword per clock and appends it MSB first to

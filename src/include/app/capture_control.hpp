@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "camera/camera_service.hpp"
+#include "camera/camera_timing.hpp"
 #include "camera/capture_config.hpp"
 #include "clock/xclk_controller.hpp"
 #include "led/ir_led.hpp"
@@ -27,6 +28,10 @@ public:
 
     // Applies the IR LED policy for the current capture state; call every loop pass.
     void update_leds(transport::CaptureState state);
+
+    // Drives the sensor drift watchdog of every camera: at most one SCCB read per
+    // call, and only while no register batch is running. Call every loop pass.
+    void poll_watchdog(std::uint32_t now_ms);
 
     // Encodes the UART LOG payload of a line: level, lines dropped before it,
     // timestamp, text. Returns its length; payload holds CONTROL_MAX_PAYLOAD bytes.
@@ -54,6 +59,15 @@ private:
 
     static constexpr std::size_t ENTRY_MAX = 39U;
 
+    // Largest number of register operations one configure request can need: the
+    // timing block and every other camera parameter of every camera, plus the raw
+    // writes. CameraService::QUEUE_CAPACITY holds them.
+    static constexpr std::size_t OPS_MAX = 256U;
+
+    // Registers of one watchdog reading: 0x33..0x35, exposure, AEC luma.
+    static constexpr std::size_t WATCH_REGS = 6U;
+    static constexpr std::size_t NO_CAMERA = 0xFFU;
+
     bool                         parse(const std::uint8_t* payload, std::size_t payload_bytes, transport::ControlReply& reply);
     void                         answer_get(transport::ControlReply& reply);
     transport::ConfigureProgress apply_set(transport::CaptureState state, bool reset, transport::ControlReply& reply);
@@ -61,6 +75,9 @@ private:
     bool                         camera_usable(std::size_t camera_index) const;
     void                         finish_reply(transport::ControlReply& reply);
     void                         apply_leds();
+    camera::TimingInputs         timing_inputs(const camera::CaptureConfig& config, std::size_t camera_index) const;
+    camera::TimingPlan           plan_of(const camera::CaptureConfig& config, std::size_t camera_index) const;
+    void                         on_drift(std::size_t camera_index);
 
     camera::CameraService& cameras;
     clock::XclkController& xclk;
@@ -76,6 +93,22 @@ private:
     std::uint8_t                 request_op = 0U;
     std::array<Entry, ENTRY_MAX> entries {};
     std::size_t                  entry_count = 0U;
+
+    // Register operations of the batch being planned (too large for the stack).
+    std::array<camera::RegOp, OPS_MAX> ops {};
+
+    // Drift watchdog: per camera the Hb margin it added (kept until reboot), how
+    // often, a restart owed after a timing change, and an event owed to the C5.
+    std::array<camera::DriftWatchdog, camera::CAMERA_COUNT> watchdogs {};
+    std::array<std::uint16_t, camera::CAMERA_COUNT>         hb_margin {};
+    std::array<std::uint8_t, camera::CAMERA_COUNT>          margin_bumps {};
+    std::array<bool, camera::CAMERA_COUNT>                  watchdog_restart {};
+    std::array<bool, camera::CAMERA_COUNT>                  margin_event {};
+
+    // The reading in progress: its camera (NO_CAMERA: none), register and bytes.
+    std::size_t                          watch_camera = NO_CAMERA;
+    std::size_t                          watch_step = 0U;
+    std::array<std::uint8_t, WATCH_REGS> watch_bytes {};
 };
 
 } // namespace ft::app

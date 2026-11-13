@@ -297,6 +297,7 @@ function checkGoldenVectors() {
   const vectors = require('./codec_golden_vectors.json');
   assert.deepEqual(vectors, buildGoldenVectors());
   assert.equal(vectors.stream.bits, vectors.frames.reduce((sum, f) => sum + f.totalBits + 32, 0));
+  assert.equal(vectors.badFrameStream.bits, vectors.stream.bits + 16 * vectors.badFrameStream.badFrames.length);
 }
 
 // The plan's reference rate: 1.924 bpp on the three local videos with seed 1.

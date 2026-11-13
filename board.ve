@@ -3,6 +3,11 @@ SYSCLK 160
 
 HSECLK 12
 
+# PLL VCO 640 MHz (default 320). SYSCLK stays 640/4 = 160 MHz; CLKOUT4 divides
+# 640 MHz to the camera XCLK in finer steps: 640/26 = 24.615 MHz (Standard, as
+# before) and 640/23 = 27.826 MHz (turbo mode, PCLK 13.913 MHz < 14 MHz).
+PLLVCO 640
+
 # Camera XCLK output. The runtime divider remains controlled by src/clock/xclk_controller.cpp.
 # Only dvp0_xclk is bonded to the package; the PCB clock buffer fans out to
 # the three camera XCLK inputs.

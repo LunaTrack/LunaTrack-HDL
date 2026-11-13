@@ -3,6 +3,7 @@
 #include <system.h>
 #include <util.h>
 
+#include "camera/camera_timing.hpp"
 #include "log/log_ring.hpp"
 #include "transport/control_handler.hpp"
 
@@ -26,9 +27,6 @@ constexpr std::uint32_t CAMERA_CLOCK_SETTLE_MS = 200U;
 // Bring-up attempts per camera, and the pause between them.
 constexpr std::uint32_t BRING_UP_ATTEMPTS = 3U;
 constexpr std::uint32_t BRING_UP_RETRY_MS = 100U;
-
-// Largest number of register operations one parameter plans (anti-banding).
-constexpr std::size_t PARAM_OPS_MAX = 12U;
 
 CameraFault fault_of(SccbStatus status) {
     return status == SccbStatus::TIMEOUT ? CameraFault::SCCB_TIMEOUT : CameraFault::NOT_FOUND;
@@ -97,19 +95,32 @@ void CameraService::bring_up(std::size_t camera, const CaptureConfig& config, st
         return;
     }
 
-    // Apply every camera parameter, so the sensor matches the configuration rather
-    // than the table defaults.
-    for (const ParamInfo& info : PARAMS) {
-        if (info.global || info.read_only || info.param == Param::RAW_REG) continue;
+    // Apply the timing block and every camera parameter, so the sensor matches the
+    // configuration rather than the table defaults.
+    TimingInputs inputs;
+    inputs.turbo = config.global.turbo_enable != 0;
+    inputs.pclk_hz = xclk_hz / 2U;
+    inputs.pclk_standard_hz = xclk_hz / 2U;
+    const TimingPlan plan = plan_timing(config.cameras[camera], inputs);
 
-        std::array<RegOp, PARAM_OPS_MAX> ops {};
-        const std::size_t                count = plan_camera_param(config.cameras[camera],
-                                                                   (std::uint8_t) camera,
-                                                                   info.param,
-                                                                   xclk_hz,
-                                                                   0xFFU,
-                                                                   ops.data(),
-                                                                   ops.size());
+    // The timing block first (step 0), then each parameter; the timing
+    // parameters plan nothing of their own.
+    std::array<RegOp, TIMING_BLOCK_OPS> ops {};
+    for (std::size_t step = 0U; step <= PARAMS.size(); ++step) {
+        std::size_t count = 0U;
+        if (step == 0U) {
+            count = plan_timing_block(plan, nullptr, (std::uint8_t) camera, 0xFFU, ops.data(), ops.size());
+        } else {
+            const ParamInfo& info = PARAMS[step - 1U];
+            if (info.global || info.read_only || info.param == Param::RAW_REG) continue;
+            count = plan_camera_param(config.cameras[camera],
+                                      (std::uint8_t) camera,
+                                      info.param,
+                                      plan,
+                                      0xFFU,
+                                      ops.data(),
+                                      ops.size());
+        }
         for (std::size_t index = 0U; index < count; ++index) {
             const SccbStatus status = this->execute(ops[index]);
             if (status != SccbStatus::OK) {

@@ -49,9 +49,10 @@ with `DENIED` unless `DEBUG_ENABLE` is 1, and handles `SAVE` itself.
 
 | Param | Name | When | Range | Default | Meaning |
 | ---: | --- | --- | --- | --- | --- |
-| `0x01` | `XCLK_KHZ` | stopped | 10,000–28,000 | 24,000 | Camera clock request. The AG32 programs the PLL CLKOUT4 divider (320 MHz / N, rounded to the nearest N), so the reply gives the achieved clock, for example 24,615 for 24,000. PCLK is XCLK / 2 and must stay at or below the 14 MHz FPGA constraint, so a divider that would give more than 28 MHz is raised by one. One clock feeds all three cameras. Changing it reprograms the PLL, which runs SYSCLK from HSI for a moment. |
+| `0x01` | `XCLK_KHZ` | stopped | 10,000–28,000 | 24,615 | Camera clock request. The AG32 programs the PLL CLKOUT4 divider (640 MHz / N, rounded to the nearest N), so the reply gives the achieved clock, for example 24,615 for 24,615 (N = 26) and 23,704 for 24,000 (N = 27). PCLK is XCLK / 2 and must stay at or below the 14 MHz FPGA constraint, so a divider that would give more than 28 MHz is raised by one. One clock feeds all three cameras. Changing it reprograms the PLL, which runs SYSCLK from HSI for a moment. While `TURBO_ENABLE` is 1 the value is kept but not used. |
 | `0x02` | `LED_PWM_HZ` | live | 20,000–100,000 | 20,000 | Frequency of the three IR LED PWM channels. The MT9284 datasheet allows 20 kHz to 1 MHz of PWM on its EN pin; the firmware caps it at 100 kHz to keep a fine duty resolution. |
 | `0x03` | `LED_POLICY` | live | 0–2 | 1 | 0 = IR LEDs always off, 1 = on only while capture is `STARTING` or `RUNNING`, 2 = always on at their duty. |
+| `0x04` | `TURBO_ENABLE` | stopped | 0–1 | 0 | Turbo mode. 1 runs XCLK at 640 MHz / 23 = 27,826 kHz (PCLK 13.9 MHz) whatever `XCLK_KHZ` says, and each camera with a `FPS_TARGET` reads only its ROI with blanking chosen for that rate ([`../../docs/CAMERA_TIMING.md`](../../docs/CAMERA_TIMING.md)). Cameras left at `FPS_TARGET` 0 keep their Standard rate. Turbo draws more power and sends more data. |
 
 ### Per camera
 
@@ -61,7 +62,7 @@ with `DENIED` unless `DEBUG_ENABLE` is 1, and handles `SAVE` itself.
 | `0x11` | `FLIP_X` | live | 0–1 | 0 | Horizontal mirror. |
 | `0x12` | `FLIP_Y` | live | 0–1 | 0 | Vertical flip. |
 | `0x13` | `ROI_SCALE` | stopped | 0–1 | 0 | 0 = the sensor subsamples by 2 and the 224 × 224 output is cropped from 320 × 240 (wide view). 1 = no subsampling; the crop comes from 640 × 480 (about 2× zoom). |
-| `0x14` | `ROI_X` | live | 0–96 at scale 0, 0–416 at scale 1 | centred: 48 or 208 | Left column of the crop window. Changing `ROI_SCALE` re-centres the window unless the same request also sets `ROI_X` and `ROI_Y`; the range check uses the scale in effect after the request. |
+| `0x14` | `ROI_X` | live | 0–96 at scale 0, 0–416 at scale 1 | centred: 48 or 208 | Left column of the crop window. Changing `ROI_SCALE` re-centres the window unless the same request also sets `ROI_X` and `ROI_Y`; the range check uses the scale in effect after the request. On a turbo camera it moves the sensor window instead of the crop; in `READOUT_MODE` 2 the window top follows `ROI_Y` only up to 12, rounded down to even. |
 | `0x15` | `ROI_Y` | live | 0–16 at scale 0, 0–256 at scale 1 | centred: 8 or 128 | Top row of the crop window. |
 | `0x16` | `AEC_ENABLE` | live | 0–1 | 1 | Automatic exposure and gain control. |
 | `0x17` | `AEC_TARGET` | live | 0–255 | 72 | Target mean luma of the automatic exposure (`AEC_target_Y`, P0 `0xD3`). |
@@ -72,13 +73,18 @@ with `DENIED` unless `DEBUG_ENABLE` is 1, and handles `SAVE` itself.
 | `0x1C` | `SHARPNESS` | live | 0–15 | 3 | Edge enhancement level (`Edge1 effect`, P0 `0x77` bits 7–4); 0 is off. |
 | `0x1D` | `DENOISE` | live | 0–7 | 1 | Noise filter strength (`DN_bilat_b_base`, P0 `0x62` = 8 × level); 0 is off. The effect of each level is still to be judged on images. |
 | `0x1E` | `ANTI_BANDING` | live | 0, 50, 60 | 0 | Exposure steps of half a mains period that avoid flicker under 50 Hz or 60 Hz lighting; 0 restores the table's steps. Takes effect only with `AEC_ENABLE` 1. |
-| `0x1F` | `VBLANK_ROWS` | stopped | 0–4,095 | 12 | Vertical blanking in rows. Raising it lowers the frame rate, for example to save bandwidth. The default gives 500-row frames, 24.6 fps at the default XCLK. |
-| `0x20` | `HBLANK_PIXELS` | stopped | 64–4,095 | 306 | Horizontal blanking in pixel clocks. It sets the row time (blanking + 694 PCLKs, 1,000 by default), and with it the frame rate and the exposure step. The minimum of 64 is provisional, pending a bench check of `logic/rtl/dvp.sv` at short blanking. |
+| `0x1F` | `VBLANK_ROWS` | stopped | 5–4,095 | 12 | Vertical blanking in rows. Raising it lowers the frame rate, for example to save bandwidth. The default gives 500-row frames, 24.6 fps at the default XCLK. The minimum keeps VB above the sensor's start and end rows (2 + 2). A turbo camera keeps the value but does not use it. |
+| `0x20` | `HBLANK_PIXELS` | stopped | 84–4,095 | 306 | Horizontal blanking in pixel clocks. It sets the row time (blanking + 694 PCLKs, 1,000 by default), and with it the frame rate and the exposure step. The minimum is the sensor's shortest row with the stock analog pulses plus a small margin. Below about 100 the sensor image slowly drifts to white over minutes ([`../../docs/CAMERA_TIMING.md`](../../docs/CAMERA_TIMING.md)); the drift watchdog then lengthens the row. A turbo camera keeps the value but does not use it. |
 | `0x21` | `TEST_PATTERN` | live | 0–1 | 0 | 1 = the sensor outputs its built-in test image instead of the scene (`Debug_mode2`, P0 `0x2E` bit 0). |
+| `0x22` | `FPS_TARGET` | stopped | 0, 30–200 | 0 | Frame rate in turbo mode. 0 = Standard (the full-array readout of `HBLANK_PIXELS` and `VBLANK_ROWS`). 30–60 is allowed always, 61–200 only with `FPS_UNLOCK` 1 in effect after the request, else `INVALID_PARAM`. Without `TURBO_ENABLE` it is kept but not used. A target the camera cannot reach runs at its maximum; `FRAME_RATE` gives the rate in effect. |
+| `0x23` | `FPS_UNLOCK` | stopped | 0–1 | 0 | Allows `FPS_TARGET` above 60, and lets the camera use shortened analog pulses for targets the stock pulses cannot reach. Above 60 fps frames may be corrupted or dropped and Wi-Fi may not keep up. |
 | `0x30` | `RAW_REG` | live | see below | — | Debug access to one sensor register. |
 | `0x40` | `ACTUAL_EXPOSURE_US` | R/O | — | — | Exposure time in effect, including the automatic control's choice. |
 | `0x41` | `ACTUAL_GAIN` | R/O | — | — | Gain in effect, in 1/16 steps: global gain × AEC pre gain × AEC post gain. |
 | `0x42` | `CHIP_ID` | R/O | — | — | Sensor chip ID read at the last probe (`0x9B` for the GC0308), −1 if the sensor did not answer. |
+| `0x43` | `FRAME_RATE` | R/O | — | — | Frame rate in effect, in 1/100 fps, from the sensor timing (Standard cameras too). |
+| `0x44` | `FRAME_RATE_MAX` | R/O | — | — | Highest frame rate in 1/100 fps that the camera's scale reaches in turbo mode with its current `FPS_UNLOCK` (a locked camera's target still stops at 60). |
+| `0x45` | `READOUT_MODE` | R/O | — | — | 0 full array (Standard), 1 window (turbo), 2 window with even-row skipping (turbo Wide above about 48 fps). |
 
 `RAW_REG` packs a register access into the value: bit 16 is the register
 page, bits 15–8 the register address and bits 7–0 the value. `SET` writes the

@@ -16,7 +16,7 @@ int main(int argc,char** argv) {
         sim::Random random(options.seed);
         auto& m=sim.model;
         m.raw_mode=1; m.raw_valid=0; m.residual_valid=0;
-        m.raw_sel=0; m.residual_sel=0; m.residual_frame_end=0;
+        m.raw_sel=0; m.residual_sel=0; m.residual_frame_end=0; m.residual_frame_bad=0;
         sim.reset();
         std::vector<codec::Bitpacker> streams;
         for(unsigned cam=0;cam<m.channels;++cam) streams.emplace_back(m.word_bits);
@@ -89,10 +89,14 @@ int main(int argc,char** argv) {
             for(int q=minimum;q<=maximum;++q)
                 for(unsigned c=0;c<m.channels;++c) {
                     const bool end=q==maximum;
+                    // A bad frame (wrong DVP line length) ends with the long delimiter.
+                    const bool bad=(epoch+c)%2==1;
                     m.residual_q=q; m.residual_sel=c; m.residual_valid=1; m.residual_frame_end=end;
+                    m.residual_frame_bad=bad;
                     rice_expected[c].push_back(codec::rice(q,m.sq_size,m.rice_k,c,true,m.word_bits));
                     if(end) {
                         rice_expected[c].push_back({0,m.word_bits,true,c});
+                        if(bad) rice_expected[c].push_back({0,m.word_bits,true,c});
                         rice_expected[c].push_back({1,m.word_bits,true,c});
                     }
                     tick();
@@ -102,6 +106,6 @@ int main(int argc,char** argv) {
         }
         reset();
         std::cout<<"ENTROPY PASS: "<<codes<<" Rice codes/delimiters, "<<words
-                 <<" words; all residuals, all placements/lengths, II=1, interleaving, continuous frames, resets; K="<<m.rice_k<<'\n';
+                 <<" words; all residuals, all placements/lengths, II=1, interleaving, continuous frames, good and bad delimiters, resets; K="<<m.rice_k<<'\n';
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }

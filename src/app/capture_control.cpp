@@ -31,9 +31,29 @@ constexpr std::uint8_t REG_GLOBAL_GAIN = 0x50U;
 constexpr std::uint8_t REG_AUTO_PREGAIN = 0x51U;
 constexpr std::uint8_t REG_AUTO_POSTGAIN = 0x52U;
 
-// Largest number of register operations one configure request can need: every
-// camera parameter of every camera, anti-banding included.
-constexpr std::size_t OPS_MAX = 160U;
+// The drift watchdog's reading: BLC 0x33..0x35, exposure 0x03..0x04, AEC luma 0xD4.
+constexpr std::array<std::uint8_t, 6U> WATCH_REG_LIST = { 0x33U, 0x34U, 0x35U, 0x03U, 0x04U, 0xD4U };
+
+// The XCLK in effect: turbo's, or the requested one.
+std::uint32_t effective_xclk_khz(const camera::CaptureConfig& config) {
+    return config.global.turbo_enable != 0 ? camera::TURBO_XCLK_KHZ : (std::uint32_t) config.global.xclk_khz;
+}
+
+const char* mode_name(camera::ReadoutMode mode) {
+    switch (mode) {
+    case camera::ReadoutMode::FULL:
+        return "full";
+    case camera::ReadoutMode::WINDOW:
+        return "window";
+    case camera::ReadoutMode::WINDOW_SKIP:
+        return "window even-skip";
+    }
+    return "?";
+}
+
+// The parameters whose entry a timing block names, in the order searched.
+constexpr std::array<Param, 7U> TIMING_PARAMS = { Param::FPS_TARGET, Param::FPS_UNLOCK,    Param::ROI_SCALE,  Param::ROI_X,
+                                                  Param::ROI_Y,      Param::HBLANK_PIXELS, Param::VBLANK_ROWS };
 
 std::int32_t read_le32_signed(const std::uint8_t* bytes) {
     return (std::int32_t) transport::protocol::ProtocolCodec::read_le32(bytes);
@@ -62,6 +82,98 @@ void CaptureControl::initialize(std::uint32_t boot_id, std::uint8_t reset_cause,
     this->booted_reported = false;
     this->leds_on = false;
     this->apply_leds();
+    this->watchdog_restart.fill(true);
+}
+
+camera::TimingInputs CaptureControl::timing_inputs(const camera::CaptureConfig& config, std::size_t camera_index) const {
+    camera::TimingInputs inputs;
+    inputs.turbo = config.global.turbo_enable != 0;
+    inputs.pclk_hz = this->xclk.predict_hz(effective_xclk_khz(config)) / 2U;
+    inputs.pclk_standard_hz = this->xclk.predict_hz((std::uint32_t) config.global.xclk_khz) / 2U;
+    inputs.hb_margin = this->hb_margin[camera_index];
+    return inputs;
+}
+
+camera::TimingPlan CaptureControl::plan_of(const camera::CaptureConfig& config, std::size_t camera_index) const {
+    return camera::plan_timing(config.cameras[camera_index], this->timing_inputs(config, camera_index));
+}
+
+void CaptureControl::poll_watchdog(std::uint32_t now_ms) {
+    // SCCB belongs to the register batch while one runs.
+    if (!this->cameras.idle()) return;
+
+    for (std::size_t camera_index = 0U; camera_index < camera::CAMERA_COUNT; ++camera_index) {
+        if (!this->watchdog_restart[camera_index]) continue;
+        this->watchdog_restart[camera_index] = false;
+        this->watchdogs[camera_index].restart(now_ms);
+    }
+
+    // Start the reading of the next camera that is due.
+    if (this->watch_camera == NO_CAMERA) {
+        for (std::size_t camera_index = 0U; camera_index < camera::CAMERA_COUNT; ++camera_index) {
+            if (!this->camera_usable(camera_index) || !this->watchdogs[camera_index].due(now_ms)) continue;
+            this->watch_camera = camera_index;
+            this->watch_step = 0U;
+            break;
+        }
+        if (this->watch_camera == NO_CAMERA) return;
+    }
+
+    // One register per call. A failed read gives up this reading and waits for the
+    // settle time again; a camera that keeps failing is faulted by the batches.
+    const std::size_t camera_index = this->watch_camera;
+    if (this->cameras.read_register(camera_index, 0U, WATCH_REG_LIST[this->watch_step], this->watch_bytes[this->watch_step])
+        != camera::SccbStatus::OK) {
+        this->watch_camera = NO_CAMERA;
+        this->watchdogs[camera_index].restart(now_ms);
+        return;
+    }
+    if (++this->watch_step < WATCH_REGS) return;
+    this->watch_camera = NO_CAMERA;
+
+    const camera::CameraConfig& camera = this->config.cameras[camera_index];
+    camera::DriftReading        reading;
+    reading.blc = { this->watch_bytes[0], this->watch_bytes[1], this->watch_bytes[2] };
+    reading.aec_on = camera.aec_enable != 0;
+    reading.exposure_rows = ((std::uint32_t) (this->watch_bytes[3] & 0x0FU) << 8U) | this->watch_bytes[4];
+    reading.exposure_floor_rows = camera::flicker_step_rows(camera.anti_banding, this->plan_of(this->config, camera_index));
+    reading.luma = this->watch_bytes[5];
+    if (!this->watchdogs[camera_index].feed(now_ms, reading)) return;
+
+    this->on_drift(camera_index);
+    this->watchdogs[camera_index].restart(now_ms);
+}
+
+void CaptureControl::on_drift(std::size_t camera_index) {
+    // A longer row ends the drift; the plan takes the margin and shortens VB to
+    // keep the frame rate where it can. After the last bump only the event remains.
+    const camera::TimingPlan before = this->plan_of(this->config, camera_index);
+    if (this->margin_bumps[camera_index] < camera::HB_MARGIN_BUMPS_MAX) {
+        this->hb_margin[camera_index] = (std::uint16_t) (this->hb_margin[camera_index] + camera::HB_MARGIN_STEP);
+        ++this->margin_bumps[camera_index];
+    }
+    const camera::TimingPlan after = this->plan_of(this->config, camera_index);
+    this->margin_event[camera_index] = true;
+
+    LOG_WARNING("camera %u: sensor drift, Hb %u -> %u (margin %u), %u.%02u fps",
+                (unsigned) camera_index,
+                (unsigned) before.hb,
+                (unsigned) after.hb,
+                (unsigned) this->hb_margin[camera_index],
+                (unsigned) (after.fps_x100 / 100U),
+                (unsigned) (after.fps_x100 % 100U));
+    if (after == before) return;
+
+    const camera::CameraConfig& camera = this->config.cameras[camera_index];
+    const std::uint8_t          index = (std::uint8_t) camera_index;
+    std::size_t count = camera::plan_timing_block(after, &before, index, 0xFFU, this->ops.data(), this->ops.size());
+    for (const Param param : { Param::EXPOSURE_US, Param::ANTI_BANDING }) {
+        count
+            += camera::plan_camera_param(camera, index, param, after, 0xFFU, this->ops.data() + count, this->ops.size() - count);
+    }
+    this->cameras.clear_result();
+    if (!this->cameras.enqueue(this->ops.data(), count))
+        LOG_ERROR("camera %u: margin writes did not fit", (unsigned) camera_index);
 }
 
 void CaptureControl::update_leds(transport::CaptureState state) {
@@ -194,7 +306,7 @@ bool CaptureControl::read_value(const Entry& entry, std::int32_t& value) {
             || this->cameras.read_register(camera_index, 0U, REG_EXPOSURE_LOW, low) != camera::SccbStatus::OK)
             return false;
         const std::uint32_t rows = ((std::uint32_t) (high & 0x0FU) << 8U) | low;
-        value = camera::exposure_time_us(rows, camera::sensor_timing(this->xclk.xclk_hz(), this->config.cameras[camera_index]));
+        value = camera::exposure_time_us(rows, this->plan_of(this->config, camera_index));
         return true;
     }
     case Param::ACTUAL_GAIN: {
@@ -212,6 +324,17 @@ bool CaptureControl::read_value(const Entry& entry, std::int32_t& value) {
     }
     case Param::CHIP_ID:
         value = (this->cameras.status(camera_index) & transport::CAMERA_PRESENT) != 0U ? this->cameras.chip_id(camera_index) : -1;
+        return true;
+    case Param::FRAME_RATE:
+        value = (std::int32_t) this->plan_of(this->config, camera_index).fps_x100;
+        return true;
+    case Param::FRAME_RATE_MAX:
+        value = (std::int32_t) camera::fps_max_x100(this->config.cameras[camera_index],
+                                                    this->xclk.predict_hz(camera::TURBO_XCLK_KHZ) / 2U,
+                                                    this->hb_margin[camera_index]);
+        return true;
+    case Param::READOUT_MODE:
+        value = (std::int32_t) this->plan_of(this->config, camera_index).mode;
         return true;
     default:
         return camera::get_value(this->config, (Param) entry.param, entry.target, value);
@@ -332,6 +455,14 @@ ConfigureProgress CaptureControl::apply_set(transport::CaptureState state, bool 
         }
         for (std::uint8_t camera_index = 0U; camera_index < camera::CAMERA_COUNT; ++camera_index) {
             const camera::CameraConfig& camera = next.cameras[camera_index];
+            // Above 60 fps needs the camera's unlock, set before or in this request.
+            if (camera.fps_target > camera::FPS_TARGET_LOCKED_MAX && camera.fps_unlock == 0) {
+                const std::uint8_t target_entry = source_of(Param::FPS_TARGET, camera_index);
+                reply.nack(CONFIGURE,
+                           ControlReason::INVALID_PARAM,
+                           target_entry != 0xFFU ? target_entry : source_of(Param::FPS_UNLOCK, camera_index));
+                return ConfigureProgress::DONE;
+            }
             if (camera.roi_x > camera::roi_x_max(camera.roi_scale)) {
                 reply.nack(CONFIGURE, ControlReason::INVALID_PARAM, source_of(Param::ROI_X, camera_index));
                 return ConfigureProgress::DONE;
@@ -349,14 +480,13 @@ ConfigureProgress CaptureControl::apply_set(transport::CaptureState state, bool 
     if (predicted_khz != 0U) next.global.xclk_khz = (std::int32_t) predicted_khz;
 
     // A requested exposure is kept as the time the sensor can actually give: whole
-    // rows of the new timing (the clock is rounded below and re-applied, so use the
-    // achieved one when it does not change).
+    // rows of the new timing.
     if (!reset) {
         for (std::uint8_t camera_index = 0U; camera_index < camera::CAMERA_COUNT; ++camera_index) {
             if (source_of(Param::EXPOSURE_US, camera_index) == 0xFFU) continue;
-            camera::CameraConfig&      camera = next.cameras[camera_index];
-            const camera::SensorTiming timing = camera::sensor_timing((std::uint32_t) next.global.xclk_khz * 1000U, camera);
-            camera.exposure_us = camera::exposure_time_us(camera::exposure_rows(camera.exposure_us, timing), timing);
+            camera::CameraConfig&    camera = next.cameras[camera_index];
+            const camera::TimingPlan plan = this->plan_of(next, camera_index);
+            camera.exposure_us = camera::exposure_time_us(camera::exposure_rows(camera.exposure_us, plan), plan);
         }
     }
 
@@ -378,36 +508,67 @@ ConfigureProgress CaptureControl::apply_set(transport::CaptureState state, bool 
         }
     }
 
-    // The camera clock first: the register plans below depend on it.
-    const bool clock_changed = next.global.xclk_khz != this->config.global.xclk_khz;
+    // The camera clock first: the register plans below depend on it. Turbo mode
+    // runs its own clock; XCLK_KHZ stays stored for when it is off.
+    const std::uint32_t xclk_khz = effective_xclk_khz(next);
+    const bool          clock_changed = this->xclk.predict_hz(xclk_khz) != this->xclk.xclk_hz();
     if (clock_changed) {
-        if (this->xclk.configure_khz((std::uint32_t) next.global.xclk_khz) != clock::XclkStatus::OK) {
-            reply.nack(CONFIGURE, ControlReason::FAILED, source_of(Param::XCLK_KHZ, camera::TARGET_GLOBAL));
+        const std::uint8_t clock_entry = next.global.turbo_enable != this->config.global.turbo_enable
+                                             ? source_of(Param::TURBO_ENABLE, camera::TARGET_GLOBAL)
+                                             : source_of(Param::XCLK_KHZ, camera::TARGET_GLOBAL);
+        if (this->xclk.configure_khz(xclk_khz) != clock::XclkStatus::OK) {
+            reply.nack(CONFIGURE, ControlReason::FAILED, clock_entry);
             return ConfigureProgress::DONE;
         }
-        next.global.xclk_khz = (std::int32_t) ((this->xclk.xclk_hz() + 500U) / 1000U);
-        LOG_INFO("XCLK set to %u Hz", (unsigned) this->xclk.xclk_hz());
+        if (next.global.turbo_enable == 0) next.global.xclk_khz = (std::int32_t) ((this->xclk.xclk_hz() + 500U) / 1000U);
+        LOG_INFO("XCLK set to %u Hz%s", (unsigned) this->xclk.xclk_hz(), next.global.turbo_enable != 0 ? " (turbo)" : "");
     }
     if (next.global.led_pwm_hz != this->config.global.led_pwm_hz)
         this->leds.set_frequency((std::uint32_t) next.global.led_pwm_hz);
 
-    // Plan the sensor writes: changed parameters, and those that depend on a changed
-    // timing, AEC mode or scale.
-    std::array<camera::RegOp, OPS_MAX> ops {};
-    std::size_t                        op_count = 0U;
+    // Plan the sensor writes: the registers of the timing block that change, the
+    // changed parameters, and those that depend on a changed timing or AEC mode.
+    std::array<camera::RegOp, OPS_MAX>& ops = this->ops;
+    std::size_t                         op_count = 0U;
     for (std::uint8_t camera_index = 0U; camera_index < camera::CAMERA_COUNT; ++camera_index) {
         if (!this->camera_usable(camera_index)) continue;
 
         const camera::CameraConfig& before = this->config.cameras[camera_index];
         const camera::CameraConfig& after = next.cameras[camera_index];
+        const camera::TimingPlan    plan_before = this->plan_of(this->config, camera_index);
+        const camera::TimingPlan    plan_after = this->plan_of(next, camera_index);
         const bool                  timing_changed
-            = clock_changed || before.vblank_rows != after.vblank_rows || before.hblank_pixels != after.hblank_pixels;
+            = plan_before.pclk_hz != plan_after.pclk_hz || plan_before.row_pclks_x2 != plan_after.row_pclks_x2
+              || plan_before.frame_rows != plan_after.frame_rows || plan_before.even_exposure() != plan_after.even_exposure();
         const bool aec_now_off = before.aec_enable != after.aec_enable && after.aec_enable == 0;
-        const bool roi_changed
-            = before.roi_x != after.roi_x || before.roi_y != after.roi_y || before.roi_scale != after.roi_scale;
+
+        if (plan_after != plan_before) {
+            // The entry that caused it: a camera timing parameter, else the clock.
+            std::uint8_t block_entry = 0xFFU;
+            for (const Param param : TIMING_PARAMS) {
+                if (block_entry == 0xFFU) block_entry = source_of(param, camera_index);
+            }
+            if (block_entry == 0xFFU) block_entry = source_of(Param::TURBO_ENABLE, camera::TARGET_GLOBAL);
+            if (block_entry == 0xFFU) block_entry = source_of(Param::XCLK_KHZ, camera::TARGET_GLOBAL);
+
+            op_count += camera::plan_timing_block(plan_after,
+                                                  &plan_before,
+                                                  camera_index,
+                                                  block_entry,
+                                                  ops.data() + op_count,
+                                                  ops.size() - op_count);
+            this->watchdog_restart[camera_index] = true;
+            LOG_INFO("camera %u: %s readout, Hb %u, VB %u, %u.%02u fps",
+                     (unsigned) camera_index,
+                     mode_name(plan_after.mode),
+                     (unsigned) plan_after.hb,
+                     (unsigned) plan_after.vb,
+                     (unsigned) (plan_after.fps_x100 / 100U),
+                     (unsigned) (plan_after.fps_x100 % 100U));
+        }
 
         for (const ParamInfo& info : camera::PARAMS) {
-            if (info.global || info.read_only || info.param == Param::RAW_REG || info.param == Param::ROI_Y) continue;
+            if (info.global || info.read_only || info.param == Param::RAW_REG || camera::is_timing_param(info.param)) continue;
 
             std::int32_t old_value = 0;
             std::int32_t new_value = 0;
@@ -417,17 +578,15 @@ ConfigureProgress CaptureControl::apply_set(transport::CaptureState state, bool 
             bool write = old_value != new_value;
             write = write || (timing_changed && camera::depends_on_timing(info.param));
             write = write || (aec_now_off && (info.param == Param::EXPOSURE_US || info.param == Param::GAIN));
-            write = write || (info.param == Param::ROI_X && roi_changed);
             if (!write) continue;
 
-            const std::size_t planned = camera::plan_camera_param(after,
-                                                                  camera_index,
-                                                                  info.param,
-                                                                  this->xclk.xclk_hz(),
-                                                                  source_of(info.param, camera_index),
-                                                                  ops.data() + op_count,
-                                                                  ops.size() - op_count);
-            op_count += planned;
+            op_count += camera::plan_camera_param(after,
+                                                  camera_index,
+                                                  info.param,
+                                                  plan_after,
+                                                  source_of(info.param, camera_index),
+                                                  ops.data() + op_count,
+                                                  ops.size() - op_count);
         }
     }
 
@@ -450,8 +609,8 @@ ConfigureProgress CaptureControl::apply_set(transport::CaptureState state, bool 
         }
     }
 
-    // Every camera parameter of all cameras plans at most 3 x 30 operations, plus 39
-    // raw writes, so an idle queue of OPS_MAX always takes them.
+    // All cameras plan at most 3 x 47 operations, plus 39 raw writes, so an idle
+    // queue of OPS_MAX always takes them.
     this->cameras.clear_result();
     if (!this->cameras.enqueue(ops.data(), op_count)) {
         reply.nack(CONFIGURE, ControlReason::FAILED);
@@ -497,7 +656,7 @@ bool CaptureControl::set_log_level(std::uint8_t level, bool uart0_mirror) {
 }
 
 bool CaptureControl::next_unsolicited(transport::ControlType& type, std::uint8_t* payload, std::uint16_t& payload_bytes) {
-    // EVENTs first: the boot announcement, then camera faults.
+    // EVENTs first: the boot announcement, then camera faults and timing margins.
     if (!this->booted_reported) {
         this->booted_reported = true;
         type = transport::ControlType::EVENT;
@@ -516,6 +675,19 @@ bool CaptureControl::next_unsolicited(transport::ControlType& type, std::uint8_t
         payload[1] = camera_index;
         payload[2] = (std::uint8_t) fault;
         payload_bytes = 3U;
+        return true;
+    }
+
+    // The watchdog's margin: camera, the Hb now in effect, and how many bumps.
+    for (std::size_t index = 0U; index < camera::CAMERA_COUNT; ++index) {
+        if (!this->margin_event[index]) continue;
+        this->margin_event[index] = false;
+        type = transport::ControlType::EVENT;
+        payload[0] = (std::uint8_t) transport::ControlEvent::CAMERA_TIMING_MARGIN;
+        payload[1] = (std::uint8_t) index;
+        transport::protocol::ProtocolCodec::write_le16(payload + 2U, this->plan_of(this->config, index).hb);
+        payload[4] = this->margin_bumps[index];
+        payload_bytes = 5U;
         return true;
     }
 

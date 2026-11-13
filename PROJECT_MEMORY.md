@@ -51,7 +51,16 @@ the nu3357 quantizer with NEAR=3 as its maximum error, K=0, FRAME_SIZE=224),
   `protocol/v2/CONTROL_UDP.md`. `LIST_SESSIONS` now takes `first` and answers one
   page, because eight full names do not fit the 256-byte body limit. An empty name
   means the name is unknown.
-- The local `logic/board.bin` (untracked, provenance in
+- Turbo mode T1 (2026-11-07, branch `feature/turbo-mode`): `board.ve` sets
+  `PLLVCO 640` (SYSCLK 640/4 = 160 MHz, XCLK 640/N; the default request is
+  24,615 kHz = 640/26), and a frame with a sensor line of the wrong length ends
+  with the long delimiter `0x0000 0x0000 0x0001` (`docs/SHARED_IMAGE_CODEC.md`).
+  The local `logic/board.bin` was promoted from batch `timing_batch_turbo_t1`,
+  candidate `seed666_base` (4 of 36 profiles passed): SYSCLK 167.196 MHz (setup
+  slack 0.269 ns, hold 0.615 ns), camera PCLKs 121.389, 163.988 and
+  173.792 MHz. It needs a PC decoder that knows the long delimiter (PC branch
+  `feature/turbo-mode`); older decoders hunt past a bad frame and the next one.
+- Before T1, the local `logic/board.bin` (untracked, provenance in
   `logic/board.bin.source.json`) was promoted on 2026-10-31 from batch
   `timing_batch_nu3357`, candidate `seed777_advanced_aggressive_timing_high`
   (15 of 36 profiles passed). It carries the nu3357 quantizer and Rice K=0
