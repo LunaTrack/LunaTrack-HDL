@@ -61,7 +61,9 @@ constexpr std::uint8_t GPIO9_CAMERA_MASK = 0x38U;
 // Camera mask bits: bit n is camera (stream) n.
 constexpr std::uint8_t ALL_CAMERAS = (std::uint8_t) ((1U << TRANSPORT_STREAM_COUNT) - 1U);
 // Timeouts in microseconds. START and STOP bound the capture handshakes with the
-// FPGA. WORKER bounds each active stage of the record sender.
+// FPGA. START is also the shortest time after which a camera without a chunk counts
+// as silent (set_silence_limit() raises it for slow frame rates). WORKER bounds each
+// active stage of the record sender.
 constexpr std::uint32_t START_TIMEOUT_US = 500000U;
 constexpr std::uint32_t STOP_TIMEOUT_US = 10000U;
 constexpr std::uint32_t WORKER_TIMEOUT_US = 1000U;
@@ -95,15 +97,16 @@ enum class ControlEvent : std::uint8_t {
     CAPTURE_STATE = 2U,
     CAPTURE_FAULT = 3U,
     CAMERA_FAULT = 4U,
-    CAMERA_TIMING_MARGIN = 5U // the drift watchdog raised a camera's Hb
+    CAMERA_TIMING_MARGIN = 5U, // the drift watchdog raised a camera's Hb
+    CAMERA_RECONNECT = 6U      // a camera left capture to be set up again, or is back
 };
 
 // Capture lifecycle reported in TransportStatus. FAULT is latched until RESTART.
 enum class CaptureState : std::uint8_t { STOPPED = 0U, STARTING = 1U, RUNNING = 2U, STOPPING = 3U, FAULT = 4U };
 
 // Why the epoch entered FAULT; the first fault of an epoch is kept until the next
-// START or RESTART. START_TIMEOUT: the FPGA did not acknowledge every camera armed
-// (a camera without PCLK never arms). STOP_TIMEOUT: it did not drop the
+// START or RESTART. START_TIMEOUT: the FPGA did not acknowledge every camera armed,
+// although the silent ones were left out. STOP_TIMEOUT: it did not drop the
 // acknowledgment in time (a camera whose PCLK stopped while armed).
 enum class CaptureFault : std::uint8_t {
     NONE = 0U,

@@ -16,7 +16,7 @@ namespace ft::app {
 
 // The application side of the UART control link: HELLO identity, the capture
 // parameters of CONFIGURE_CAPTURE (protocol/v2/CONFIG_PARAMS.md), the log level,
-// and the BOOTED, CAMERA_FAULT and LOG frames. It owns the configuration in
+// and the BOOTED, camera and LOG frames. It owns the configuration in
 // effect; the C5 owns the saved one and sends it after every boot.
 class CaptureControl final : public transport::ControlHandler {
 public:
@@ -32,6 +32,20 @@ public:
     // Drives the sensor drift watchdog of every camera: at most one SCCB read per
     // call, and only while no register batch is running. Call every loop pass.
     void poll_watchdog(std::uint32_t now_ms);
+
+    // Gives a camera whose sensor was set up again the configuration in effect. Call
+    // every loop pass.
+    void supply_camera_parameters();
+
+    // True once after the frame timing of a camera may have changed.
+    bool take_timing_change() {
+        const bool changed = this->timing_changed;
+        this->timing_changed = false;
+        return changed;
+    }
+    // How long a working camera may complete no chunk: a camera arms on a VSYNC, up
+    // to one frame after a start, and has completed a chunk one frame later.
+    std::uint32_t silence_limit_us(std::size_t camera_index) const;
 
     // Encodes the UART LOG payload of a line: level, lines dropped before it,
     // timestamp, text. Returns its length; payload holds CONTROL_MAX_PAYLOAD bytes.
@@ -72,7 +86,6 @@ private:
     void                         answer_get(transport::ControlReply& reply);
     transport::ConfigureProgress apply_set(transport::CaptureState state, bool reset, transport::ControlReply& reply);
     bool                         read_value(const Entry& entry, std::int32_t& value);
-    bool                         camera_usable(std::size_t camera_index) const;
     void                         finish_reply(transport::ControlReply& reply);
     void                         apply_leds();
     camera::TimingInputs         timing_inputs(const camera::CaptureConfig& config, std::size_t camera_index) const;
@@ -88,6 +101,7 @@ private:
     std::uint8_t          reset_cause = 0U;
     bool                  booted_reported = false;
     bool                  leds_on = false;
+    bool                  timing_changed = false;
 
     // The request being answered: its op and entries.
     std::uint8_t                 request_op = 0U;

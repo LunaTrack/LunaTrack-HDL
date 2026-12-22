@@ -48,16 +48,31 @@ public:
     bool request_stop();
     bool request_restart();
 
-    // Leaves the cameras in mask (bit n is camera n) out of capture for good:
-    // the FPGA neither gates them nor waits for them. For cameras that failed;
-    // only a reset brings them back. With every camera out, START is refused.
-    void exclude_cameras(std::uint8_t mask);
-    // Cameras the service left out itself since the last call: they completed
-    // no chunk within START_TIMEOUT_US of a start while the others did.
+    // Leaves exactly the cameras in mask (bit n is camera n) out of capture: the
+    // FPGA neither gates them nor waits for them. A camera that joins a running
+    // epoch continues its stream there, and has its silence limit to deliver.
+    void         set_camera_mask(std::uint8_t mask);
+    std::uint8_t camera_mask() const {
+        return this->masked_cameras;
+    }
+
+    // How long a camera may complete no chunk before it counts as silent; never
+    // less than START_TIMEOUT_US. A frame longer than that needs more.
+    void set_silence_limit(std::size_t camera, std::uint32_t limit_us);
+
+    // Cameras that went silent since the last call. The service has masked them
+    // already, so the other cameras run on.
     std::uint8_t take_silent_cameras() {
         const std::uint8_t silent = this->silent_cameras;
         this->silent_cameras = 0U;
         return silent;
+    }
+    // Cameras that joined a running epoch and have completed their first chunk
+    // since the last call.
+    std::uint8_t take_resumed_cameras() {
+        const std::uint8_t resumed = this->resumed_cameras;
+        this->resumed_cameras = 0U;
+        return resumed;
     }
 
     // Interrupt entry point for GPIO4 chunk toggles. Called only from GPIO4_isr.
@@ -84,9 +99,13 @@ private:
     void reset_streams_for_new_epoch();
     void start_capture();
     void poll_lifecycle();
-    // Masks and records the cameras that completed no chunk while another did.
-    // Returns whether any was left out.
-    bool leave_out_silent_cameras();
+    // Finds the unmasked cameras that completed no chunk within their limit, or
+    // that delivered their first one after joining the epoch.
+    void watch_cameras();
+    // The time a start waits for every camera: the longest limit among them.
+    std::uint32_t start_limit_us() const;
+    // Masks and records silent cameras.
+    void leave_out(std::uint8_t silent);
     void lower_capture_ctrl();
     // Enters FAULT and records why, unless the epoch already has a fault cause.
     void enter_fault(CaptureFault cause);
@@ -150,11 +169,21 @@ private:
     bool capture_ctrl_lowered = false;
     bool restart_after_stop = false;
     bool start_ack_pending = false;
-    bool chunk_check_pending = false; // the RUNNING check for cameras without chunks
 
-    // Cameras out of capture, and those left out at a start, not yet reported.
-    std::uint8_t camera_mask = 0U;
+    // Camera bit masks: out of capture, joined the epoch without a chunk yet, and
+    // the silent and resumed ones not yet taken by the application.
+    std::uint8_t masked_cameras = 0U;
+    std::uint8_t joining_cameras = 0U;
     std::uint8_t silent_cameras = 0U;
+    std::uint8_t resumed_cameras = 0U;
+
+    // Progress of each stream as the main loop saw it last, and its limit.
+    struct StreamWatch {
+        std::uint32_t sequence = 0U;
+        std::uint32_t progress_us = 0U; // time of the last new chunk
+        std::uint32_t limit_us = START_TIMEOUT_US;
+    };
+    std::array<StreamWatch, TRANSPORT_STREAM_COUNT> stream_watch {};
 
     // Record sender state, used only by the main loop.
     ChunkDescriptor                                  active_chunk {};
@@ -163,7 +192,7 @@ private:
 
     // Timing deadlines, as microsecond timestamps from TransportBackend::now_us().
     // Each is compared with deadline_expired() so that counter wrap is handled.
-    std::uint32_t start_deadline_us = 0U;   // START acknowledgment, bounded by START_TIMEOUT_US
+    std::uint32_t start_deadline_us = 0U;   // START acknowledgment, bounded by start_limit_us()
     std::uint32_t stage_deadline_us = 0U;   // current sender stage, bounded by WORKER_TIMEOUT_US
     std::uint32_t stop_deadline_us = 0U;    // STOP drain and status drop, bounded by STOP_TIMEOUT_US
     std::uint32_t last_sender_poll_us = 0U; // previous poll_sender() with a record in flight

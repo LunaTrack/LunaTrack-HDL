@@ -1298,8 +1298,9 @@ int main() {
     uart_ack_service.poll();
     assert(!uart_ack_backend.take_uart_tx().empty());
 
-    // A camera that never arms: the START is NACKed with START_TIMEOUT after
-    // 500 ms, CAPTURE_CTRL drops, and the MCU keeps answering requests.
+    // An FPGA that never acknowledges: the silent cameras are left out after 500 ms,
+    // which does not help either, so another 500 ms later the START is NACKed with
+    // START_TIMEOUT, CAPTURE_CTRL drops, and the MCU keeps answering requests.
     FakeBackend start_timeout_backend;
     start_timeout_backend.set_auto_acknowledge(false);
     TransportService start_timeout_service(start_timeout_backend);
@@ -1313,6 +1314,10 @@ int main() {
     assert(start_timeout_service.status().capture_state == CaptureState::STARTING);
     assert(start_timeout_backend.capture_ctrl());
     start_timeout_backend.advance(2U);
+    start_timeout_service.poll();
+    assert(start_timeout_service.status().capture_state == CaptureState::STARTING);
+    assert(start_timeout_backend.camera_mask() == ft::transport::ALL_CAMERAS);
+    start_timeout_backend.advance(ft::transport::START_TIMEOUT_US + 1U);
     for (unsigned int index = 0U; index < 4U; ++index) start_timeout_service.poll();
     assert(start_timeout_service.status().capture_state == CaptureState::FAULT);
     assert(start_timeout_service.status().fault == ft::transport::CaptureFault::START_TIMEOUT);
@@ -1349,7 +1354,8 @@ int main() {
     silent_backend.set_capture_status(true);
     silent_service.poll();
     assert(silent_service.status().capture_state == CaptureState::RUNNING);
-    // Without the acknowledgment even then, the next deadline faults the epoch.
+    // Without the acknowledgment even then, although no silent camera is left, the
+    // next deadline faults the epoch.
     FakeBackend      late_backend;
     TransportService late_service(late_backend);
     late_backend.set_auto_acknowledge(false);
@@ -1386,11 +1392,73 @@ int main() {
     assert(armed_service.status().capture_state == CaptureState::RUNNING);
     assert(armed_backend.camera_mask() == 0x02U);
     assert(armed_service.take_silent_cameras() == 0x02U);
-    // The check runs once per start.
-    armed_backend.advance(ft::transport::START_TIMEOUT_US + 1U);
+
+    // A camera that stops later is left out the same way, 500 ms after its last
+    // chunk, while the epoch and the remaining camera run on.
+    const std::uint16_t armed_epoch = armed_service.status().capture_epoch;
+    for (unsigned int step = 0U; step < 3U; ++step) {
+        armed_backend.chunk_event(0U);
+        if (step == 0U) armed_backend.chunk_event(2U);
+        armed_service.on_chunk_interrupt();
+        armed_service.poll();
+        assert(armed_backend.camera_mask() == 0x02U);
+        armed_backend.advance(200000U);
+    }
     armed_service.poll();
-    assert(armed_service.take_silent_cameras() == 0U);
-    // With no chunk from any camera, no camera is to blame.
+    assert(armed_backend.camera_mask() == 0x06U);
+    assert(armed_service.take_silent_cameras() == 0x04U);
+    assert(armed_service.status().capture_state == CaptureState::RUNNING);
+
+    // Cameras 1 and 2 rejoin the running epoch. The one that delivers is reported
+    // with its first chunk and continues its sequence; the other is silent again
+    // after its full limit.
+    armed_service.set_camera_mask(0U);
+    assert(armed_backend.camera_mask() == 0U);
+    armed_service.poll();
+    assert(armed_service.take_resumed_cameras() == 0U);
+    armed_backend.advance(ft::transport::START_TIMEOUT_US - 1U);
+    armed_backend.chunk_event(0U);
+    armed_backend.chunk_event(2U);
+    armed_service.on_chunk_interrupt();
+    armed_service.poll();
+    assert(armed_service.take_resumed_cameras() == 0x04U && armed_service.take_resumed_cameras() == 0U);
+    assert(armed_backend.camera_mask() == 0U);
+    armed_backend.advance(2U);
+    armed_service.poll();
+    assert(armed_backend.camera_mask() == 0x02U && armed_service.take_silent_cameras() == 0x02U);
+    armed_service.poll();
+    assert(armed_service.status().next_sequence[2] == 3U);
+    assert(armed_service.status().capture_epoch == armed_epoch);
+
+    // Frames longer than the default limit get the limit of the frame rate, also
+    // for the start.
+    FakeBackend      slow_backend;
+    TransportService slow_service(slow_backend);
+    slow_backend.set_auto_acknowledge(false);
+    slow_service.initialize();
+    slow_service.set_silence_limit(1U, 1200000U);
+    slow_service.set_silence_limit(0U, 1000U); // never below the default
+    assert(slow_service.request_start());
+    slow_backend.advance(1199999U);
+    slow_service.poll();
+    assert(slow_backend.camera_mask() == 0U);
+    slow_backend.chunk_event(0U);
+    slow_backend.chunk_event(2U);
+    slow_service.on_chunk_interrupt();
+    slow_backend.set_capture_status(true);
+    slow_service.poll();
+    assert(slow_service.status().capture_state == CaptureState::RUNNING);
+    slow_service.poll();
+    assert(slow_backend.camera_mask() == 0U);
+    slow_backend.advance(ft::transport::START_TIMEOUT_US - 1U);
+    slow_service.poll();
+    assert(slow_backend.camera_mask() == 0x02U);
+    slow_backend.advance(2U);
+    slow_service.poll();
+    assert(slow_backend.camera_mask() == 0x07U);
+
+    // With no chunk from any camera, all of them are left out: the epoch runs on
+    // without records, so that each can rejoin it.
     FakeBackend      quiet_backend;
     TransportService quiet_service(quiet_backend);
     quiet_service.initialize();
@@ -1400,15 +1468,20 @@ int main() {
     quiet_backend.advance(ft::transport::START_TIMEOUT_US + 1U);
     quiet_service.poll();
     assert(quiet_service.status().capture_state == CaptureState::RUNNING);
-    assert(quiet_backend.camera_mask() == 0U);
-    assert(quiet_service.take_silent_cameras() == 0U);
-    // With every camera left out, START is refused.
+    assert(quiet_backend.camera_mask() == ft::transport::ALL_CAMERAS);
+    assert(quiet_service.take_silent_cameras() == ft::transport::ALL_CAMERAS);
+    // The same with every camera left out before the start.
     FakeBackend      none_backend;
     TransportService none_service(none_backend);
     none_service.initialize();
-    none_service.exclude_cameras(ft::transport::ALL_CAMERAS);
+    none_service.set_camera_mask(ft::transport::ALL_CAMERAS);
     assert(none_backend.camera_mask() == ft::transport::ALL_CAMERAS);
-    assert(!none_service.request_start());
+    assert(none_service.request_start());
+    none_service.poll();
+    assert(none_service.status().capture_state == CaptureState::RUNNING);
+    none_backend.advance(ft::transport::START_TIMEOUT_US + 1U);
+    none_service.poll();
+    assert(none_service.take_silent_cameras() == 0U);
 
     // An acknowledgment that never drops: the stop completes after 10 ms anyway
     // and the epoch faults with STOP_TIMEOUT.

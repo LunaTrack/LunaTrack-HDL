@@ -201,6 +201,16 @@ std::size_t           plan_timing_block(const TimingPlan& plan,
                                         RegOp*            ops,
                                         std::size_t       capacity);
 
+// Register operations that put a whole camera configuration into effect after the
+// sensor's own setup: the full timing block, then every other parameter. Returns how
+// many were planned, at most CAMERA_SETUP_OPS, or 0 when they do not fit.
+constexpr std::size_t CAMERA_SETUP_OPS = 48U;
+std::size_t           plan_camera_setup(const CameraConfig& camera,
+                                        std::uint8_t        camera_index,
+                                        const TimingPlan&   plan,
+                                        RegOp*              ops,
+                                        std::size_t         capacity);
+
 // Parameters that only the timing block puts into effect.
 bool is_timing_param(Param param);
 

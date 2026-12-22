@@ -375,6 +375,15 @@ void test_register_plans() {
     count = ft::camera::plan_camera_param(flicker, 0U, Param::ANTI_BANDING, fastest, 0U, ops.data(), ops.size());
     assert(find_op(ops.data(), count, 0U, 0xE6U)->value == 0x00U && find_op(ops.data(), count, 0U, 0xE7U)->value == 236U);
 
+    // A camera set up from its reset gets the timing block and every parameter, which
+    // always fit CAMERA_SETUP_OPS (manual exposure adds two registers).
+    std::array<RegOp, ft::camera::CAMERA_SETUP_OPS> setup {};
+    count = ft::camera::plan_camera_setup(camera, 2U, plan, setup.data(), setup.size());
+    assert(count > ft::camera::TIMING_BLOCK_OPS && count <= setup.size());
+    assert(find_op(setup.data(), count, 0U, 0x46U) != nullptr && find_op(setup.data(), count, 0U, 0x04U)->value == 98U);
+    assert(find_op(setup.data(), count, 0U, 0xEBU) != nullptr && setup[count - 1U].camera == 2U);
+    assert(ft::camera::plan_camera_setup(camera, 2U, plan, setup.data(), setup.size() - 1U) == 0U);
+
     // Too little room plans nothing; global parameters have no register.
     assert(ft::camera::plan_camera_param(flicker, 0U, Param::ANTI_BANDING, plan, 0U, ops.data(), 4U) == 0U);
     assert(ft::camera::plan_camera_param(camera, 0U, Param::XCLK_KHZ, plan, 0U, ops.data(), ops.size()) == 0U);

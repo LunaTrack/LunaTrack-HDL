@@ -62,7 +62,6 @@ void TransportService::initialize() {
     // No restart is pending, no start acknowledgment is outstanding, and no record is in flight.
     this->restart_after_stop = false;
     this->start_ack_pending = false;
-    this->chunk_check_pending = false;
     this->send_stage = SendStage::IDLE;
 
     // Every camera stream starts at sequence 0, slot 0, with no chunks owned by the MCU.
@@ -152,35 +151,73 @@ bool TransportService::request_start() {
     if (this->capture_state() == CaptureState::RUNNING || this->capture_state() == CaptureState::STARTING) return true;
 
     // Refuse unless the service is fully STOPPED, no stop or record is still draining,
-    // the FPGA is not still reporting an active capture, and a camera is left.
+    // and the FPGA is not still reporting an active capture. With every camera masked
+    // the epoch runs without records until one joins.
     if (this->capture_state() != CaptureState::STOPPED || this->stop_requested || this->send_stage != SendStage::IDLE
-        || this->backend->capture_status() || this->camera_mask == ALL_CAMERAS)
+        || this->backend->capture_status())
         return false;
 
     this->start_capture();
     return true;
 }
 
-bool TransportService::leave_out_silent_cameras() {
-    std::uint8_t silent = 0U;
-    for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream)
-        if (this->stream_cursors[stream].next_sequence == 0U) silent = (std::uint8_t) (silent | (1U << stream));
-    silent = (std::uint8_t) (silent & ~(unsigned) this->camera_mask);
+void TransportService::set_camera_mask(std::uint8_t mask) {
+    const std::uint8_t joining = (std::uint8_t) ((unsigned) this->masked_cameras & ~(unsigned) mask);
 
-    // Only while some camera runs; with none, the cameras are not to blame.
-    if (silent == 0U || (silent | this->camera_mask) == ALL_CAMERAS) return false;
+    this->masked_cameras = (std::uint8_t) (mask & ALL_CAMERAS);
+    this->joining_cameras = (std::uint8_t) (((unsigned) this->joining_cameras | joining) & ~(unsigned) mask);
 
-    LOG_WARNING("cameras of mask 0x%X completed no chunk in %u ms; capture goes on without them",
-                (unsigned) silent,
-                (unsigned) (START_TIMEOUT_US / 1000U));
-    this->exclude_cameras(silent);
-    this->silent_cameras = (std::uint8_t) (this->silent_cameras | silent);
-    return true;
+    // A camera that joins gets its full limit from now, and only chunks completed
+    // from now on count.
+    for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
+        if ((joining & (1U << stream)) == 0U) continue;
+        this->stream_watch[stream].sequence = this->stream_cursors[stream].next_sequence;
+        this->stream_watch[stream].progress_us = this->backend->now_us();
+    }
+
+    this->backend->set_camera_mask(this->masked_cameras);
 }
 
-void TransportService::exclude_cameras(std::uint8_t mask) {
-    this->camera_mask = (std::uint8_t) (((unsigned) this->camera_mask | mask) & ALL_CAMERAS);
-    this->backend->set_camera_mask(this->camera_mask);
+void TransportService::set_silence_limit(std::size_t camera, std::uint32_t limit_us) {
+    this->stream_watch[camera].limit_us = limit_us > START_TIMEOUT_US ? limit_us : START_TIMEOUT_US;
+}
+
+std::uint32_t TransportService::start_limit_us() const {
+    std::uint32_t limit = START_TIMEOUT_US;
+
+    for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
+        if ((this->masked_cameras & (1U << stream)) != 0U) continue;
+        if (this->stream_watch[stream].limit_us > limit) limit = this->stream_watch[stream].limit_us;
+    }
+    return limit;
+}
+
+void TransportService::leave_out(std::uint8_t silent) {
+    this->set_camera_mask((std::uint8_t) (this->masked_cameras | silent));
+    this->silent_cameras = (std::uint8_t) (this->silent_cameras | silent);
+}
+
+void TransportService::watch_cameras() {
+    const std::uint32_t now = this->backend->now_us();
+    std::uint8_t        silent = 0U;
+
+    for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream) {
+        const std::uint8_t bit = (std::uint8_t) (1U << stream);
+        if ((this->masked_cameras & bit) != 0U) continue;
+
+        StreamWatch&        watch = this->stream_watch[stream];
+        const std::uint32_t sequence = this->stream_cursors[stream].next_sequence;
+        if (sequence != watch.sequence) {
+            watch.sequence = sequence;
+            watch.progress_us = now;
+            this->resumed_cameras = (std::uint8_t) (this->resumed_cameras | ((unsigned) this->joining_cameras & bit));
+            this->joining_cameras = (std::uint8_t) (this->joining_cameras & ~(unsigned) bit);
+            continue;
+        }
+        if (now - watch.progress_us > watch.limit_us) silent = (std::uint8_t) (silent | bit);
+    }
+
+    if (silent != 0U) this->leave_out(silent);
 }
 
 bool TransportService::request_stop() {
@@ -270,6 +307,12 @@ void TransportService::reset_streams_for_new_epoch() {
         }
     }
 
+    // Every camera has its silence limit from here to deliver its first chunk.
+    for (StreamWatch& watch : this->stream_watch) {
+        watch.sequence = 0U;
+        watch.progress_us = this->backend->now_us();
+    }
+
     // Reset the sender's round-robin position and resample the toggle baseline so
     // the first interrupt of the new epoch reacts only to real edges.
     this->next_stream_to_send = 0U;
@@ -292,8 +335,7 @@ void TransportService::start_capture() {
     this->pending_fault = CaptureFault::NONE;
     this->status_report.fault = CaptureFault::NONE;
     this->start_ack_pending = true;
-    this->chunk_check_pending = true;
-    this->start_deadline_us = this->backend->now_us() + START_TIMEOUT_US;
+    this->start_deadline_us = this->backend->now_us() + this->start_limit_us();
 
     // Raise CAPTURE_CTRL. The FPGA acknowledges through capture_status, which
     // poll_lifecycle() watches for while STARTING.
@@ -626,13 +668,18 @@ void TransportService::poll_lifecycle() {
             // on its first VSYNC after the gate opens and only then completes
             // chunks, so the one with none is the camera that did not. The FPGA
             // stops waiting for it once it is masked.
-            if (this->leave_out_silent_cameras()) {
+            std::uint8_t silent = 0U;
+            for (std::uint8_t stream = 0U; stream < TRANSPORT_STREAM_COUNT; ++stream)
+                if (this->stream_cursors[stream].next_sequence == 0U) silent = (std::uint8_t) (silent | (1U << stream));
+            silent = (std::uint8_t) (silent & ~(unsigned) this->masked_cameras);
+
+            if (silent != 0U) {
+                this->leave_out(silent);
                 this->start_deadline_us = this->backend->now_us() + START_TIMEOUT_US;
                 return;
             }
 
-            LOG_ERROR("capture start not acknowledged in %u ms; chunks per camera: %u/%u/%u",
-                      (unsigned) (START_TIMEOUT_US / 1000U),
+            LOG_ERROR("capture start not acknowledged; chunks per camera: %u/%u/%u",
                       (unsigned) this->stream_cursors[0].next_sequence,
                       (unsigned) this->stream_cursors[1].next_sequence,
                       (unsigned) this->stream_cursors[2].next_sequence);
@@ -641,14 +688,10 @@ void TransportService::poll_lifecycle() {
         return;
     }
 
-    // RUNNING: a camera can arm on a VSYNC and still complete no chunk, so the
-    // FPGA acknowledged without it. At the start deadline it is left out the
-    // same way, once, before the PC's stall detection would restart capture.
-    if (this->capture_state() == CaptureState::RUNNING && this->chunk_check_pending
-        && deadline_expired(this->backend->now_us(), this->start_deadline_us)) {
-        this->chunk_check_pending = false;
-        static_cast<void>(this->leave_out_silent_cameras());
-    }
+    // RUNNING: a camera can arm on a VSYNC and still complete no chunk, or stop
+    // delivering later (a loose cable). It is left out the same way, before the
+    // PC's stall detection would restart capture for every camera.
+    if (this->capture_state() == CaptureState::RUNNING) this->watch_cameras();
 
     // Stop completion needs a stop request with CAPTURE_CTRL already lowered.
     if (!this->stop_requested) return;
