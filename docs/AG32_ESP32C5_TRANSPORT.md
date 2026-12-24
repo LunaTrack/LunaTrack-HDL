@@ -284,11 +284,23 @@ length. lwIP writes the headers in place and the Wi-Fi netif hands the single
 pbuf to the driver by reference (`esp_wifi_internal_tx_by_ref`). A `PBUF_REF`
 pbuf or `netbuf_ref()` would make lwIP chain a separate header pbuf, which the
 Wi-Fi netif copies. The sent netbuf is deleted at once and a fresh one posted;
-the driver's reference frees the record after transmission. When the driver
-has no free TX buffer the send waits and retries, so the receive buffers run
-out and READY back-pressures the AG32 instead of dropping records. LP RAM must
-stay out of the heap (`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n`): lwIP
-allocates with plain `malloc`, and the SPI DMA cannot reach LP RAM. The C5
+the driver's reference frees the record after transmission.
+
+When the driver has no free TX buffer the send waits and retries every
+millisecond, so the receive buffers run out and READY back-pressures the AG32.
+The AG32 queues cover only a short stall: 14 chunks per stream are 20 ms at
+93 fps (about 700 records/s per stream). The C5 therefore waits 10 ms at most,
+over all records together, and gets one millisecond of waiting back every 8 ms.
+Beyond that it drops records and keeps READY high. A dropped record costs the
+frames it belongs to; a queue overrun would end the epoch for every camera. The
+same holds when the heap has no room for a new receive buffer: the record is
+dropped and its buffer posted again. Until 2026-12-25 the C5 waited up to
+100 ms per record instead, and a Wi-Fi stall of about 50 ms at 93 fps ended the
+epoch.
+
+LP RAM must stay out of the heap
+(`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n`): lwIP allocates with plain
+`malloc`, and the SPI DMA cannot reach LP RAM. The C5
 hw-test firmware (the C5 repo, `feature/hw-test`) implements this path.
 
 ## COBS UART control messages

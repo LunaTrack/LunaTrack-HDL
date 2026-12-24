@@ -339,8 +339,8 @@ results of any `SET` before it.
 | 1 | 2 | `capture_epoch` |
 | 3 | 1 | `data_flags` of this connection |
 | 4 | 4 | C5 records forwarded |
-| 8 | 4 | C5 records dropped (no PC, or send failure after retries) |
-| 12 | 4 | C5 send retries (lwIP out of buffers) |
+| 8 | 4 | C5 records dropped (no PC, send failure, Wi-Fi stalled for longer than the C5 may wait, or no memory for a new receive buffer) |
+| 12 | 4 | C5 send retries (no free Wi-Fi TX buffer) |
 | 16 | 4 | C5 READY-low events |
 | 20 | 4 | C5 UART link errors (timeouts and bad frames) |
 | 24 | 4 | AG32 records sent |
