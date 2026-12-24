@@ -45,6 +45,11 @@ A sixth amendment on 2026-11-07 adds turbo mode: the capture parameters
 ([`CONFIG_PARAMS.md`](CONFIG_PARAMS.md)), the minimums 5 for `VBLANK_ROWS`
 and 84 for `HBLANK_PIXELS`, and the `EVENT` `CAMERA_TIMING_MARGIN`.
 
+A seventh amendment on 2026-12-22 lets a camera that stopped sending data come
+back within the running epoch: the `EVENT` `CAMERA_RECONNECT`, and the
+reconnecting bit and the fault code in the camera status bytes of `STATUS`. See
+[`STATUS` result](#status-result).
+
 Camera data uses [`DATA_RECORD.md`](DATA_RECORD.md) records. They are
 plaintext unless the connection negotiated encryption (see
 [Data encryption](#data-encryption)), are never authenticated, and are
@@ -345,7 +350,7 @@ results of any `SET` before it.
 | 40 | 4 | AG32 CRC errors |
 | 44 | 4 | AG32 DMA errors |
 | 48 | 4 | AG32 control errors (CRC and format) |
-| 52 | 3 | Camera status, one byte per camera: bit 0 present, bit 1 configured, bit 2 fault |
+| 52 | 3 | Camera status, one byte per camera: bit 0 present, bit 1 configured, bit 2 fault, bit 3 reconnecting, bits 4–6 camera fault code while bit 2 is set |
 | 55 | 1 | Wi-Fi RSSI, i8 dBm |
 | 56 | 1 | Wi-Fi primary channel |
 | 57 | 1 | Wi-Fi PHY mode: 0 11a, 1 HT20, 2 HT40, 3 VHT20, 4 HE20, 5 11b/g, 255 other |
@@ -355,12 +360,20 @@ AG32 counters come from its last `STATUS` reply over UART and wrap modulo
 2^32. The C5 refreshes them at most every 100 ms.
 
 A camera with the fault bit set, or without the configured bit, is left out of
-capture: the AG32 starts the others without it and its stream sends no
-records. A PC must not take the silence of that stream for a stall. A camera
-that answers on SCCB but outputs no frames is faulted by the AG32 500 ms after
-a start with camera fault 5 (`NO_FRAMES`) and announced with `EVENT`
-`CAMERA_FAULT`; it stays left out until the AG32 resets. The camera fault codes
-are in [`CONTROL_UART.md`](../uart/CONTROL_UART.md#fault-codes).
+capture: the AG32 runs the others without it and its stream sends no
+records. A PC must not take the silence of that stream for a stall. The AG32
+leaves a camera out when it sends no data for 500 ms and tries to bring it back
+by itself, within the same epoch
+([`CONTROL_UART.md`](../uart/CONTROL_UART.md#camera-reconnection)): the camera
+is reconnecting at first (`EVENT` `CAMERA_RECONNECT`), faulted after three
+failed attempts (`EVENT` `CAMERA_FAULT`, usually code 5 `NO_FRAMES`), and tried
+again every 10 s after that. Its stream then continues with the next sequence
+number. The camera fault codes are in
+[`CONTROL_UART.md`](../uart/CONTROL_UART.md#fault-codes).
+
+The camera status bytes can be older than an `EVENT` about the same camera,
+because the C5 answers from its last AG32 `STATUS`. A PC lets the event win for
+1 s.
 
 ### `DEVICE_INFO` result
 
@@ -571,12 +584,13 @@ that grow (`RECORDING` while it is recorded, `CURRENT_BOOT`), `total` and bit
 | 1 | `AG32_REBOOTED` | `boot_id` u32, AG32 reset cause u8 |
 | 2 | `CAPTURE_STATE` | `capture_state` u8, `capture_epoch` u16; sent when capture changes without a PC request |
 | 3 | `CAPTURE_FAULT` | AG32 fault code u8 ([`CONTROL_UART.md`](../uart/CONTROL_UART.md)), `capture_epoch` u16 |
-| 4 | `CAMERA_FAULT` | camera u8, camera fault code u8 ([`CONTROL_UART.md`](../uart/CONTROL_UART.md#fault-codes)); the AG32 leaves that camera out of capture |
+| 4 | `CAMERA_FAULT` | camera u8, camera fault code u8 ([`CONTROL_UART.md`](../uart/CONTROL_UART.md#fault-codes)); the AG32 leaves that camera out of capture and tries it again every 10 s |
 | 5 | `CONFIG_CHANGED` | domain u8: 0 capture, 1 device; sent after a change that did not come from this connection |
 | 6 | `UPDATE_PROGRESS` | `UPDATE_STATUS` result bytes |
 | 7 | `ENCRYPTION_POLICY` | previous `DATA_ENCRYPTION` u8, new u8 |
 | 8 | `CONNECTION_ENDING` | `reason` u8, `pc_name` (1+L, L ≤ 32; the new PC's name for `reason` 1 `TAKEN_OVER`, empty otherwise); sent just before the C5 ends this connection, see [Liveness and connection end](#liveness-and-connection-end) |
 | 9 | `CAMERA_TIMING_MARGIN` | camera u8, Hb in effect u16, margin steps u8; the AG32's drift watchdog lengthened that camera's row, so its frame rate may be lower ([`../../docs/CAMERA_TIMING.md`](../../docs/CAMERA_TIMING.md#drift-watchdog)) |
+| 10 | `CAMERA_RECONNECT` | camera u8, state u8: 1 the camera left capture and the AG32 is setting it up again, 0 it delivers data again ([`CONTROL_UART.md`](../uart/CONTROL_UART.md#camera-reconnection)) |
 
 `LOG`, `LOG_DATA` and `EVENT` carry flags 0 and attempt 1. Their txid is one
 C5 counter that starts at 1 for each connection and is independent of the

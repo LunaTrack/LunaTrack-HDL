@@ -33,4 +33,12 @@ cmp "$output_dir/camera_timing_vectors.json" testdata/camera_timing_vectors.json
     || { echo "testdata/camera_timing_vectors.json is stale; rerun with UPDATE_TIMING_VECTORS=1" >&2; exit 1; }
 echo "PASS: MCU capture parameters, camera timing and log ring"
 
+# The camera service, sensor driver and capture control on simulated sensors.
+"$cxx" "${compiler_flags[@]}" -I tests/mcu/mock tests/mcu/test_camera_reconnect.cpp "${protocol_sources[@]}" \
+    src/camera/camera_service.cpp src/camera/gc0308.cpp src/camera/capture_config.cpp src/camera/camera_timing.cpp \
+    src/app/capture_control.cpp src/transport/transport_service.cpp src/transport/control/control_channel.cpp \
+    src/log/log_ring.cpp -o "$output_dir/test_camera_reconnect"
+"$output_dir/test_camera_reconnect"
+echo "PASS: MCU camera reconnection"
+
 CXX="$cxx" SDK_CRC_HOST_TEST_OUTPUT_DIR="$output_dir" bash scripts/test/test_sdk_crc_qualification.sh

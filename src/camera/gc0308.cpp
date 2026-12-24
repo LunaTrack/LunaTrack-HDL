@@ -82,6 +82,26 @@ constexpr RegValue PAGE1_OVERRIDES[] = {
 constexpr std::size_t PAGE0_OVERRIDE_COUNT = sizeof(PAGE0_OVERRIDES) / sizeof(PAGE0_OVERRIDES[0]);
 constexpr std::size_t PAGE1_OVERRIDE_COUNT = sizeof(PAGE1_OVERRIDES) / sizeof(PAGE1_OVERRIDES[0]);
 
+// The tables of a paced setup, in order. The read-back waits for PERSISTENCE_MS, the
+// last check of configure(), which is the one that counts there.
+struct SetupSection {
+    const RegValue* table;
+    std::size_t     count;
+    std::uint8_t    page; // selected before the first entry
+    bool            verify;
+    std::uint32_t   settle_ms; // pause after the last entry
+};
+
+constexpr SetupSection SETUP_SECTIONS[] = {
+    { GC0308_DEFAULT_REGS, GC0308_DEFAULT_REG_COUNT, 0U, false, SETTLE_MS },
+    { PAGE0_OVERRIDES, PAGE0_OVERRIDE_COUNT, 0U, false, 0U },
+    { PAGE1_OVERRIDES, PAGE1_OVERRIDE_COUNT, 1U, false, PERSISTENCE_MS },
+    { PAGE0_OVERRIDES, PAGE0_OVERRIDE_COUNT, 0U, true, 0U },
+    { PAGE1_OVERRIDES, PAGE1_OVERRIDE_COUNT, 1U, true, 0U },
+};
+
+constexpr std::size_t SETUP_SECTION_COUNT = sizeof(SETUP_SECTIONS) / sizeof(SETUP_SECTIONS[0]);
+
 } // namespace
 
 SccbStatus Gc0308::write(std::uint8_t reg, std::uint8_t value) {
@@ -114,12 +134,13 @@ SccbStatus Gc0308::read_chip_id(std::uint8_t& id) {
     return this->read(0x00U, id);
 }
 
-// Page switches (0xFE entries) in a table go through select_page(), so they change
-// only the page bit.
+SccbStatus Gc0308::write_entry(const RegValue& entry) {
+    return entry.reg == REG_PAGE ? this->select_page(entry.value) : this->write(entry.reg, entry.value);
+}
+
 bool Gc0308::write_table(const RegValue* table, std::size_t count) {
     for (std::size_t i = 0; i < count; i++) {
-        const SccbStatus status
-            = table[i].reg == REG_PAGE ? this->select_page(table[i].value) : this->write(table[i].reg, table[i].value);
+        const SccbStatus status = this->write_entry(table[i]);
 
         if (status != SccbStatus::OK) {
             LOG_ERROR("  write 0x%02X=0x%02X failed: %s\n",
@@ -217,6 +238,50 @@ Gc0308Result Gc0308::configure() {
     if (this->select_page(0U) != SccbStatus::OK) return Gc0308Result::SCCB_FAILED;
 
     return last_mismatches == 0U ? Gc0308Result::OK : Gc0308Result::VERIFY_FAILED;
+}
+
+void Gc0308Setup::start() {
+    this->reset_done = false;
+    this->page_selected = false;
+    this->section = 0U;
+    this->index = 0U;
+}
+
+Gc0308Setup::Progress Gc0308Setup::step(std::uint32_t& pause_ms) {
+    pause_ms = 0U;
+
+    // Soft reset returns every register to its power-on default.
+    if (!this->reset_done) {
+        if (this->sensor.write(REG_PAGE, SOFT_RESET) != SccbStatus::OK) return Progress::SCCB_FAILED;
+        this->reset_done = true;
+        pause_ms = SETTLE_MS;
+        return Progress::WORKING;
+    }
+
+    // The page of a table is a step of its own.
+    const SetupSection& current = SETUP_SECTIONS[this->section];
+    if (!this->page_selected) {
+        if (this->sensor.select_page(current.page) != SccbStatus::OK) return Progress::SCCB_FAILED;
+        this->page_selected = true;
+        return Progress::WORKING;
+    }
+
+    const RegValue& entry = current.table[this->index];
+    if (current.verify) {
+        std::uint8_t value = 0U;
+        if (this->sensor.read(entry.reg, value) != SccbStatus::OK) return Progress::SCCB_FAILED;
+        if (value != entry.value) return Progress::VERIFY_FAILED;
+    } else if (this->sensor.write_entry(entry) != SccbStatus::OK) {
+        return Progress::SCCB_FAILED;
+    }
+
+    if (++this->index < current.count) return Progress::WORKING;
+
+    // On to the next table.
+    pause_ms = current.settle_ms;
+    this->index = 0U;
+    this->page_selected = false;
+    return ++this->section < SETUP_SECTION_COUNT ? Progress::WORKING : Progress::DONE;
 }
 
 void Gc0308::report(std::uint32_t xclk_hz) {

@@ -408,6 +408,21 @@ std::size_t plan_timing_block(const TimingPlan& plan,
     return out.result();
 }
 
+std::size_t plan_camera_setup(const CameraConfig& camera,
+                              std::uint8_t        camera_index,
+                              const TimingPlan&   plan,
+                              RegOp*              ops,
+                              std::size_t         capacity) {
+    if (capacity < CAMERA_SETUP_OPS) return 0U;
+
+    std::size_t count = plan_timing_block(plan, nullptr, camera_index, 0xFFU, ops, capacity);
+    for (const ParamInfo& info : PARAMS) {
+        if (info.global || info.read_only || info.param == Param::RAW_REG) continue;
+        count += plan_camera_param(camera, camera_index, info.param, plan, 0xFFU, ops + count, capacity - count);
+    }
+    return count;
+}
+
 bool is_timing_param(Param param) {
     switch (param) {
     case Param::ROI_SCALE:

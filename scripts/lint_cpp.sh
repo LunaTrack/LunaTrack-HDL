@@ -58,7 +58,7 @@ host_flags=(--target=x86_64-w64-mingw32 -Wall -Wextra -I src/include)
         -I src/include -I . -I logic -I .pio/build/debug 2>&1 | report
 
     clang-tidy --quiet --header-filter="$header_filter" --exclude-header-filter="$exclude_header_filter" "${host_test_files[@]}" -- \
-        "${host_flags[@]}" -std=c++17 2>&1 | report
+        "${host_flags[@]}" -std=c++17 -I tests/mcu/mock 2>&1 | report
 
     clang-tidy --quiet --header-filter="$header_filter" --exclude-header-filter="$exclude_header_filter" "$crc_test" -- \
         "${host_flags[@]}" -std=c++20 -DFT_CRC_BACKEND_HOST_TEST -I tests/mcu/mock 2>&1 | report

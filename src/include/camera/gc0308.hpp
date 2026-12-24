@@ -45,6 +45,10 @@ public:
     SccbStatus read(std::uint8_t reg, std::uint8_t& value);
     SccbStatus select_page(std::uint8_t page);
 
+    // Writes one table entry. An entry for 0xFE goes through select_page(), so it
+    // changes only the page bit.
+    SccbStatus write_entry(const RegValue& entry);
+
 private:
     bool write_table(const RegValue* table, std::size_t count);
 
@@ -53,6 +57,34 @@ private:
     std::uint32_t verify_table(const RegValue* table, std::size_t count, std::uint8_t start_page);
 
     SccbBus& bus;
+};
+
+// The register work of Gc0308::configure() in steps of one register operation, for
+// a camera that is set up again while the others capture. The caller selects the
+// camera's TCA9546A channel before every step.
+class Gc0308Setup {
+public:
+    enum class Progress : std::uint8_t {
+        WORKING,
+        DONE,
+        SCCB_FAILED,  // A register access failed on the bus.
+        VERIFY_FAILED // A format, sync, clock or window setting did not read back.
+    };
+
+    explicit Gc0308Setup(Gc0308& sensor) : sensor(sensor) {}
+
+    // Begins again with the soft reset.
+    void start();
+
+    // Runs the next step. pause_ms is the time the sensor needs before the one after.
+    Progress step(std::uint32_t& pause_ms);
+
+private:
+    Gc0308&     sensor;
+    bool        reset_done = false;
+    bool        page_selected = false;
+    std::size_t section = 0U; // table being written or read back
+    std::size_t index = 0U;   // entry in it
 };
 
 } // namespace ft::camera

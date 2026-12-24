@@ -26,10 +26,13 @@ struct ControlReply {
     bool append_le32(std::uint32_t value);
 };
 
-// Camera status bits reported in HELLO and STATUS.
+// Camera status bits reported in HELLO and STATUS. The fault code of a faulted
+// camera sits above them.
 constexpr std::uint8_t CAMERA_PRESENT = 0x01U;
 constexpr std::uint8_t CAMERA_CONFIGURED = 0x02U;
 constexpr std::uint8_t CAMERA_FAULT = 0x04U;
+constexpr std::uint8_t CAMERA_RECONNECTING = 0x08U;
+constexpr unsigned     CAMERA_FAULT_CODE_SHIFT = 4U;
 
 // Identity and board state the application reports in HELLO.
 struct ControlIdentity {

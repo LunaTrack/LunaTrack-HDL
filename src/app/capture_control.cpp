@@ -31,6 +31,9 @@ constexpr std::uint8_t REG_GLOBAL_GAIN = 0x50U;
 constexpr std::uint8_t REG_AUTO_PREGAIN = 0x51U;
 constexpr std::uint8_t REG_AUTO_POSTGAIN = 0x52U;
 
+// Margin on the two frame times of silence_limit_us().
+constexpr std::uint32_t SILENCE_MARGIN_US = 200000U;
+
 // The drift watchdog's reading: BLC 0x33..0x35, exposure 0x03..0x04, AEC luma 0xD4.
 constexpr std::array<std::uint8_t, 6U> WATCH_REG_LIST = { 0x33U, 0x34U, 0x35U, 0x03U, 0x04U, 0xD4U };
 
@@ -83,6 +86,7 @@ void CaptureControl::initialize(std::uint32_t boot_id, std::uint8_t reset_cause,
     this->leds_on = false;
     this->apply_leds();
     this->watchdog_restart.fill(true);
+    this->timing_changed = true;
 }
 
 camera::TimingInputs CaptureControl::timing_inputs(const camera::CaptureConfig& config, std::size_t camera_index) const {
@@ -98,6 +102,24 @@ camera::TimingPlan CaptureControl::plan_of(const camera::CaptureConfig& config, 
     return camera::plan_timing(config.cameras[camera_index], this->timing_inputs(config, camera_index));
 }
 
+std::uint32_t CaptureControl::silence_limit_us(std::size_t camera_index) const {
+    const std::uint32_t fps_x100 = this->plan_of(this->config, camera_index).fps_x100;
+    return fps_x100 == 0U ? 0U : 2U * (100000000U / fps_x100) + SILENCE_MARGIN_US;
+}
+
+void CaptureControl::supply_camera_parameters() {
+    std::size_t camera_index = 0U;
+    if (!this->cameras.needs_parameters(camera_index)) return;
+
+    const std::size_t count = camera::plan_camera_setup(this->config.cameras[camera_index],
+                                                        (std::uint8_t) camera_index,
+                                                        this->plan_of(this->config, camera_index),
+                                                        this->ops.data(),
+                                                        this->ops.size());
+    this->cameras.supply_parameters(camera_index, this->ops.data(), count);
+    this->watchdog_restart[camera_index] = true;
+}
+
 void CaptureControl::poll_watchdog(std::uint32_t now_ms) {
     // SCCB belongs to the register batch while one runs.
     if (!this->cameras.idle()) return;
@@ -111,7 +133,7 @@ void CaptureControl::poll_watchdog(std::uint32_t now_ms) {
     // Start the reading of the next camera that is due.
     if (this->watch_camera == NO_CAMERA) {
         for (std::size_t camera_index = 0U; camera_index < camera::CAMERA_COUNT; ++camera_index) {
-            if (!this->camera_usable(camera_index) || !this->watchdogs[camera_index].due(now_ms)) continue;
+            if (!this->cameras.usable(camera_index) || !this->watchdogs[camera_index].due(now_ms)) continue;
             this->watch_camera = camera_index;
             this->watch_step = 0U;
             break;
@@ -120,7 +142,8 @@ void CaptureControl::poll_watchdog(std::uint32_t now_ms) {
     }
 
     // One register per call. A failed read gives up this reading and waits for the
-    // settle time again; a camera that keeps failing is faulted by the batches.
+    // settle time again; a camera that keeps failing is caught by its silence or by
+    // the next write.
     const std::size_t camera_index = this->watch_camera;
     if (this->cameras.read_register(camera_index, 0U, WATCH_REG_LIST[this->watch_step], this->watch_bytes[this->watch_step])
         != camera::SccbStatus::OK) {
@@ -154,6 +177,7 @@ void CaptureControl::on_drift(std::size_t camera_index) {
     }
     const camera::TimingPlan after = this->plan_of(this->config, camera_index);
     this->margin_event[camera_index] = true;
+    this->timing_changed = true;
 
     LOG_WARNING("camera %u: sensor drift, Hb %u -> %u (margin %u), %u.%02u fps",
                 (unsigned) camera_index,
@@ -273,11 +297,6 @@ ConfigureProgress CaptureControl::poll_configure(ControlReply& reply) {
     return ConfigureProgress::DONE;
 }
 
-bool CaptureControl::camera_usable(std::size_t camera_index) const {
-    const std::uint8_t status = this->cameras.status(camera_index);
-    return (status & transport::CAMERA_CONFIGURED) != 0U && (status & transport::CAMERA_FAULT) == 0U;
-}
-
 bool CaptureControl::read_value(const Entry& entry, std::int32_t& value) {
     const std::size_t camera_index = entry.target;
 
@@ -285,7 +304,7 @@ bool CaptureControl::read_value(const Entry& entry, std::int32_t& value) {
     // so a wildcard GET still reports the rest.
     const bool sensor_reading
         = entry.param == (std::uint8_t) Param::ACTUAL_EXPOSURE_US || entry.param == (std::uint8_t) Param::ACTUAL_GAIN;
-    if (sensor_reading && !this->camera_usable(camera_index)) {
+    if (sensor_reading && !this->cameras.usable(camera_index)) {
         value = -1;
         return true;
     }
@@ -432,7 +451,7 @@ ConfigureProgress CaptureControl::apply_set(transport::CaptureState state, bool 
             }
             if (info->param == Param::RAW_REG) {
                 // A raw access needs a working camera.
-                if (!this->camera_usable(entry.target)) {
+                if (!this->cameras.usable(entry.target)) {
                     reply.nack(CONFIGURE, ControlReason::FAILED, (std::uint8_t) index);
                     return ConfigureProgress::DONE;
                 }
@@ -531,7 +550,8 @@ ConfigureProgress CaptureControl::apply_set(transport::CaptureState state, bool 
     std::array<camera::RegOp, OPS_MAX>& ops = this->ops;
     std::size_t                         op_count = 0U;
     for (std::uint8_t camera_index = 0U; camera_index < camera::CAMERA_COUNT; ++camera_index) {
-        if (!this->camera_usable(camera_index)) continue;
+        // A camera out of capture gets the whole configuration when it is set up again.
+        if (!this->cameras.takes_writes(camera_index)) continue;
 
         const camera::CameraConfig& before = this->config.cameras[camera_index];
         const camera::CameraConfig& after = next.cameras[camera_index];
@@ -609,8 +629,8 @@ ConfigureProgress CaptureControl::apply_set(transport::CaptureState state, bool 
         }
     }
 
-    // All cameras plan at most 3 x 47 operations, plus 39 raw writes, so an idle
-    // queue of OPS_MAX always takes them.
+    // All cameras plan at most 3 x CAMERA_SETUP_OPS operations, plus 39 raw writes.
+    // The queue also has room for the parameters of a camera being set up again.
     this->cameras.clear_result();
     if (!this->cameras.enqueue(ops.data(), op_count)) {
         reply.nack(CONFIGURE, ControlReason::FAILED);
@@ -618,6 +638,7 @@ ConfigureProgress CaptureControl::apply_set(transport::CaptureState state, bool 
     }
 
     this->config = next;
+    this->timing_changed = true;
     this->apply_leds();
     if (!this->cameras.idle()) return ConfigureProgress::PENDING;
 
@@ -656,7 +677,7 @@ bool CaptureControl::set_log_level(std::uint8_t level, bool uart0_mirror) {
 }
 
 bool CaptureControl::next_unsolicited(transport::ControlType& type, std::uint8_t* payload, std::uint16_t& payload_bytes) {
-    // EVENTs first: the boot announcement, then camera faults and timing margins.
+    // EVENTs first: the boot announcement, then camera news and timing margins.
     if (!this->booted_reported) {
         this->booted_reported = true;
         type = transport::ControlType::EVENT;
@@ -667,13 +688,15 @@ bool CaptureControl::next_unsolicited(transport::ControlType& type, std::uint8_t
         return true;
     }
 
-    std::uint8_t        camera_index = 0U;
-    camera::CameraFault fault = camera::CameraFault::NONE;
-    if (this->cameras.take_fault_event(camera_index, fault)) {
+    std::uint8_t         camera_index = 0U;
+    camera::CameraNotice notice = camera::CameraNotice::NONE;
+    if (this->cameras.take_notice(camera_index, notice)) {
+        const bool faulted = notice == camera::CameraNotice::FAULTED;
+        const bool reconnecting = notice == camera::CameraNotice::RECONNECTING;
         type = transport::ControlType::EVENT;
-        payload[0] = (std::uint8_t) transport::ControlEvent::CAMERA_FAULT;
+        payload[0] = (std::uint8_t) (faulted ? transport::ControlEvent::CAMERA_FAULT : transport::ControlEvent::CAMERA_RECONNECT);
         payload[1] = camera_index;
-        payload[2] = (std::uint8_t) fault;
+        payload[2] = faulted ? (std::uint8_t) this->cameras.fault(camera_index) : (std::uint8_t) (reconnecting ? 1U : 0U);
         payload_bytes = 3U;
         return true;
     }

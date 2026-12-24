@@ -20,16 +20,16 @@ public:
     int run();
 
 private:
-    // Leaves out of capture the cameras that are not usable, and faults those
-    // that started no frame at a capture start, so the others still run.
-    void exclude_failed_cameras();
+    // Connects the cameras with the transport: reports to the camera service which
+    // cameras went silent and which deliver again, and leaves out of capture those
+    // that are not usable, so the others still run.
+    void follow_cameras();
 
     clock::XclkController       xclk_controller {};
     led::IrLed                  ir_led {};
     camera::CameraService       camera_service {};
     transport::TransportService transport_service {};
     CaptureControl              capture_control { this->camera_service, this->xclk_controller, this->ir_led };
-    std::uint8_t                excluded_cameras = 0U;
 };
 
 } // namespace ft::app

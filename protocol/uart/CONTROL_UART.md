@@ -127,9 +127,19 @@ No payload. The C5 sends it after every AG32 reset and whenever it sees a new
 | 19 | 8 | First 8 bytes of the SHA-256 of the running bitstream (`logic/board.bin`) |
 | 27 | 1+L | Firmware identity, L ≤ 32: the build version, a dot and the CRC-32 of the flash image, for example `1.2.0+g1a2b3c4.9d7bb1d7` |
 
-Camera status bits: bit 0 present (the chip ID read back as expected), bit 1
-configured (the current parameters were applied), bit 2 fault (an SCCB
-transaction failed since). A missing camera reports chip ID 0.
+Camera status byte:
+
+| Bits | Field |
+| ---: | --- |
+| 0 | Present: the chip ID read back as expected |
+| 1 | Configured: the current parameters were applied and the camera is in use |
+| 2 | Fault: the camera could not be brought back, see [Camera reconnection](#camera-reconnection) |
+| 3 | Reconnecting: the AG32 is setting the camera up again |
+| 4–6 | [Camera fault code](#fault-codes) while bit 2 is set, 0 otherwise |
+| 7 | 0 |
+
+A camera takes part in capture only while bit 1 is set and bit 2 is clear. A
+missing camera reports chip ID 0.
 
 The bitstream hash is fixed into the firmware at build time from the promoted
 bitstream's provenance record, so it names the bitstream that firmware was
@@ -248,27 +258,56 @@ rare; at 921,600 baud a full 240-byte frame takes about 2.7 ms on the wire.
 | 3 | `CAPTURE_FAULT` | fault code u8, `capture_epoch` u16 |
 | 4 | `CAMERA_FAULT` | camera u8, camera fault code u8 |
 | 5 | `CAMERA_TIMING_MARGIN` | camera u8, Hb in effect u16, margin steps u8; the drift watchdog lengthened the camera's row ([`../../docs/CAMERA_TIMING.md`](../../docs/CAMERA_TIMING.md#drift-watchdog)) |
+| 6 | `CAMERA_RECONNECT` | camera u8, state u8: 1 the camera left capture and the AG32 is setting it up again, 0 it delivers data again ([Camera reconnection](#camera-reconnection)) |
 
 `BOOTED` is the first frame after start-up other than the start-up's `LOG`
 lines, sent once the cameras are brought up and requests are served. It lets the C5 notice an AG32 restart without waiting
 for its next `HELLO`; the C5 still sends `HELLO` and the saved profile.
 
-A camera that delivers no chunk within 500 ms of a start while the others
-do is left out of capture until the AG32 resets: the AG32 reports it with
-`CAMERA_FAULT` `NO_FRAMES`, sets its camera status fault bit and waits another
-500 ms for the remaining cameras; the start then completes without it. If the
-camera armed (gave a VSYNC) without delivering data, the start was already
-acknowledged and capture simply runs on without it. A
-camera that failed its bring-up is left out from the start. `START_CAPTURE`
-with every camera left out gets `NACK` `INVALID_STATE`.
-
 An unacknowledged capture handshake faults the epoch like any other fault:
-`START_TIMEOUT` when the FPGA does not report every camera armed within 500 ms
-and no camera is left to leave out (none delivered a chunk, or the remaining
-ones still did not arm), `STOP_TIMEOUT` when it does not drop that
+`START_TIMEOUT` when the FPGA does not report every camera armed although the
+silent ones were left out, `STOP_TIMEOUT` when it does not drop that
 report within 10 ms of the stop (a camera whose PCLK stopped while armed). The
 AG32 lowers `CAPTURE_CTRL`, completes the stop without the acknowledgment and
 keeps answering requests.
+
+## Camera reconnection
+
+A camera with a loose cable stops sending data, and after the contact returns
+it runs with its power-on registers, which keep its outputs off. The AG32
+therefore sets such a camera up again instead of waiting for it. The other
+cameras keep capturing meanwhile, in the same epoch.
+
+1. **Detection.** A camera in capture that completes no chunk for 500 ms, after
+   a start or later, is left out of capture. For slow frame rates the limit is
+   two frame times and 200 ms, if that is longer. A failed SCCB write to a
+   camera has the same effect. The camera's status changes to reconnecting and
+   the AG32 sends `CAMERA_RECONNECT` with state 1. A start waits for a silent
+   camera only until this limit and then completes without it.
+2. **Attempt.** The AG32 probes the chip ID, resets the sensor and writes and
+   verifies all its registers with the parameters now in effect, at most one
+   register operation per 4 ms so that the record sender keeps up. That takes
+   about 1.7 s. Then the camera joins the running capture. One completed chunk
+   ends the reconnection: `CAMERA_RECONNECT` with state 0. While capture is not
+   running, the prepared camera waits for the next start and joins right after
+   it.
+3. **Failure.** An attempt fails when the sensor does not answer, does not keep
+   its registers, or sends no chunk within the limit of step 1. The next one
+   follows after 1 s. After the third failure in a row the AG32 sets the fault
+   bit and sends `CAMERA_FAULT` with the code of what started the
+   reconnection, `NO_FRAMES` for a silent camera.
+4. **Later attempts.** The AG32 goes on trying a faulted camera every 10 s,
+   without further events, until it delivers data; `CAMERA_RECONNECT` with
+   state 0 then clears the fault. This includes a camera that failed its
+   bring-up at boot.
+
+Failures count until a camera has delivered data for 5 s, so one with a loose
+contact ends up faulted rather than reconnecting for ever. Cameras are set up
+one after another. `CONFIGURE_CAPTURE` keeps the new parameters of a camera
+that is out of capture and applies them with its next attempt.
+
+`START_CAPTURE` is accepted with every camera left out: the epoch then runs
+without records until one is back.
 
 ## Fault codes
 
@@ -292,7 +331,7 @@ Camera fault codes:
 | 2 | `SCCB_TIMEOUT`: the bus did not complete a transaction |
 | 3 | `MUX_FAILED`: the TCA9546A did not accept the channel |
 | 4 | `VERIFY_FAILED`: a written register did not read back |
-| 5 | `NO_FRAMES`: the camera answers on SCCB but completed no chunk within 500 ms of a start (no VSYNC, PCLK or data) while others did; it is left out of capture |
+| 5 | `NO_FRAMES`: the camera completed no chunk for 500 ms (no VSYNC, PCLK or data) and three attempts to reconnect it failed |
 
 ## C5 behaviour
 

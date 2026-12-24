@@ -123,16 +123,16 @@ int Application::run() {
     send_log_now(&this->transport_service);
 
     // IR LEDs off until the policy turns them on; then the cameras, which block for
-    // about a second. A camera that fails stays faulted and is reported to the C5.
+    // about a second. A camera that fails is reported to the C5 as faulted.
     this->ir_led.initialize((std::uint32_t) defaults.global.led_pwm_hz);
     this->camera_service.initialize(defaults, this->xclk_controller.xclk_hz());
     log::ring().set_sink(nullptr, nullptr);
 
-    // A camera that failed its bring-up does not hold up the others.
-    this->exclude_failed_cameras();
-
     // The control handler goes live with the first poll, which announces BOOTED.
     this->capture_control.initialize(make_boot_id(), reset_cause, defaults);
+
+    // A camera that failed its bring-up does not hold up the others.
+    this->follow_cameras();
     this->transport_service.set_control_handler(this->capture_control);
     LOG_INFO("ready");
 
@@ -140,26 +140,30 @@ int Application::run() {
     // so every pass is short: one transport step and at most one SCCB access.
     while (true) {
         this->transport_service.poll();
-        this->exclude_failed_cameras();
-        this->camera_service.poll();
+        this->follow_cameras();
+        this->camera_service.poll(uptime_ms());
+        this->capture_control.supply_camera_parameters();
         this->capture_control.poll_watchdog(uptime_ms());
         this->capture_control.update_leds(this->transport_service.status().capture_state);
         this->ir_led.poll(uptime_ms());
     }
 }
 
-void Application::exclude_failed_cameras() {
+void Application::follow_cameras() {
     const std::uint8_t silent = this->transport_service.take_silent_cameras();
+    const std::uint8_t resumed = this->transport_service.take_resumed_cameras();
+    const bool         timing_changed = this->capture_control.take_timing_change();
 
-    for (std::size_t camera = 0U; camera < transport::TRANSPORT_STREAM_COUNT; ++camera)
-        if ((silent & (1U << camera)) != 0U) this->camera_service.report_no_frames(camera);
+    for (std::size_t camera = 0U; camera < transport::TRANSPORT_STREAM_COUNT; ++camera) {
+        if ((silent & (1U << camera)) != 0U) this->camera_service.report_silent(camera, uptime_ms());
+        if ((resumed & (1U << camera)) != 0U) this->camera_service.report_streaming(camera, uptime_ms());
+        if (timing_changed) this->transport_service.set_silence_limit(camera, this->capture_control.silence_limit_us(camera));
+    }
 
     // Only a change reaches the GPIOs.
-    const std::uint8_t unusable = this->camera_service.unusable_cameras();
-    if (unusable != this->excluded_cameras) {
-        this->transport_service.exclude_cameras(unusable);
-        this->excluded_cameras = unusable;
-    }
+    const bool         running = this->transport_service.status().capture_state == transport::CaptureState::RUNNING;
+    const std::uint8_t out = this->camera_service.cameras_out(running);
+    if (out != this->transport_service.camera_mask()) this->transport_service.set_camera_mask(out);
 }
 
 } // namespace ft::app

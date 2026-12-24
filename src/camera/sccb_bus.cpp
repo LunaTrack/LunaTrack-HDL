@@ -3,14 +3,29 @@
 #include <i2c.h>
 #include <peripherals.h>
 #include <system.h>
+#include <util.h>
 
 namespace ft::camera {
 
 namespace {
 
-// One byte at 100 kHz takes about 90 us. A bound this large only trips when the
-// controller or the bus is genuinely stuck.
-constexpr std::uint32_t TRANSFER_POLL_LIMIT = 200000U;
+// One byte at 100 kHz takes about 90 us, and neither the mux nor the sensors
+// stretch the clock, so a transfer that lasts this long means a stuck bus. A
+// camera with a loose cable can cause that while the others capture: the main
+// loop must get back to the record sender before a chunk queue fills up.
+constexpr std::uint32_t TRANSFER_LIMIT_US = 1000U;
+
+// Waits for the controller to finish its command. Returns false when it did not.
+// The low half of the cycle counter is enough for so short a time, and unlike the
+// two halves of UTIL_GetMcycle() it cannot be read across a carry.
+bool wait_for_transfer() {
+    const std::uint32_t start = read_csr(mcycle);
+    const std::uint32_t limit = (std::uint32_t) UTIL_UsToMcycle(TRANSFER_LIMIT_US);
+
+    while (I2C_IsInTranser(I2C0))
+        if ((std::uint32_t) read_csr(mcycle) - start > limit) return false;
+    return true;
+}
 
 } // namespace
 
@@ -41,11 +56,7 @@ SccbStatus SccbBus::transfer(std::uint8_t command, std::uint8_t tx_byte, bool ex
 
     I2C0->CR = command;
 
-    std::uint32_t polls = 0U;
-
-    while (I2C_IsInTranser(I2C0)) {
-        if (++polls > TRANSFER_POLL_LIMIT) return SccbStatus::TIMEOUT;
-    }
+    if (!wait_for_transfer()) return SccbStatus::TIMEOUT;
 
     if (expect_ack && I2C_IsRxNACK(I2C0)) return SccbStatus::NACK;
 
@@ -55,10 +66,7 @@ SccbStatus SccbBus::transfer(std::uint8_t command, std::uint8_t tx_byte, bool ex
 void SccbBus::abort() {
     I2C0->CR = I2C_CR_STO;
 
-    std::uint32_t polls = 0U;
-
-    while (I2C_IsInTranser(I2C0) && ++polls < TRANSFER_POLL_LIMIT) {
-    }
+    static_cast<void>(wait_for_transfer());
 }
 
 // The device address, register and data bytes follow SCCB wire order; every

@@ -81,9 +81,12 @@ the nu3357 quantizer with NEAR=3 as its maximum error, K=0, FRAME_SIZE=224),
   run is now 18 bits. Accepted on the bench on 2026-10-31 (banding almost
   invisible, capture runs normally).
 - The AG32 masks a camera that failed its bring-up, and one that completed no
-  chunk within 500 ms of a START while others did (camera fault `NO_FRAMES`),
-  whether or not it armed: a camera can give a VSYNC and no data, and the FPGA
-  then acknowledges the START with it (bench, 2026-10-31);
+  chunk for 500 ms, after a START or later, whether or not it armed: a camera can
+  give a VSYNC and no data, and the FPGA then acknowledges the START with it
+  (bench, 2026-10-31). Since 2026-12-22 it sets a masked camera up again and
+  unmasks it in the running epoch: three quick attempts (`CAMERA_RECONNECT`),
+  then the fault `NO_FRAMES` and an attempt every 10 s (CONTROL_UART.md, "Camera
+  reconnection"; host tests only, not yet checked on the bench with a real cable);
   an unacknowledged START or STOP faults the epoch (`START_TIMEOUT`,
   `STOP_TIMEOUT`) instead of halting. Camera 1 of the bench board answers on
   SCCB but outputs no frames. The C5 treats only a device with no ready
