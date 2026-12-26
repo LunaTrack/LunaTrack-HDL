@@ -45,6 +45,16 @@ as a frame of its own instead of letting it corrupt the first real frame.
 The C5 ignores a run shorter than the shortest frame (9 encoded bytes) without
 counting it as an error, since only noise produces one.
 
+The C5 sends one `0x00` byte before each request as well. It ends the remains of
+a request that lost its terminator on the way, which would otherwise join the next
+request and spoil it too. After an intact request it makes an empty frame, which
+the AG32 ignores.
+
+The AG32 empties its 16-byte receive FIFO, about 170 us of line time, in an
+interrupt into a buffer of 512 bytes. Without that, a request longer than the FIFO
+loses bytes when it arrives while the main loop reads a sensor register (about
+720 us), which the drift watchdog does about once a second for each camera.
+
 ## Types
 
 | Value | Name | Direction |
@@ -80,14 +90,17 @@ Values `0x02`–`0x06` and `0x80`–`0x84` match the PC control protocol
   remembered reply without running the command again. Older history is not
   kept.
 - The C5 retransmits a request without a reply after the timeout below, at
-  most three times, and then treats the AG32 as unresponsive.
+  most three times, and then treats the AG32 as unresponsive. The four attempts
+  of a `CONFIGURE_CAPTURE` last 1 s: longer than its slowest reply, which waits up
+  to about 0.6 s for the sensor writes, and shorter than the 3.1 s after which the
+  PC gives up.
 
 | Request | C5 reply timeout |
 | --- | ---: |
 | `HELLO`, `STATUS`, `SET_LOG_LEVEL` | 100 ms |
 | `STOP_CAPTURE` | 100 ms |
 | `START_CAPTURE`, `RESTART_CAPTURE` | 1,000 ms |
-| `CONFIGURE_CAPTURE` | 1,000 ms |
+| `CONFIGURE_CAPTURE` | 250 ms |
 
 The AG32 sends one frame at a time and never interleaves two. When several
 are ready it sends a pending reply first, then `EVENT`, then `LOG`.

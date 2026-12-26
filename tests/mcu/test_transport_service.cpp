@@ -546,8 +546,24 @@ void test_control_v2() {
     frames = decode_frames(backend.take_uart_tx());
     assert(frames.back()[1] == static_cast<std::uint8_t>(ControlType::EPOCH_STARTED));
 
-    // A request that arrives while a LOG frame is still going out is read at once
-    // (the UART FIFO would overflow otherwise) and answered after the frame.
+    // A request that lost its last bytes, the end delimiter included, does not spoil the
+    // next one: the delimiter that the C5 sends before each request ends it.
+    std::vector<std::uint8_t> damaged = make_control_frame(ControlType::STATUS, 9U);
+    damaged.resize(damaged.size() - 3U);
+    const std::uint32_t errors_before = service.status().control_format_errors;
+    backend.push_uart(damaged);
+    service.poll();
+    backend.push_uart({ 0U });
+    backend.push_uart(make_control_frame(ControlType::STATUS, 10U));
+    service.poll();
+    frames = decode_frames(backend.take_uart_tx());
+    assert(frames.size() == 1U);
+    assert(frames[0][1] == static_cast<std::uint8_t>(ControlType::ACK));
+    assert(ft::transport::protocol::ProtocolCodec::read_le16(frames[0].data() + 2U) == 10U);
+    assert(service.status().control_format_errors == errors_before + 1U);
+
+    // A request that arrives while a LOG frame is still going out is read at once and
+    // answered after the frame.
     FakeBackend      slow_backend;
     FakeHandler      slow_handler;
     TransportService slow_service(slow_backend);

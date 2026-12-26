@@ -19,7 +19,7 @@ public:
     void start();
 
     // Lets the control channel answer requests, and runs the automatic bursts.
-    // Call often: the UART1 RX FIFO holds 16 bytes, about 170 us at 921600 baud.
+    // Call often: the C5 repeats a query after 100 ms without a reply.
     void poll();
 
     // Prints the C5 READY level, the burst mode and the transport status counters.

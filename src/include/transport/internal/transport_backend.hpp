@@ -17,8 +17,9 @@ public:
 
     // Lifecycle setup.
 
-    // Configure clocks, GPIO directions, the chunk interrupt, SPI1, UART1, DMA
-    // and CRC0, then enable global interrupts. Call once before any other method.
+    // Configure clocks, GPIO directions, the chunk interrupt, SPI1, UART1 and its
+    // receive interrupt, DMA and CRC0, then enable global interrupts. Call once
+    // before any other method.
     virtual void initialize() = 0;
 
     // GPIO signals.
@@ -42,6 +43,8 @@ public:
     // Control UART.
 
     // Read one control byte without waiting. Returns false when no byte is available.
+    // Bytes that arrive while the main loop is busy elsewhere wait in a buffer of at
+    // least two of the longest frames.
     virtual bool uart_receive(std::uint8_t& value) = 0;
     // Sends at most the bytes currently accepted by the TX FIFO; never waits.
     // A return value below bytes means the FIFO filled up.

@@ -11,6 +11,7 @@ constexpr std::uint32_t APB_MASK_GPIO4 = 1U << 4U;
 constexpr std::uint32_t APB_MASK_GPIO9 = 1U << 9U;
 constexpr std::uint32_t GPIO_INTMODE_BOTHEDGE = 3U;
 constexpr std::uint32_t GPIO4_IRQn = 4U;
+constexpr std::uint32_t UART1_IRQn = 25U;
 
 extern "C" {
 void          SYS_EnableAPBClock(std::uint32_t mask);

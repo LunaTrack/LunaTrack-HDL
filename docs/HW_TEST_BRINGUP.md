@@ -431,8 +431,9 @@ The AG32 also runs the link test by itself, so the C5 log alone can judge it.
 AG32 side (`src/hw_test/link_test.cpp`): hw-test initializes the production
 `TransportService` after stage 2. The service stays STOPPED, so it never raises
 `capture_ctrl`; its control channel answers the C5's HELLO and STATUS requests.
-The main loop polls without sleeping, because the UART1 RX FIFO holds only 16
-bytes (about 170 us at 921600 baud). While READY is high, the AG32 sends bursts
+The main loop polls without sleeping. (The UART1 RX FIFO holds only 16 bytes,
+about 170 us at 921600 baud; since 2026-12-25 an interrupt empties it.)
+While READY is high, the AG32 sends bursts
 of 1000 records on stream 2, each burst a new epoch, with 50 ms between bursts.
 Each record goes through the record sender's backend calls: CRC0 by DMA,
 WAIT_READY, WRDMA (command 0xA3, one quad address byte, the 18-byte header in

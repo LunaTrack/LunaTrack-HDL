@@ -101,8 +101,8 @@ void HwTest::run() {
     std::uint32_t uptime_s = 0U;
     std::uint32_t next_heartbeat_us = clock.now_us();
 
-    // Poll continuously: the control channel must drain the 16-byte UART1 FIFO
-    // within about 170 us. Commands that run for a while (captures) pause it.
+    // Poll continuously, so that the C5 gets its replies in time. Commands that run for
+    // a while (captures) pause the control channel.
     while (true) {
         this->link.poll();
         this->console.poll();
