@@ -5,13 +5,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <unordered_map>
+#include <vector>
 
 #include "crc.h"
 #include "dmac.h"
 #include "interrupt.h"
 #include "spi.h"
 #include "transport/internal/transport_backend.hpp"
+#include "transport/internal/uart_rx_ring.hpp"
 #include "uart.h"
 
 // Peripheral register images for the fake SDK. The production SDK backend writes
@@ -52,6 +55,39 @@ std::array<std::uint32_t, GPIO9 + 1U>                   gpio_inputs {};
 std::array<std::uint32_t, GPIO9 + 1U>                   gpio_outputs {};
 std::array<std::uint32_t, GPIO9 + 1U>                   gpio_levels {};
 std::array<std::uint32_t, SPI_PHASE_7 + 1U>             spi_phase_bytes {};
+
+// The UART1 receiver: a 16-byte FIFO that loses what arrives while it is full, and its
+// interrupt, which runs at once unless interrupts are masked.
+//   uart_rx_level, uart_rx_irq:  the FIFO level that raises the interrupt, and whether
+//                                the driver enabled it at the UART and at the PLIC.
+//   interrupts_enabled:          the global interrupt enable.
+//   uart_lost:                   bytes that found the FIFO full.
+//   uart_during_read:            bytes that arrive while the driver reads the FIFO.
+constexpr std::size_t     UART_FIFO_BYTES = 16U;
+std::vector<std::uint8_t> uart_fifo;
+std::size_t               uart_rx_level = UART_FIFO_BYTES / 2U;
+bool                      uart_rx_int = false;
+bool                      uart_rx_irq = false;
+bool                      interrupts_enabled = false;
+std::uint32_t             uart_lost = 0U;
+std::vector<std::uint8_t> uart_during_read;
+
+void serve_uart_interrupt() {
+    if (uart_rx_int && uart_rx_irq && interrupts_enabled && uart_fifo.size() >= uart_rx_level) {
+        // An interrupt handler runs with interrupts masked.
+        interrupts_enabled = false;
+        UART1_isr();
+        interrupts_enabled = true;
+        assert(uart_fifo.size() < uart_rx_level);
+    }
+}
+
+// One byte arrives on the wire.
+void uart_arrives(std::uint8_t byte) {
+    if (uart_fifo.size() == UART_FIFO_BYTES) ++uart_lost;
+    else uart_fifo.push_back(byte);
+    serve_uart_interrupt();
+}
 
 // The enable bit for one DMA channel in the EnabledChannels and IntTCStatus registers.
 std::uint32_t channel_bit(DMAC_ChannelNumTypeDef channel) {
@@ -254,11 +290,18 @@ std::uint32_t DMAC_GetConfiguration(DMAC_ChannelNumTypeDef channel) {
 }
 
 // Interrupt, CSR and clock stubs. mcycle advances by a fixed 100000 cycles on each read.
-void          INT_EnableIRQ(std::uint32_t, std::uint32_t) {}
-void          INT_EnableIntGlobal(void) {}
-void          INT_DisableIntGlobal(void) {}
+void INT_EnableIRQ(std::uint32_t irq, std::uint32_t) {
+    if (irq == UART1_IRQn) uart_rx_irq = true;
+}
+void INT_EnableIntGlobal(void) {
+    interrupts_enabled = true;
+    serve_uart_interrupt();
+}
+void INT_DisableIntGlobal(void) {
+    interrupts_enabled = false;
+}
 std::uint32_t sdk_test_read_csr(std::uint32_t csr) {
-    if (csr == mstatus) return MSTATUS_MIE;
+    if (csr == mstatus) return interrupts_enabled ? MSTATUS_MIE : 0U;
     if (csr == mcycle) {
         fake_cycles += 100000U;
         return static_cast<std::uint32_t>(fake_cycles);
@@ -292,17 +335,107 @@ bool SPI_IsError(SPI_TypeDef*) {
 void SPI_Reset(SPI_TypeDef*) {}
 void SPI_DisableDMA(SPI_TypeDef*) {}
 
-// UART stubs. The driver only initializes the UART and polls its status, so receive
-// returns nothing and the TX FIFO always reports full.
-void          UART_Init(UART_TypeDef*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
-std::uint32_t UART_ReceiveCh(UART_TypeDef*, unsigned char*, std::uint32_t) {
-    return 0U;
+// UART stubs. Receive works on uart_fifo; the TX FIFO always reports full.
+void UART_Init(UART_TypeDef*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
+bool UART_IsRxFifoEmpty(UART_TypeDef*) {
+    return uart_fifo.empty();
+}
+std::uint8_t UART_ReceiveData(UART_TypeDef*) {
+    const std::uint8_t byte = uart_fifo.front();
+    uart_fifo.erase(uart_fifo.begin());
+    if (!uart_during_read.empty()) {
+        const std::uint8_t arriving = uart_during_read.front();
+        uart_during_read.erase(uart_during_read.begin());
+        uart_arrives(arriving);
+    }
+    return byte;
+}
+void UART_SetRxIntFifoLevel(UART_TypeDef*, std::uint32_t level) {
+    assert(level == UART_INT_FIFO_1_4TH);
+    uart_rx_level = UART_FIFO_BYTES / 4U;
+}
+void UART_EnableInt(UART_TypeDef*, std::uint32_t bits) {
+    assert(bits == UART_INT_RX);
+    uart_rx_int = true;
 }
 bool UART_IsTxFifoFull(UART_TypeDef*) {
     return true;
 }
 
 } // extern "C"
+
+namespace {
+
+// The control bytes that wait, in the order the driver hands them out.
+std::vector<std::uint8_t> receive_all(ft::transport::internal::TransportBackend& backend) {
+    std::vector<std::uint8_t> received;
+    std::uint8_t              byte = 0U;
+    while (backend.uart_receive(byte)) received.push_back(byte);
+    return received;
+}
+
+void test_uart_receive(ft::transport::internal::TransportBackend& backend) {
+    using ft::transport::CONTROL_ENCODED_MAX;
+    using ft::transport::internal::UartRxRing;
+
+    assert(receive_all(backend).empty());
+
+    // Frames of every length arrive while the main loop does not poll at all, as during
+    // a sensor register read. Nothing is lost, the last bytes that raise no interrupt
+    // included.
+    for (std::size_t length = 1U; length <= CONTROL_ENCODED_MAX + 2U; ++length) {
+        std::vector<std::uint8_t> frame(length);
+        for (std::size_t index = 0U; index < length; ++index) frame[index] = (std::uint8_t) (index * 7U + length);
+        for (const std::uint8_t byte : frame) uart_arrives(byte);
+        assert(receive_all(backend) == frame);
+    }
+    assert(uart_lost == 0U);
+
+    // Arrivals mixed at random with polls, and some during the driver's own FIFO reads,
+    // keep their order.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed): a fixed seed makes a failure repeatable.
+    std::mt19937              random(1U);
+    std::vector<std::uint8_t> sent;
+    std::vector<std::uint8_t> received;
+    const auto                next_byte = [&random, &sent]() {
+        sent.push_back((std::uint8_t) random());
+        return sent.back();
+    };
+    for (unsigned int step = 0U; step < 50000U; ++step) {
+        const std::size_t waiting = sent.size() - received.size();
+        if (random() % 2U == 0U && waiting < UartRxRing::CAPACITY / 2U) {
+            uart_arrives(next_byte());
+            continue;
+        }
+        if (uart_during_read.empty() && random() % 4U == 0U) uart_during_read.push_back(next_byte());
+        std::uint8_t byte = 0U;
+        if (backend.uart_receive(byte)) received.push_back(byte);
+        // A byte that no read picked up arrives after it.
+        while (!uart_during_read.empty()) {
+            const std::uint8_t arriving = uart_during_read.front();
+            uart_during_read.erase(uart_during_read.begin());
+            uart_arrives(arriving);
+        }
+    }
+    for (const std::uint8_t byte : receive_all(backend)) received.push_back(byte);
+    assert(received == sent);
+    assert(uart_lost == 0U);
+
+    // A main loop that stays away too long loses the newest bytes, not the order, and
+    // reception goes on afterwards.
+    sent.clear();
+    for (std::size_t index = 0U; index < UartRxRing::CAPACITY + 100U; ++index) uart_arrives(next_byte());
+    received = receive_all(backend);
+    assert(received.size() == UartRxRing::CAPACITY);
+    assert(std::equal(received.begin(), received.end(), sent.begin()));
+    uart_arrives(0x5AU);
+    assert(receive_all(backend) == std::vector<std::uint8_t> { 0x5AU });
+
+    // The driver leaves interrupts on.
+    assert(interrupts_enabled);
+}
+
+} // namespace
 
 // Qualifies the production CRC and SPI backend against the register stubs above. Each
 // block drives one behavior of the driver and checks the CRC result, the DMA and CRC
@@ -435,6 +568,8 @@ int main() {
     assert(spi_phase_bytes[SPI_PHASE_1] == SPI_WRDONE_TRAILING_BYTES);
     assert(sdk_test_spi1.PHASE_DATA[SPI_PHASE_1] == 0U);
     assert(backend.poll_wrdone() == BackendPoll::DONE);
+
+    test_uart_receive(backend);
 
     std::puts("SDK CRC qualification host register-stub tests passed");
     return 0;

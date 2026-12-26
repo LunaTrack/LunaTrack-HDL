@@ -136,8 +136,9 @@ int Application::run() {
     this->transport_service.set_control_handler(this->capture_control);
     LOG_INFO("ready");
 
-    // The control channel must drain the 16-byte UART1 FIFO within about 170 us,
-    // so every pass is short: one transport step and at most one SCCB access.
+    // The record sender must run again before a chunk queue fills up, so every pass is
+    // short: one transport step and at most one SCCB access. Control bytes that arrive
+    // during a pass wait in the UART1 receive ring.
     while (true) {
         this->transport_service.poll();
         this->follow_cameras();

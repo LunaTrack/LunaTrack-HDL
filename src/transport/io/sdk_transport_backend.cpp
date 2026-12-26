@@ -9,6 +9,8 @@
 #include <uart.h>
 #include <util.h>
 
+#include "transport/internal/uart_rx_ring.hpp"
+
 #if defined(FT_CRC_BACKEND_HOST_TEST)
 // Host-test hook that maps a pointer to a fake DMA address. Defined in the test
 // translation unit, which models the DMA engine.
@@ -37,6 +39,15 @@ static_assert(SPI_WRDMA_PREAMBLE_BYTES + TRANSPORT_HEADER_BYTES <= 6U * sizeof(s
 constexpr SPI_SclkDivTypeDef SPI1_SCLK_DIV6 = static_cast<SPI_SclkDivTypeDef>(6U << SPI_CTRL_SCLK_DIV_OFFSET);
 // Upper bound for the halt waits in halt_crc_dma_blocking(), so cancellation cannot hang.
 constexpr std::uint32_t CRC_HALT_TIMEOUT_US = 1000U;
+
+// The control bytes received on UART1, filled by UART1_isr.
+UartRxRing uart_rx;
+
+// Moves everything the UART1 receive FIFO holds into uart_rx. Runs in UART1_isr, or in
+// the main loop inside a critical section. Emptying the FIFO also clears the interrupt.
+void drain_uart_rx() {
+    while (!UART_IsRxFifoEmpty(UART1)) uart_rx.push(UART_ReceiveData(UART1));
+}
 
 // Convert a pointer to the 32-bit address the DMA engine uses. Host tests redirect
 // this through sdk_transport_test_address32() because host pointers do not fit
@@ -85,6 +96,13 @@ public:
         SPI_Init(SPI1, SPI1_SCLK_DIV6);
         UART_Init(UART1, UART_BAUDRATE_921600, UART_LCR_DATABITS_8, UART_LCR_STOPBITS_1, UART_LCR_PARITY_NONE, UART_LCR_FIFO_16);
 
+        // Receive interrupt from 4 of the 16 FIFO bytes on, which leaves about 130 us
+        // to serve it. Up to 3 bytes at the end of a frame raise none; uart_receive()
+        // takes those itself.
+        UART_SetRxIntFifoLevel(UART1, UART_INT_FIFO_1_4TH);
+        UART_EnableInt(UART1, UART_INT_RX);
+        INT_EnableIRQ(UART1_IRQn, 1U);
+
         // CRC0 configuration, then global interrupts last.
         this->configure_crc();
         INT_EnableIntGlobal();
@@ -127,10 +145,14 @@ public:
     // Control UART.
 
     bool uart_receive(std::uint8_t& value) override {
-        unsigned char received = 0U;
-        if (UART_ReceiveCh(UART1, &received, 0U) == 0U) return false;
-        value = received;
-        return true;
+        // Only when the ring is empty are the FIFO's bytes the oldest ones. They go
+        // through the ring as well, so the interrupt cannot overtake them.
+        if (uart_rx.empty() && !UART_IsRxFifoEmpty(UART1)) {
+            this->enter_critical();
+            drain_uart_rx();
+            this->leave_critical();
+        }
+        return uart_rx.pop(value);
     }
 
     std::size_t uart_send(const std::uint8_t* data, std::size_t bytes) override {
@@ -509,3 +531,9 @@ TransportBackend& sdk_transport_backend() {
 }
 
 } // namespace ft::transport::internal
+
+// UART1 receive interrupt vector. The SDK vector table fixes this name.
+// NOLINTNEXTLINE(readability-identifier-naming)
+extern "C" void UART1_isr(void) {
+    ft::transport::internal::drain_uart_rx();
+}

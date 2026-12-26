@@ -159,7 +159,7 @@ void ControlChannel::poll(TransportService& service) {
     }
 
     // Read at most 64 bytes per call. Reading continues while a LOG frame is being
-    // sent, because the 16-byte UART FIFO would overflow during its 2.7 ms.
+    // sent, which takes up to 2.7 ms.
     std::uint8_t byte = 0U;
     for (std::size_t count = 0U; count < 64U; ++count) {
         if (!this->backend->uart_receive(byte)) break;

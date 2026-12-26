@@ -92,6 +92,13 @@ the nu3357 quantizer with NEAR=3 as its maximum error, K=0, FRAME_SIZE=224),
   SCCB but outputs no frames. The C5 treats only a device with no ready
   camera as a camera fault (setup mode); one or two bad cameras are left out
   of capture and the PC leaves them out of stall detection.
+- UART1 reception by interrupt (2026-12-25, branch `bugfix/uart-rx-interrupt`, host
+  tests only, not yet checked on the bench): the polled 16-byte FIFO could lose
+  bytes of a request that arrived during a sensor register read of the drift
+  watchdog. That explains the `CONFIGURE_CAPTURE` timeouts in the device logs;
+  `STATUS` fits the FIFO and never timed out. The C5 repeated the request after
+  1,000 ms, close to the period of the watchdog, so the repeats could be lost as
+  well; it now waits 250 ms (C5 branch `bugfix/uart-command-retry`).
 - `.vscode/launch.json` is a local, untracked debugger configuration. It holds
   developer-specific absolute paths and must not be committed.
 - The 2026-10-18 pre-merge audit passed the functional regression with
@@ -177,7 +184,9 @@ Normal capture needs much less: the bring-up estimate is 8 Mbps for three camera
 
 **MCU interrupt sharing.** The AG32 is single-core and `GPIO4_isr` (into
 `TransportService::on_chunk_interrupt`) is the only interrupt that touches
-transport state. The MCU code therefore uses no `std::atomic`: the fields the
+transport state. `UART1_isr` only moves received control bytes into `UartRxRing`
+(`src/include/transport/internal/uart_rx_ring.hpp`), whose two indices have one
+writer each. The MCU code therefore uses no `std::atomic`: the fields the
 ISR shares are grouped in one commented `volatile` block in
 `src/include/transport/transport_service.hpp`, the ISR reads and writes them
 freely, and main-loop code writes them only inside a `CriticalSection`. Keep
