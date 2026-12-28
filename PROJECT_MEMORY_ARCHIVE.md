@@ -380,7 +380,7 @@ M9K4: cam0 + cam1 output FIFOs
 
 This avoids sharing one physical M9K between BUSCLK DPCM traffic and SYSCLK AHB traffic.
 
-The Icarus-compatible RAM model in `logic/sim/alta_ram9k_icarus.sv` was adapted from AGM's `alta_sim.v`. It is retained as the focused four-state comparison reference; default native M9K/AHB tests use the restricted model in `logic/sim/verilator/alta_ram9k_verilator.sv`.
+The Icarus-compatible RAM model in `logic/sim/alta_ram9k_icarus.sv` follows the behaviour of AGM's `alta_sim.v` but shares almost no code with it. It is retained as the focused four-state comparison reference; default native M9K/AHB tests use the restricted model in `logic/sim/verilator/alta_ram9k_verilator.sv`.
 
 ## AHB design details
 

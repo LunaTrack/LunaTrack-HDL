@@ -65,6 +65,30 @@ Main project files:
 - `main_pcb.kicad_pcb`
 
 Do not treat lock files, `.kicad_prl`, automatic backups, or Gerber exports as
-the only design record. Keep custom library symbols, footprints, and 3D models
+the only design record. Keep custom library symbols and footprints
 inside this directory, and review their pin/pad mapping against primary
 datasheets and physical parts before release.
+
+## 3D models
+
+The models of the parts below come from EasyEDA, whose terms do not allow
+distributing them, so they are not in this repository. The boards open and can be
+manufactured without them; only the 3D view misses these parts.
+
+To get them, install the
+[JLCImport](https://github.com/jvanderberg/kicad_jlcimport) plugin in KiCad and
+import each part by its LCSC number. The boards look for the `.wrl` files in
+`JLCImport.3dshapes/` next to the project file. The import can also rewrite the
+symbol and footprint of the part; keep the versions from this repository.
+
+| Model | LCSC number | Board |
+|---|---|---|
+| `05B20L10P` | C5362168 | main |
+| `5001-FPC0520-24R1-00` | C48689028 | main, `fpc_recv_pcb` |
+| `GT-USB-7010ASV` | C2988369 | main |
+| `PS14` | C2843519 | main |
+| `SMD-3225_4P_12_000MHZ_9PF` | C362368 | main |
+| `XL-3216HIRC-850` | C965891 | main |
+
+The symbols and footprints in `JLCImport.kicad_sym` and `JLCImport.pretty` were
+imported from EasyEDA with the same plugin, except `logo`.

@@ -1,6 +1,8 @@
 # EDA version control
 
-Track the native main/FPC projects, rules, local symbols/footprints/3D models, library tables, design decisions and review Markdown. FPC libraries resolve through ${KIPRJMOD}/.. so a worktree needs no absolute checkout path.
+Track the native main/FPC projects, rules, local symbols/footprints, library tables, design decisions and review Markdown. FPC libraries resolve through ${KIPRJMOD}/.. so a worktree needs no absolute checkout path.
+
+The 3D models in `JLCImport.3dshapes` are not tracked, because EasyEDA's terms do not allow distributing them. They are only needed for the 3D view; [README.md](README.md#3d-models) says how to get them. `version_control_checks.json` is an older record and still lists them.
 
 History trees (including nested Git copies), automatic backups, personal KiCad settings, Gerber/drill exports, schematic PDFs and generated BOM CSVs remain local and ignored. Generate the two BOM CSV inputs before using merge_boms.py; the script is tracked. Do not delete the ignored artifacts as part of staging.
 

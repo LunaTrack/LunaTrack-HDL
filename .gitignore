@@ -29,6 +29,10 @@ logic/facial_v2.v
 logic/facial_v2_tmpl.v
 logic/logic_log.txt
 
+# Copies of AGM's tool templates; scripts/prepare_logic.sh generates them again
+logic/af_*.tcl
+logic/board.qsf
+
 # Generated sv2v, simulator, and isolated timing-batch products
 logic/build/
 logic/build/gen.v
@@ -50,6 +54,9 @@ pinmap_backup_*.json
 **/node_modules/
 **/__pycache__/
 *.pyc
+
+# 3D models downloaded from EasyEDA; eda/README.md says how to get them
+eda/**/JLCImport.3dshapes/
 
 # KiCad local state, automatic backups and generated manufacturing exports
 eda/**/.history/

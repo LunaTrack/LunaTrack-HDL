@@ -4,7 +4,7 @@
 // the quantizer ROM (x18 narrow, bidir_dual_port, port A output register) and
 // the AHB FIFO (x36, simple_dual_port, both output registers). Deliberately
 // excludes vendor timing checks, X collision injection and unused modes. Use
-// alta_ram9k_icarus.sv for four-state and vendor-derived comparisons.
+// alta_ram9k_icarus.sv for four-state comparisons.
 // Unsupported configurations and controls terminate with $fatal.
 // See RAM_CONTRACT.md for edge and address semantics.
 module alta_ram9k #(

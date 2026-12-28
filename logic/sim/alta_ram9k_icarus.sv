@@ -1,10 +1,10 @@
 `timescale 1ns/1ps
 
-// Icarus-compatible, vendor-derived model of the AGM alta_ram9k primitive.
+// Icarus-compatible model of the AGM alta_ram9k primitive.
 //
-// This is adapted from AGM's alta_sim.v (alta_bram9k at lines 3126-3584 and
-// alta_ram9k at lines 4243-4465).  It retains the behaviour used by this
-// design: 16/18-bit ports, 36-bit simple-dual-port read/write mode,
+// It follows the behaviour of AGM's alta_sim.v (alta_bram9k at lines 3126-3584
+// and alta_ram9k at lines 4243-4465) but shares almost no code with it.  It
+// covers what this design uses: 16/18-bit ports, 36-bit simple-dual-port read/write mode,
 // 512 physical 18-bit words, independent clocks,
 // byte enables, AddressStall, packed 256-word halves, and optional output
 // registers. AGM's complete

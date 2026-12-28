@@ -43,6 +43,10 @@ NEAR ROM has an output register. The production FPGA exposes no capture AHB
 slave registers; the MCU controls capture through GPIO (see `board.ve` and
 `docs/AG32_ESP32C5_TRANSPORT.md`).
 
+AGM's tool scripts (`logic/af_*.tcl`) and `logic/board.qsf` are not in this
+repository. `scripts/prepare_logic.sh` generates them from the installed AGM tool,
+so run it once before mapping or fitting in a new clone.
+
 Run `scripts/prepare_logic.sh`, then `scripts/regression.sh`, then
 `scripts/map_logic.sh`. Save the passing
 regression output and supply it with `scripts/fit_batch.sh --regression-log <log-path>`.
