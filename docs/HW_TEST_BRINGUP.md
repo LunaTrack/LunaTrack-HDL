@@ -101,23 +101,26 @@ section):
   about 5 V at 10 mA (well below the over-voltage limit) and dissipates about
   55 mW. The six-LED face string cannot conduct from VBUS, so it needs no
   resistor.
-- Decided 2026-12-29, not yet done on a board: the eye channels get 1.2 kΩ in
-  front of the LEDs instead of 510 Ω behind them. Behind the LEDs, a short from
-  the LED wiring to GND bypasses the resistor and nothing limits the current.
-  If the output goes to 28 V because FB or the MT9284 fails, 510 Ω lets about
-  45 mA through (the LEDs are rated for 30 mA) and dissipates about 1.1 W;
-  1.2 kΩ limits it to about 19 mA at 0.45 W. The regulated current stays at
-  10 mA, because R28 and R40 alone set it.
+- Decided 2026-12-29, not yet done on a board: the eye channels get 1.24 kΩ
+  (two 620 Ω in series) in front of the LEDs instead of 510 Ω behind them.
+  Behind the LEDs, a short from the LED wiring to GND bypasses the resistor and
+  nothing limits the current. If the output goes to 28 V because FB or the
+  MT9284 fails, 510 Ω lets about 45 mA through (the LEDs are rated for 30 mA)
+  and dissipates about 1.1 W; 1.24 kΩ limits it to about 19 mA at 0.43 W, or
+  0.22 W for each resistor. The regulated current stays at 10 mA, because R28
+  and R40 alone set it.
   - Main PCB: Q3 and Q4 become 0 Ω like Q2. Do not keep the 510 Ω as well: both
-    together need up to about 25.5 V, too close to the 28 V limit.
-  - Receiver board: 1.2 kΩ in series from `TP1` (`LED_VDD`) to the anode of the
-    first LED. 1206, at least 0.66 W, for example ERJ-P08J122V.
-  - Then measure: about 6 V on average across the 1.2 kΩ at `LED_DUTY` 500 ‰
+    together need up to about 26 V, too close to the 28 V limit.
+  - Receiver board: two 620 Ω, 1206, 0.25 W, in series from `TP1` (`LED_VDD`)
+    to the anode of the first LED. In series, a short of one still leaves
+    620 Ω (about 37 mA); in parallel it would leave nothing. One larger chip
+    resistor is no substitute in a wire: its rating counts on the heat going
+    into a board. For the same reason, do not wrap them in several layers.
+  - Then measure: about 6 V on average across both at `LED_DUTY` 500 ‰
     (5 mA), and about 12 V at `TP1`, never above 20 V.
   - Next revision: a direct connection in place of all three BSS138s, and the
-    1.2 kΩ on the main PCB between the output capacitor (C39, C44) and the
-    camera connector.
-    The OV pin of the MT9284 stays on the capacitor side.
+    two 620 Ω on the main PCB between the output capacitor (C39, C44) and the
+    camera connector. The OV pin of the MT9284 stays on the capacitor side.
 - The camera module on DVP1 answers SCCB but produces no frame data; it is the
   module that failed stage 7 and needs replacing.
 
