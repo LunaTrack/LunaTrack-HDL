@@ -53,7 +53,7 @@ Q2, Q3 and Q4 (BSS138K) switch the LED strings off and on together with their dr
 - **Why two in series:** in such a fault they give off about 0.45 W together, too much for one 0.25 W resistor. If one of them is shorted, the other still limits the current; in parallel, nothing would.
 - **How to fit them:** leave room for the heat. Do not wrap them in several layers, and keep them off the face.
 - **Check it:** at the highest brightness the firmware allows (50 %), the average voltage across both resistors together must be about 6 V and the voltage at `TP1` about 12 V. Never let `TP1` go above 20 V.
-- **Not tested yet:** the prototype still has 510 Ω in place of Q3 and Q4 and no resistors at `TP1`. [HW_TEST_BRINGUP.md](docs/HW_TEST_BRINGUP.md#findings-during-bring-up) has the details.
+- **Tested on the prototype:** 6.1 V across the resistors and 12.3 V at `TP1` for both eyes, at 50 %. What happens when the driver fails is calculated, not tested. [HW_TEST_BRINGUP.md](docs/HW_TEST_BRINGUP.md#findings-during-bring-up) has the details.
 
 Do not raise the firmware's brightness limit (`LED_DUTY_LIMIT_PERMILLE`), and do not fit other LEDs.
 
