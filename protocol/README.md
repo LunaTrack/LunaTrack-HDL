@@ -12,11 +12,10 @@ control packets, ping/pong liveness and no CRC. Its vectors are in
 actions, firmware update, log and event forwarding, and optional AES-CTR
 encryption of data records. [`uart/CONTROL_UART.md`](uart/CONTROL_UART.md)
 defines C5-to-AG32 UART control version 2, with vectors in
-[`uart/uart_golden_vectors.json`](uart/uart_golden_vectors.json); version 1,
-in `docs/AG32_ESP32C5_TRANSPORT.md`, is what the bring-up firmware runs.
-`npm run test:protocol` checks every vector file. Neither the C5 nor the AG32
-firmware implements the v2 control protocols yet; see
-`docs/PRODUCTION_FIRMWARE_PLAN.md`.
+[`uart/uart_golden_vectors.json`](uart/uart_golden_vectors.json). The C5 and
+AG32 firmware implement both version 2 control protocols; UART version 1 is
+described in `docs/AG32_ESP32C5_TRANSPORT.md` for its history only.
+`npm run test:protocol` checks every vector file.
 `src/include/transport/transport_types.hpp`,
 `src/include/transport/protocol/protocol_codec.hpp`, and
 `docs/AG32_ESP32C5_TRANSPORT.md` remain authoritative for current AG32 data
@@ -30,10 +29,13 @@ come from `logic/rtl/common.sv` (currently the nu3357 quantizer with `NEAR=3`, `
 See the [current transport contract](../docs/AG32_ESP32C5_TRANSPORT.md) for
 halfword byte order, capture handshake, and v2 record layout.
 `docs/SHARED_IMAGE_CODEC.md` describes the codec and stream format. The AG32
-GPIO/lifecycle implementation follows the redesigned FPGA; record validation in
-the PC crate does not yet implement image decoding.
+GPIO/lifecycle implementation follows the redesigned FPGA. The PC application
+validates the records in its `protocol` crate and decodes the images in its
+`codec` crate.
 
 For a wire-format change, create a new version for incompatible layouts and
 update that version's golden vectors and consuming tests. Keep frozen older
-versions intact. C5/PC migration must add v2 golden-vector coverage to their
-Node/C/Rust checks. Hardware drivers must not redefine layouts locally.
+versions intact. The other repositories check themselves against the v2 vectors
+too, so update them with it: the PC application tests its own copies of these
+files, and the C5 has a self-test and `tools/fv2ctl.py --selftest`. Hardware
+drivers must not redefine layouts locally.

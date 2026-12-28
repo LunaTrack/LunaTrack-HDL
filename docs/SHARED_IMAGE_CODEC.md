@@ -155,5 +155,6 @@ actual `fmax.rpt`. A fit process exiting with code 0 does not establish timing
 acceptance. A software-only parameter study tool is documented in
 [QUANTIZATION_SWEEP.md](QUANTIZATION_SWEEP.md).
 
-The PC crate validates transport records but does not yet implement an image
-decoder.
+The PC application decodes the streams in its `codec` crate. Its tests use a copy
+of `testdata/codec_golden_vectors.json`, so copy that file again after
+regenerating it.

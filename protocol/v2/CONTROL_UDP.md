@@ -251,6 +251,13 @@ Every session request body starts with the 4-byte `conn_id`.
 
 Any request may instead receive a `NACK`.
 
+`START_CAPTURE`, `RESTART_CAPTURE` and an `UPDATE_BEGIN` that starts an update
+get `INVALID_STATE` while the C5 erases its recording area, which `CLEAR_LOGS`
+and `RECORD_NEXT_BOOT` leave running in the background: the erase stalls the C5
+for long enough to overrun the AG32 queues, and an update writes to the same
+flash. Bit 4 of the `DEVICE_INFO` log flags is set until the erase ends; the PC
+can then send the request again.
+
 ### Responses (C5 → PC)
 
 | Type | Body |
@@ -323,7 +330,9 @@ A configure request fails with:
 - `DENIED`: a parameter that needs the device setting `DEBUG_ENABLE`, or
   lowering `DATA_ENCRYPTION` without the confirmation entry.
 - `FAILED`: the AG32 could not apply an entry (an SCCB error). Entries before
-  `detail` may have been applied; a `GET` shows the current values.
+  `detail` may have been applied; a `GET` shows the current values. A `SAVE`
+  gets it with `detail` `0xFF` when the C5 cannot write its flash: the values
+  in effect do not change, but they are not saved.
 - `TIMEOUT`: the AG32 did not answer. A capture `SAVE` reads the values from
   the AG32 first, so it then persists nothing.
 
@@ -432,7 +441,7 @@ and the panic information the panic handler kept.
 | 6 | `REVOKE_SESSION` | `session_id` 8 bytes | Removes that session, or every session except the current one when `session_id` is zero. Revoking the current session gets `INVALID_PARAM`. |
 | 7 | `LOG_DELIVERED` | `area` u8, `generation` u32 | Marks that area generation as received by the PC, so the C5 stops pushing it on connection. A generation other than the area's current one gets `INVALID_PARAM`. |
 | 8 | `RECORD_NEXT_BOOT` | `arm` u8: 1 arm, 0 disarm | Arming saves the one-shot flag, discards any stored recording and starts erasing the recording area in the background; `DEVICE_INFO` log flags show the progress. Needs capture `STOPPED` (`INVALID_STATE`) and no update running (`UPDATE_ACTIVE`). Disarming keeps the erased area. |
-| 9 | `CLEAR_LOGS` | `confirm` u32 = `0x4D524643` | Erases the fault history, the recording, the previous boot log and the delivered marks; `boot_number` keeps counting. Same state requirements as `RECORD_NEXT_BOOT`. A wrong `confirm` gets `DENIED`. |
+| 9 | `CLEAR_LOGS` | `confirm` u32 = `0x4D524643` | Erases the fault history, the recording, the previous boot log and the delivered marks; `boot_number` keeps counting. The recording area is erased in the background, as for `RECORD_NEXT_BOOT`. Same state requirements as `RECORD_NEXT_BOOT`. A wrong `confirm` gets `DENIED`. |
 | 10 | `TEST_FAULT` | `kind` u8: 0 panic, 1 watchdog | For testing the fault history: `ACK`, then `CONNECTION_ENDING` `RESTART`; after 200 ms the C5 crashes on purpose, with an illegal instruction (kind 0) or by blocking interrupts until the interrupt watchdog resets it (kind 1). The next boot records fault 8 or 9. Needs the device setting `DEBUG_ENABLE` (`DENIED` otherwise); another kind gets `INVALID_PARAM`. |
 
 `0x4D524643` is the ASCII bytes `CFRM` read as a little-endian u32. The C5
@@ -459,12 +468,13 @@ with full names take two pages.
 | 4 | 32 | SHA-256 of the whole image |
 | 36 | 1+L | `version`, L ≤ 32, for display |
 
-The C5 answers `INVALID_STATE` unless capture is `STOPPED` and its running
-image is confirmed (not waiting for its healthy run, during which ESP-IDF
-keeps the other slot as the rollback image), `UPDATE_ACTIVE` while another
-update is receiving or verifying, and `INVALID_PARAM` if the image does not
-fit its update partition. The `ACK` result is the TCP `port` u16 followed by a
-random 16-byte `token`.
+The C5 answers `INVALID_STATE` unless capture is `STOPPED`, no log erase is
+running ([Session requests](#session-requests-pc--c5)) and its running image is
+confirmed (not waiting for its healthy run, during which ESP-IDF keeps the
+other slot as the rollback image), `UPDATE_ACTIVE` while another update is
+receiving or verifying, and `INVALID_PARAM` if the image does not fit its
+update partition. The `ACK` result is the TCP `port` u16 followed by a random
+16-byte `token`.
 
 The PC then opens a TCP connection to the C5 address at `port` within 10 s,
 sends the token followed by exactly `image_bytes` bytes, and waits for the C5
@@ -611,9 +621,9 @@ recovered by `STATUS` and `DEVICE_INFO`, and a lost `LOG_DATA` chunk by
 | 4 | `WRONG_DEVICE` | `HANDSHAKE` |
 | 5 | `UNSUPPORTED` | `NACK`: unknown request type or action |
 | 6 | `BUSY` | `NACK`: another state-changing request is pending |
-| 7 | `FAILED` | `NACK`: the AG32 rejected the command or could not apply it |
+| 7 | `FAILED` | `NACK`: the AG32 rejected the command or could not apply it, or the C5 could not write its flash |
 | 8 | `TIMEOUT` | `NACK`: the AG32 did not answer |
-| 9 | `INVALID_STATE` | `NACK`: not allowed in the current capture or update state |
+| 9 | `INVALID_STATE` | `NACK`: not allowed in the current capture or update state, or during a log erase |
 | 10 | `INVALID_PARAM` | `NACK`: bad parameter, value or argument |
 | 11 | `DENIED` | `NACK`: needs `DEBUG_ENABLE` or a confirmation |
 | 12 | `UPDATE_ACTIVE` | `NACK`: an update is in progress; `HANDSHAKE`: a takeover is refused while an update is in progress |
