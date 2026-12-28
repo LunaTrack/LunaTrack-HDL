@@ -100,8 +100,24 @@ section):
   passive VBUS path through four eye LEDs at about 1 mA even at 5.5 V, adds
   about 5 V at 10 mA (well below the over-voltage limit) and dissipates about
   55 mW. The six-LED face string cannot conduct from VBUS, so it needs no
-  resistor. Next revision: drop the three BSS138s and fit 0 Ω (face) and
-  510 Ω (eyes) in their place.
+  resistor.
+- Decided 2026-12-29, not yet done on a board: the eye channels get 1.2 kΩ in
+  front of the LEDs instead of 510 Ω behind them. Behind the LEDs, a short from
+  the LED wiring to GND bypasses the resistor and nothing limits the current.
+  If the output goes to 28 V because FB or the MT9284 fails, 510 Ω lets about
+  45 mA through (the LEDs are rated for 30 mA) and dissipates about 1.1 W;
+  1.2 kΩ limits it to about 19 mA at 0.45 W. The regulated current stays at
+  10 mA, because R28 and R40 alone set it.
+  - Main PCB: Q3 and Q4 become 0 Ω like Q2. Do not keep the 510 Ω as well: both
+    together need up to about 25.5 V, too close to the 28 V limit.
+  - Receiver board: 1.2 kΩ in series from `TP1` (`LED_VDD`) to the anode of the
+    first LED. 1206, at least 0.66 W, for example ERJ-P08J122V.
+  - Then measure: about 6 V on average across the 1.2 kΩ at `LED_DUTY` 500 ‰
+    (5 mA), and about 12 V at `TP1`, never above 20 V.
+  - Next revision: a direct connection in place of all three BSS138s, and the
+    1.2 kΩ on the main PCB between the output capacitor (C39, C44) and the
+    camera connector.
+    The OV pin of the MT9284 stays on the capacitor side.
 - The camera module on DVP1 answers SCCB but produces no frame data; it is the
   module that failed stage 7 and needs replacing.
 
@@ -760,4 +776,4 @@ speaks UART control v2 and forwards camera parameters from
 | `FLIP_X` | Pass; the sensor mirrors its whole image before the 224 × 224 crop |
 | Manual exposure (`aec_enable=0`, `exposure_us`) | Pass on DVP2: P0:0xD2 bit 7 cleared, 0x03/0x04 hold the row count, image darker at 2 ms |
 | Face IR dimming at 20 kHz | Pass after the rework: 0.8, 4.9 and 10 mA at 50, 250 and 500 ‰, 0 mA at 0 ‰ |
-| Eye IR dimming | Not tested; no eye LEDs attached |
+| Eye IR dimming | Not tested; no eye LEDs attached. Later, with eye LEDs and the 510 Ω rework, the current was measured at about 10 mA as calculated (noted 2026-12-06); the dimming steps are still open |

@@ -38,11 +38,20 @@ The notes in `eda/` and `hardware/` were written before the boards were made. Th
 
 Q2, Q3 and Q4 (BSS138K) switch the LED strings off and on together with their drivers.
 
-- **What happens:** while a string is switched off, its driver raises the output to as much as 28 V. When the string is switched on again, this discharges through the LEDs. The calculated peak is about 0.9 A; the LEDs are meant to run at 10 mA.
+- **What happens:** while a string is switched off, its driver raises the output to as much as 28 V. When the string is switched on again, this discharges through the LEDs. For the eye LEDs, the calculated peak is about 0.9 A instead of 10 mA.
 - **When:** at any brightness below 100 %. The firmware allows 50 % at most, so it can happen whenever the LEDs are on.
 - **Affected:** Q3 and Q4 drive the eye LEDs, Q2 the face LEDs.
 
-On the prototype, Q2 was removed and bridged from drain to source, and Q3 and Q4 were each replaced by a 510 Ω resistor (1206). [HW_TEST_BRINGUP.md](docs/HW_TEST_BRINGUP.md#findings-during-bring-up) has the details. This is a record of one board, not a tested guide for yours: the final resistor value is not decided yet, and the schematic is not changed yet.
+**Make this change before you wear the board:**
+
+| Where | Change |
+|---|---|
+| Main board | Remove Q2, Q3 and Q4, and bridge drain to source (pads 3 and 2) of each with 0 Ω |
+| Each camera board | Put a 1.2 kΩ resistor in series into the wire from `TP1` (LED supply) to the first LED. Use size 1206 or larger, rated for at least 0.66 W, for example ERJ-P08J122V |
+
+- **What the resistor is for:** the eye LEDs still get 10 mA at most. If the driver fails and puts out 28 V, or an LED wire touches ground, the resistor limits the current to about 20 mA; the LEDs are rated for 30 mA. It only does so in front of the LEDs, not in place of Q3 and Q4.
+- **Check it:** at the highest brightness the firmware allows (50 %), the average voltage across the 1.2 kΩ resistor must be about 6 V and the voltage at `TP1` about 12 V. Never let `TP1` go above 20 V.
+- **Not tested yet:** the prototype still has 510 Ω in place of Q3 and Q4 and no resistor at `TP1`. [HW_TEST_BRINGUP.md](docs/HW_TEST_BRINGUP.md#findings-during-bring-up) has the details.
 
 Do not raise the firmware's brightness limit (`LED_DUTY_LIMIT_PERMILLE`), and do not fit other LEDs.
 
