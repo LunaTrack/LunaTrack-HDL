@@ -356,6 +356,17 @@ void test_register_plans() {
     count = ft::camera::plan_camera_param(camera, 0U, Param::SHARPNESS, plan, 0U, ops.data(), ops.size());
     assert(count == 1U && ops[0].value == 0x50U && ops[0].mask == 0xF0U);
 
+    // The noise filter: a level sets the base (0x62) and enables the block (0x20 bit 2);
+    // 0 disables the block and never writes a base of 0.
+    camera.denoise = 3;
+    count = ft::camera::plan_camera_param(camera, 0U, Param::DENOISE, plan, 0U, ops.data(), ops.size());
+    assert(count == 2U && ops[0].reg == 0x62U && ops[0].value == 24U);
+    assert(ops[1].reg == 0x20U && ops[1].value == 0x04U && ops[1].mask == 0x04U);
+    camera.denoise = 0;
+    count = ft::camera::plan_camera_param(camera, 0U, Param::DENOISE, plan, 0U, ops.data(), ops.size());
+    assert(count == 1U && ops[0].reg == 0x20U && ops[0].value == 0x00U && ops[0].mask == 0x04U);
+    camera.denoise = 1;
+
     // Anti-banding at 50 Hz with the default timing: 12,308 rows/s, a step of 123
     // rows, and levels of 4 steps (492 rows) inside the 500-row frame.
     CameraConfig flicker;
@@ -376,12 +387,14 @@ void test_register_plans() {
     assert(find_op(ops.data(), count, 0U, 0xE6U)->value == 0x00U && find_op(ops.data(), count, 0U, 0xE7U)->value == 236U);
 
     // A camera set up from its reset gets the timing block and every parameter, which
-    // always fit CAMERA_SETUP_OPS (manual exposure adds two registers).
+    // always fit CAMERA_SETUP_OPS (manual exposure adds two registers). The test
+    // pattern comes last, so it would be the one missing.
     std::array<RegOp, ft::camera::CAMERA_SETUP_OPS> setup {};
     count = ft::camera::plan_camera_setup(camera, 2U, plan, setup.data(), setup.size());
     assert(count > ft::camera::TIMING_BLOCK_OPS && count <= setup.size());
     assert(find_op(setup.data(), count, 0U, 0x46U) != nullptr && find_op(setup.data(), count, 0U, 0x04U)->value == 98U);
     assert(find_op(setup.data(), count, 0U, 0xEBU) != nullptr && setup[count - 1U].camera == 2U);
+    assert(setup[count - 1U].reg == 0x2EU);
     assert(ft::camera::plan_camera_setup(camera, 2U, plan, setup.data(), setup.size() - 1U) == 0U);
 
     // Too little room plans nothing; global parameters have no register.
