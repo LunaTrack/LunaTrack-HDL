@@ -566,7 +566,8 @@ void test_log_ring() {
 // Writes the timing of every turbo preset, scale, unlock and margin, and of
 // Standard cameras, for the PC simulator's port of the rate formula.
 void write_timing_vectors(const char* path) {
-    std::FILE* file = std::fopen(path, "w");
+    // Binary, so that Windows writes the LF line endings of the file in testdata.
+    std::FILE* file = std::fopen(path, "wb");
     assert(file != nullptr);
     if (file == nullptr) return;
     std::fprintf(file,
