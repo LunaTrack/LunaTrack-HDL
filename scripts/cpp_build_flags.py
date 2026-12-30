@@ -15,13 +15,16 @@ env.Append(
 # Build identity for the UART HELLO (src/include/app/version.hpp): the release number
 # with the git commit, and the SHA-256 of the promoted bitstream from its provenance
 # record. Either falls back to "unknown" or empty when git or the record is missing.
-FIRMWARE_RELEASE = "0.1.0"
+FIRMWARE_RELEASE = "1.0.0"
 
 
 def git_commit(project_dir):
+    # --exclude=* leaves tags out: a commit after an annotated tag, such as
+    # v1.0.0-1-g1a2b3c4, would not fit the 32 bytes of the HELLO field. Keep it one
+    # argument, or the MSYS2 git expands the * to file names.
     try:
         commit = subprocess.run(
-            ["git", "describe", "--always", "--dirty", "--abbrev=7"],
+            ["git", "describe", "--always", "--dirty", "--abbrev=7", "--exclude=*"],
             cwd=project_dir,
             capture_output=True,
             text=True,

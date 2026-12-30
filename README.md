@@ -89,7 +89,28 @@ Copy `.envrc.example` to `.envrc`, fill in the paths, and load it with `source .
 | 5 | `scripts/ag32_release.sh` | `build/ag32_release/`, which the C5 build takes in |
 
 - **Timing:** a run passes with at least 160 MHz for the system clock and 14 MHz for every camera clock. Placement is partly random, so only a few of the 36 runs pass (3 in our last check). If none does, repeat step 3 with another tag. Never use a `board.bin` that step 4 did not accept.
-- **Flashing:** build the [C5 firmware](https://github.com/LunaTrack/LunaTrack-C5) with `AG32_RELEASE_DIR` set to `build/ag32_release`, and flash only the C5. It then programs the AG32 by itself.
+
+## Flash
+
+Build the [C5 firmware](https://github.com/LunaTrack/LunaTrack-C5#build-and-flash) with `AG32_RELEASE_DIR` set to `build/ag32_release`, and flash only the C5. It then programs the AG32 by itself. **A new board needs one more step before that.**
+
+### New board: prepare the AG32 once
+
+A blank AG32 does not know where its FPGA image is. A debugger has to write that address into the chip's option bytes; the C5 never writes them. Without this step the C5 cannot program the AG32, and opens the setup page with fault 4.
+
+You need a CMSIS-DAP debugger and `logic/board.bin` from step 4 of the build.
+
+1. Unplug the USB cable of the board. The debugger powers the board too, so never connect both.
+2. Connect the debugger to J1 and switch the board on (SW1).
+3. Run this in the repository's root. It writes the FPGA image and its address:
+
+   ```sh
+   pio run -e release -t logic
+   ```
+
+4. Remove the debugger, connect the USB cable and flash the C5.
+
+From then on, updates only need the C5.
 
 ## Test
 
