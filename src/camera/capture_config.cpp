@@ -58,6 +58,7 @@ constexpr std::uint8_t MIRROR = 0x01U;
 constexpr std::uint8_t UPSIDE_DOWN = 0x02U;
 constexpr std::uint8_t CFA_SELECT = 0x30U; // CISCTL_mode1 bits 5:4
 constexpr std::uint8_t LSC_ENABLE = 0x01U; // block_enable1 bit 0
+constexpr std::uint8_t DN_ENABLE = 0x04U;  // block_enable1 bit 2, noise removal
 constexpr std::uint8_t AEC_EN = 0x80U;     // AEC_mode3 bit 7; the AEC also drives the gains
 constexpr std::uint8_t TEST_IMAGE = 0x01U;
 constexpr std::uint8_t CROP_ENABLE = 0x80U;
@@ -344,7 +345,10 @@ std::size_t plan_camera_param(const CameraConfig& camera,
         out.add(0U, REG_EDGE12_EFFECT, (std::uint8_t) ((std::uint32_t) camera.sharpness << 4U), EDGE1_EFFECT);
         break;
     case Param::DENOISE:
-        out.add(0U, REG_DN_BILAT_B_BASE, (std::uint8_t) (camera.denoise * 8));
+        // Off is the block's enable bit. A base of 0 with the block running does not
+        // switch the filter off but fills the picture with noise, so it is never written.
+        if (camera.denoise != 0) out.add(0U, REG_DN_BILAT_B_BASE, (std::uint8_t) (camera.denoise * 8));
+        out.add(0U, REG_BLOCK_ENABLE1, camera.denoise != 0 ? DN_ENABLE : 0U, DN_ENABLE);
         break;
     case Param::ANTI_BANDING: {
         // A step of half a mains period, and exposure levels at the largest multiple
